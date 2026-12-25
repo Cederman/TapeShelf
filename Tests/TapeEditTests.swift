@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import Foundation
+
+enum TapeEditTests {
+    static func run() throws {
+        let span = 180_034
+        let observations = [
+            TapeSample(startMS:0,endMS:20_000,kind:.idle),
+            TapeSample(startMS:20_000,endMS:43_013,kind:.program),
+            TapeSample(startMS:43_013,endMS:70_009,kind:.idle),
+            TapeSample(startMS:70_009,endMS:90_000,kind:.program),
+            TapeSample(startMS:90_000,endMS:148_000,kind:.dark),
+            TapeSample(startMS:148_000,endMS:span,kind:.idle)
+        ]
+        let runs = TapeActivity(durationMS:span,samples:observations,bookmarks:[149_000]).runs
+        precondition(runs.count == 4 && runs[3].protected)
+        var edits = TapeEdits()
+        let proposed = edits.suggestions(runs,duration:span)
+        precondition(proposed.count == 2 && edits.cuts.isEmpty)
+        precondition(proposed[0].cut.startMS == 0 && proposed[0].cut.endMS == 19_000)
+        precondition(proposed[1].cut.startMS == 44_040 && proposed[1].cut.endMS == 69_000)
+        edits.keep(runs[0])
+        precondition(edits.suggestions(runs,duration:span).count == 1)
+        edits.include(proposed[1])
+        precondition(edits.suggestions(runs,duration:span).isEmpty)
+        try edits.approve(ApprovedChapter(atMS:80_000,title:" Hemma igen   på gården ",suggestedMS:79_000))
+        try edits.checked(duration:span)
+        let mapped = try MovieChapter.mapped(edits.chapters,duration:span,cuts:edits.cuts)
+        precondition(mapped.first?.movieMS == 55_040 && mapped.first?.source.title == "Hemma igen på gården")
+        do { try edits.checked(duration:span,marks:[46_010]); preconditionFailure("Accepted a hidden bookmark") }
+        catch is ArchiveError {}
+        var conflict = edits
+        try conflict.approve(ApprovedChapter(atMS:52_000,title:"Dinner"))
+        do { try conflict.checked(duration:span); preconditionFailure("Accepted a hidden chapter") }
+        catch is ArchiveError {}
+        conflict.keep(runs[1])
+        try conflict.checked(duration:span)
+        precondition(conflict.protects(runs[1]) && conflict.removals.isEmpty)
+        let data = try JSONEncoder().encode(edits)
+        let copied = try JSONDecoder().decode(TapeEdits.self,from:data)
+        precondition(copied == edits)
+        let source = ArchiveSession(profile:CaptureProfile())
+        var clip = TakeLink(source,at:URL(fileURLWithPath:"/example"))
+        clip.decisions = edits
+        try clip.update(source,at:URL(fileURLWithPath:"/relocated"))
+        precondition(clip.edits == edits)
+        let tape = TapeCard(id:UUID(),label:TapeLabel(name:"1989"),takes:[clip])
+        precondition(tape.searchable.contains("Hemma igen"))
+        print("PASS trim decisions, explicit Keep, 1 s handles, protected moments and chapter conflicts, persisted relocation and searchable chapter names.")
+    }
+}

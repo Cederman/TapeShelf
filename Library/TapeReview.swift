@@ -1,0 +1,590 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import SwiftUI
+import AppKit
+
+// The studio owns this working state while a clip is open. Changing pages
+// must never commit a range or lose an in-progress edit.
+@MainActor final class ReviewDraft: ObservableObject {
+    let desk = ReviewDesk()
+    @Published var movie: MovieChoices?
+    @Published var showNotes = false
+    @Published var trim = ClipRange()
+    @Published var changing = false
+    let note = NoteSelection()
+    var selectedNote: String? {
+        get { note.id }
+        set { if note.id != newValue { note.id = newValue } }
+    }
+
+    // AppKit can retain the original command action. Resolve the latest
+    // notes, but never let a retired draft move a different playhead.
+    func jump(in model: ShelfModel,studio: StudioState?,next: Bool) {
+        guard self === model.reviewDraft, model.inReview, desk.page == .notes,
+              studio == nil || studio?.page == .archive, let clip = model.take,
+              model.player.link == clip.id else { return }
+        let notes = model.reviewNotes
+        guard let i = RibbonNote.target(notes,at:model.player.point,id:selectedNote,next:next) else { return }
+        model.player.pause()
+        model.player.seek(notes[i].time)
+        selectedNote = notes[i].id
+    }
+}
+
+// A different check highlights the visible rows and changes the stepper.
+// It does not change the movie, survey, cuts or inspector header.
+@MainActor final class NoteSelection: ObservableObject {
+    @Published var id: String?
+}
+private struct SelectableNote<Content: View>: View {
+    @ObservedObject var selection: NoteSelection
+    let id: String
+    @ViewBuilder var content: (Bool) -> Content
+    var body: some View { content(selection.id == id) }
+}
+struct TapeReview: View {
+    @ObservedObject var model: ShelfModel
+    let tape: TapeCard
+    @ObservedObject var player: FamilyPlayer
+    @ObservedObject private var desk: ReviewDesk
+    @State private var bookmark = false
+    @State private var bookmarkName = ""
+    @State private var bookmarkAt = 0
+    @State private var report = false
+    @ObservedObject private var draft: ReviewDraft
+    @Environment(\.readingStyle) private var style
+    @Environment(\.studio) private var studio
+    @Environment(\.studioCommands) private var commands
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    // Build the sorted note list only on a change to the shelf or capture,
+    // not on the 10 Hz player clock.
+    private let marks: [RibbonNote]
+    init(model: ShelfModel, tape: TapeCard, player: FamilyPlayer) {
+        self.model = model
+        draft = model.reviewDraft
+        desk = model.reviewDraft.desk
+        self.tape = tape
+        self.player = player
+        marks = model.reviewNotes
+    }
+    private var clip: TakeLink? { model.take }
+    private var selected: [TakeLink] { tape.takes.filter { model.picks.contains($0.id) } }
+    private var fromFile: Bool { model.ready?.state.canReview == true }
+    private var duration: Int { clip?.duration ?? 0 }
+    private var effectiveTrim: ClipRange { draft.changing ? draft.trim : clip?.trim ?? ClipRange() }
+    private var canShow: Bool { fromFile && !model.fileBusy }
+
+    private func changeTrim(_ start: Bool) {
+        let span = clip?.duration ?? 0
+        guard span > 0 else { return }
+        var range = effectiveTrim
+        if start { range.start = max(0,min(max(0,(range.end ?? span)-1),player.point)/40*40) }
+        else { range.end = min(span,max(range.start+40,(player.point/40+1)*40)) }
+        desk.page = .notes
+        draft.trim = range
+        draft.changing = true
+    }
+    private func addMark() {
+        guard duration > 0 && !model.busy else { return }
+        player.pause()
+        bookmarkName = ""
+        bookmarkAt = min(max(0,duration-1),player.point)
+        bookmark = true
+    }
+
+    private func jump(_ n: RibbonNote) {
+        player.pause()
+        player.seek(n.time)
+        if !draft.changing && desk.page != .notes { desk.page = .notes }
+        draft.selectedNote = n.id
+    }
+    private func jumpToNeighbor(_ next: Bool) {
+        draft.jump(in:model,studio:studio,next:next)
+    }
+    private func moveFrame(_ offset: Int) {
+        player.pause()
+        player.seek(player.point+40*offset)
+    }
+    @ViewBuilder private func matte(_ clip: TakeLink, height: CGFloat) -> some View {
+        ZStack {
+            Color.black
+            if fromFile, player.url != nil, player.message == nil {
+                MovieCanvas(source:player.player)
+                    .accessibilityLabel("Viewing copy of \(clip.title)")
+                if !player.available {
+                    ProgressView(player.checkingCopy ? "Checking viewing copy…" : "Opening viewing copy…")
+                        .foregroundStyle(.white).tint(.white)
+                }
+            } else if fromFile, let pair = desk.comparison(for:clip),
+                      player.message == nil, !model.exportClips.contains(clip.id), height > 186 {
+                ComparisonStage(desk:desk,model:model,clip:clip,pair:pair) {
+                    draft.movie = MovieChoices(sources:[clip],full:true,forReview:true)
+                }
+            } else {
+                ReviewRoom(model:model,clip:clip,message:player.message,height:height) {
+                    draft.movie = MovieChoices(sources:[clip],full:true,forReview:true)
+                }
+            }
+        }.frame(maxWidth:.infinity).frame(height:height).background(Color.black)
+            .clipShape(RoundedRectangle(cornerRadius:10))
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Enamel.rim.opacity(0.64)))
+            .overlay(alignment:.topTrailing) { StillReceipt(saver:model.screen.stills) }
+            .overlay(alignment:.topLeading) {
+                if player.auditioning {
+                    Label("Preview",systemImage:"play.fill").font(style.label.weight(.semibold))
+                        .foregroundStyle(.white).padding(.horizontal,10).padding(.vertical,5)
+                        .background(.black.opacity(0.82),in:Capsule()).padding(10)
+                        .transition(.opacity)
+                }
+            }
+    }
+    @ViewBuilder private func magnification(_ tape: TakeLink, tight: Bool) -> some View {
+        if tape.duration > 60_000 {
+            HStack(spacing:4) {
+                if desk.zoomed {
+                    AtPlayhead(position:player.position) { ms in
+                        Button("−30 s") { page(-1) }
+                            .accessibilityLabel("Go back thirty seconds").disabled(ms <= 0)
+                    }
+                }
+                Button {
+                    guard commands.active else { return }
+                    desk.centerMS = player.point
+                    desk.zoomed.toggle()
+                } label: {
+                    HStack(spacing:5) {
+                        Image(systemName:desk.zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass")
+                        if !tight { Text(desk.zoomed ? "Full tape" : "Zoom in") }
+                    }.foregroundStyle(desk.zoomed ? Enamel.mint : Enamel.type)
+                        .padding(.horizontal,4)
+                }
+                .keyboardShortcut("z",modifiers:[])
+                .accessibilityLabel(desk.zoomed ? "Show entire recording" : "Zoom into one minute")
+                .help(desk.zoomed ? "Show entire recording  Z" : "See one minute around the playhead  Z")
+                if desk.zoomed {
+                    AtPlayhead(position:player.position) { ms in
+                        Button("+30 s") { page(1) }
+                            .accessibilityLabel("Go forward thirty seconds").disabled(ms >= tape.duration)
+                    }
+                }
+            }.font(style.label.weight(.medium)).fixedSize()
+        }
+    }
+    private func page(_ direction: Int) {
+        player.pause()
+        player.seek(player.point+direction*30_000)
+        desk.centerMS = player.point
+    }
+    @ViewBuilder private func playbackKeys() -> some View {
+        Button(action:commands { player.seek(player.point-5000) }) { Text("−5 s").padding(.horizontal,5) }
+            .keyboardShortcut("j",modifiers:[]).accessibilityLabel("Back five seconds").help("Back five seconds  J")
+        if player.available || player.auditioning {
+            let playing = player.running || player.auditioning
+            Button(action:commands { player.toggle() }) { Image(systemName:playing ? "pause.fill" : "play.fill").frame(width:17) }
+                .keyboardShortcut(.space,modifiers:[]).buttonStyle(DeckButton(finish:.primary,compact:true))
+                .accessibilityLabel(playing ? "Pause" : "Play recording")
+                .disabled(model.transferring && !playing).help("Play or pause  Space")
+        }
+        Button(action:commands { player.seek(player.point+5000) }) { Text("+5 s").padding(.horizontal,5) }
+            .keyboardShortcut("l",modifiers:[]).accessibilityLabel("Forward five seconds").help("Forward five seconds  L")
+    }
+
+    private func readout(_ tape: TakeLink, tight: Bool) -> some View {
+        let precise = tape.duration < 10_000
+        return AtPlayhead(position:player.position) { ms in
+            HStack(alignment:.firstTextBaseline,spacing:6) {
+                if !tight { Text("Position").foregroundStyle(Enamel.muted) }
+                Text(Paper.clock(ms,precise:precise)).font(style.body.weight(.semibold))
+                Text("of").foregroundStyle(Enamel.muted)
+                Text(Paper.clock(tape.duration,precise:precise)).foregroundStyle(Enamel.muted)
+            }.monospacedDigit().font(style.label).fixedSize()
+                .reading("Playback position",Spoken.time(ms,precise:true)+" of "+Spoken.time(tape.duration,precise:true))
+                .help(Paper.time(ms)+" of "+Paper.time(tape.duration))
+        }
+    }
+
+    @ViewBuilder private func outputKeys() -> some View {
+        if player.available {
+            Button { player.muted.toggle() } label: { Image(systemName:player.muted ? "speaker.slash" : "speaker.wave.2") }
+                .accessibilityLabel(player.muted ? "Unmute movie" : "Mute movie")
+            if !model.transferring {
+                AirRoutePicker(player:player.player).frame(width:24,height:22)
+                    .accessibilityLabel("AirPlay recording").help("Choose an AirPlay TV for this viewing copy")
+            }
+        }
+    }
+    private func transport(_ tape: TakeLink, notes: [RibbonNote], compact: Bool, width: CGFloat) -> some View {
+        let tight = width < (style.large ? 990 : 885)
+        let showRange = desk.page == .notes && (draft.changing || !tape.edits.custom)
+        return VStack(spacing:compact ? 5 : 8) {
+            ActivityTrack(desk:desk,player:player,notes:notes,plan:tape.edits,
+                          trim:showRange ? effectiveTrim : ClipRange(),compact:compact,canSwitchTools:!draft.changing)
+            HStack(spacing:tight ? 6 : 9) {
+                HStack(spacing:3) {
+                    playbackKeys()
+                }.font(style.label.weight(.semibold)).fixedSize()
+                Divider().frame(height:16).accessibilityHidden(true)
+                readout(tape,tight:tight)
+                outputKeys()
+                Spacer(minLength:0)
+                magnification(tape,tight:tight)
+                if player.available {
+                    StillButton(saver:model.screen.stills,enabled:!player.auditioning) { ask in
+                        if let (picture,ms) = player.still() {
+                            let name = StillSource.filename(title:self.tape.label.name,ms:ms)
+                            model.screen.stills.save(picture,name:name,ask:ask)
+                        }
+                    }
+                }
+                Button(action:commands { addMark() }) {
+                    HStack(spacing:5) {
+                        Image(systemName:"star")
+                        if !tight { Text("Mark").font(style.label.weight(.medium)) }
+                    }.padding(.horizontal,4)
+                }
+                    .keyboardShortcut("m",modifiers:[.command,.shift])
+                    .accessibilityLabel("Mark moment").help("Mark a moment  ⇧⌘M")
+                    .disabled(!canShow || tape.duration == 0 || player.auditioning)
+            }
+            .lineLimit(1)
+            .buttonStyle(InstrumentButton(compact:true))
+            .background {
+                HStack {
+                    Button("",action:commands { player.pause() }).keyboardShortcut("k",modifiers:[])
+                    Button("",action:commands { moveFrame(-1) }).keyboardShortcut(.leftArrow,modifiers:[.option])
+                    Button("",action:commands { moveFrame(1) }).keyboardShortcut(.rightArrow,modifiers:[.option])
+                }.frame(width:1,height:1).opacity(0).accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal,Enamel.gutter).padding(.top,compact ? 5 : 10).padding(.bottom,compact ? 9 : 13)
+        .background(Enamel.face)
+    }
+    private func trimPanel(_ clip: TakeLink) -> some View {
+        VStack(alignment:.leading,spacing:9) {
+            HStack(spacing:6) {
+                Text("Clip range").font(style.title)
+                Spacer(minLength:0)
+                Button("Set In",action:commands { changeTrim(true) }).keyboardShortcut("i",modifiers:[])
+                Button("Set Out",action:commands { changeTrim(false) }).keyboardShortcut("o",modifiers:[])
+            }
+            if draft.changing {
+                RangeEditor(duration:clip.duration,trim:$draft.trim)
+                HStack(spacing:5) {
+                    Button("Reset") { draft.trim = ClipRange() }
+                    Spacer(minLength:0)
+                    Button("Cancel") { draft.changing = false }
+                    Button("Save Range") {
+                        if model.change({ book in try book.edit(clip.id) { $0.trim = draft.trim } }) { draft.changing = false }
+                    }.buttonStyle(DeckButton(finish:.primary,compact:true))
+                }
+            } else {
+                if clip.trim.trimmed {
+                    HStack(spacing:5) {
+                        Button(Paper.time(clip.trim.start)) { player.seek(clip.trim.start) }
+                        Text("to")
+                        Button(Paper.time(clip.trim.end ?? clip.duration)) { player.seek(clip.trim.end ?? clip.duration) }
+                    }.font(style.code).monospacedDigit()
+                }
+                HStack {
+                    Button("Edit Range…") { draft.trim = clip.trim; draft.changing = true }
+                    if clip.trim.trimmed {
+                        Button("Export Range…") { draft.movie = MovieChoices(sources:[clip]) }
+                    }
+                }
+            }
+            Text("Save endpoints for a separate excerpt. Smart Trim uses the whole recording.")
+                .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+        }.buttonStyle(PaperKey(compact:true)).padding(10).background(Paper.sheet,in:RoundedRectangle(cornerRadius:8))
+            .disabled(!canShow || clip.duration == 0)
+    }
+    private func clipRow(_ take: TakeLink, number: Int) -> some View {
+        let selected = take.id == clip?.id
+        let state = model.entries[take.id]?.state ?? .missing
+        return HStack(spacing:7) {
+            if tape.takes.count > 1 {
+                Toggle(isOn:Binding(get:{model.picks.contains(take.id)},set:{ pick in
+                    if pick { model.picks.insert(take.id) } else { model.picks.remove(take.id) }
+                })) { Text("Include clip \(number) in movie") }.toggleStyle(.checkbox).labelsHidden()
+                    .accessibilityLabel("Include clip \(number) in movie").disabled(!state.canReview)
+            }
+            Button { model.select(tape,take:take.id) } label: {
+                VStack(alignment:.leading,spacing:4) {
+                    Text("\(number).  \(take.title)").lineLimit(1).font(.headline).help(take.title)
+                    Text(take.created.formatted(date:.abbreviated,time:.shortened)).font(.caption)
+                    HStack {
+                        Text(Paper.length(take.duration))
+                        if take.trim.trimmed { Image(systemName:"scissors").accessibilityLabel("Saved range") }
+                        Spacer()
+                        TapeBadge(state:state,small:true)
+                    }.font(.callout)
+                }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+             .accessibilityLabel("Clip \(number), \(take.title), \(take.created.formatted()), \(state.rawValue)")
+             .disabled(model.busy || draft.changing)
+            Menu {
+                Button("Move Earlier") { model.change { $0.reorder(take.id,by:-1) } }.disabled(number==1)
+                Button("Move Later") { model.change { $0.reorder(take.id,by:1) } }.disabled(number==tape.takes.count)
+                if tape.takes.count > 1 {
+                    Button("Make Separate Tape") { model.associate(take.id,with:nil) }
+                }
+                if model.index.tapes.count > 1 {
+                    Menu("Move Clip to Tape") {
+                        ForEach(model.index.tapes.filter { $0.id != tape.id }) { dest in
+                            Button(dest.label.name + " · " + dest.code) { model.associate(take.id,with:dest.id) }
+                        }
+                    }
+                }
+                Divider()
+                Button("Show Files") { NSWorkspace.shared.activateFileViewerSelecting([take.folder]) }.disabled(state == .missing)
+                if let log = model.entries[take.id]?.session?.captureLog, log.entries > 0 {
+                    Button("Show Log") {
+                        NSWorkspace.shared.activateFileViewerSelecting([take.folder.appendingPathComponent(CaptureLogInfo.filename)])
+                    }.disabled(state == .missing || state == .changed)
+                }
+                Button("Check Files") { model.check(take,at:take.folder) }.disabled(!state.canReview)
+                Button("Locate…") { model.locate(take) }
+                Button("Open in Viewfinder") { model.restore(take) }
+                    .disabled(state == .changed || state == .missing || state == .busy)
+            } label: { Image(systemName:"ellipsis.circle") }
+                .fixedSize().menuIndicator(.hidden).menuStyle(.borderlessButton)
+                .accessibilityLabel("Actions for clip \(number)").disabled(model.fileBusy || draft.changing)
+        }.padding(9).background(selected ? Paper.sheet : Color.clear,in:RoundedRectangle(cornerRadius:7))
+            .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(selected ? Sleeve.teal : Paper.kraft,lineWidth:selected ? 1.5 : 1))
+    }
+
+    private func sidebar(_ items: [RibbonNote]) -> some View {
+        VStack(alignment:.leading,spacing:13) {
+            HStack(alignment:.center) {
+                if let original = model.ready?.session, fromFile { PreservationStamp(source:original) }
+                Spacer(minLength:4)
+                Button("Report") { report = true }.buttonStyle(PaperKey(compact:true)).disabled(model.ready?.session == nil)
+            }
+            Text([tape.label.format.rawValue,tape.code,tape.label.filmed.isEmpty ? "Undated" : tape.label.filmed].joined(separator:"   ·   "))
+                .font(style.code).foregroundStyle(Enamel.muted).lineLimit(2)
+            if let message = model.ready?.session?.evidence?.warning {
+                Text(message).font(style.label).foregroundStyle(Sleeve.red)
+                    .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+            }
+            if let status = model.ready?.state, status != .ready { TapeBadge(state:status) }
+            if fromFile, let cue = model.ready?.session.flatMap(ReviewCue.init) {
+                VStack(alignment:.leading,spacing:6) {
+                    Text(cue.message).font(.callout.weight(.medium)).fixedSize(horizontal:false,vertical:true)
+                    if player.available {
+                        Button("Check near "+Paper.time(cue.atMS)) {
+                            player.pause()
+                            player.seek(cue.leadIn)
+                        }.controlSize(.small)
+                         .help("Cue up to two seconds before this point. Press Space to review it.")
+                    } else {
+                        Text("Check near "+Paper.time(cue.atMS)).font(.callout.monospacedDigit())
+                    }
+                    Text("The files verified. Review the input in the viewing copy.")
+                        .font(.caption).foregroundStyle(Sleeve.muted).fixedSize(horizontal:false,vertical:true)
+                }.padding(9).frame(maxWidth:.infinity,alignment:.leading)
+                    .background(Paper.sheet,in:RoundedRectangle(cornerRadius:7))
+            }
+            if !tape.label.notes.isEmpty || !tape.label.about.isEmpty {
+                DisclosureGroup("Tape notes",isExpanded:$draft.showNotes) {
+                    Text([tape.label.about,tape.label.notes].filter { !$0.isEmpty }.joined(separator:"\n"))
+                        .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                }.tint(Sleeve.teal)
+            }
+            HStack {
+                Text(tape.takes.count == 1 ? "One capture" : "\(tape.takes.count) captures").font(Paper.title(17))
+                Spacer()
+                if tape.takes.count > 1 {
+                    Button("All") { model.picks = Set(tape.takes.filter { model.entries[$0.id]?.state.canReview == true }.map(\.id)) }
+                    Button("None") { model.picks = [] }
+                }
+            }
+            ForEach(Array(tape.takes.enumerated()),id:\.element.id) { index,take in
+                clipRow(take,number:index+1)
+            }
+            if tape.takes.count > 1 {
+                Button("Export Selected (\(selected.count))…") { draft.movie = MovieChoices(sources:selected) }
+                    .disabled(selected.isEmpty || selected.contains(where:{ model.entries[$0.id]?.state.canReview != true }) || model.fileBusy || draft.changing)
+            }
+            if let clip { trimPanel(clip).id("range") }
+            Divider()
+            Text("Moments & checks").font(Paper.title(style.large ? 20 : 17)).tapeHeading()
+            if items.isEmpty {
+                Text("Use the star to mark a moment. Signal issues and missing sections will appear here.")
+                    .fixedSize(horizontal:false,vertical:true).foregroundStyle(Sleeve.muted).font(style.label)
+            } else {
+                LazyVStack(alignment:.leading,spacing:13) {
+                    ForEach(items) { n in
+                        SelectableNote(selection:draft.note,id:n.id) { current in
+                            noteRow(n,current:current)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func noteRow(_ n: RibbonNote,current: Bool) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            Button { jump(n) } label: {
+                VStack(alignment:.leading,spacing:5) {
+                    HStack(alignment:.top,spacing:6) {
+                        Image(systemName:n.symbol).foregroundStyle(n.kind == .moment ? Sleeve.teal : Sleeve.red)
+                        Text(n.interval).font(style.code).fixedSize(horizontal:false,vertical:true)
+                    }
+                    Text(n.name).font(style.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
+                    if let hint = n.detail, !hint.isEmpty {
+                        Text(hint).font(style.note).foregroundStyle(Sleeve.muted).fixedSize(horizontal:false,vertical:true)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).multilineTextAlignment(.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            .accessibilityLabel("Jump to "+n.spoken)
+            .accessibilityHint(n.detail ?? "")
+            .accessibilityAddTraits(current ? .isSelected : [])
+            .help("Move to "+n.interval)
+            if n.kind == .moment,let clip {
+                HStack {
+                    Button("Highlight…") {
+                        draft.movie = MovieChoices(sources:[clip],highlight:.near(n.time,radius:15000,length:clip.duration))
+                    }.disabled(!canShow || clip.duration == 0).help("Adjust the range before exporting")
+                    if let id = n.savedID {
+                        Button("Remove") {
+                            model.change { book in try book.edit(clip.id) { $0.moments.removeAll { $0.id == id } } }
+                        }.disabled(model.busy).help("Remove the shelf bookmark. The capture is unchanged.")
+                    }
+                }.controlSize(.small)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .background(current ? Paper.sheet : Paper.base,in:RoundedRectangle(cornerRadius:8))
+        .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(current ? Sleeve.teal : style.strong ? style.edge : Paper.kraft,
+                                                               lineWidth:current ? 2 : style.stroke))
+    }
+    private func inspector(_ clip: TakeLink,compact: Bool,short: Bool) -> some View {
+        VStack(spacing:0) {
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment:.leading,spacing:12) {
+                        if let issue = desk.issue { DecisionNotice(desk:desk,text:issue) }
+                        if let issue = player.auditionIssue {
+                            Text(issue).foregroundStyle(Enamel.gold).font(style.label).fixedSize(horizontal:false,vertical:true)
+                        }
+                        switch desk.page {
+                        case .notes: sidebar(marks)
+                        case .gaps: GapReview(desk:desk,model:model,player:player,clip:clip,compact:compact)
+                        case .chapters: ChapterReview(desk:desk,model:model,player:player,clip:clip,compact:compact)
+                        }
+                        if short && desk.page != .notes {
+                            Divider()
+                            EditFooter(desk:desk,model:model,clip:clip)
+                        }
+                    }
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(compact ? 11 : 15).id("inspector")
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of:desk.page) { _,_ in
+                    player.pause()
+                    desk.issue = nil
+                    reader.scrollTo("inspector",anchor:.top)
+                }
+                .onChange(of:desk.gapID) { _,_ in reader.scrollTo("inspector",anchor:.top) }
+                .onChange(of:desk.chapterID) { _,_ in reader.scrollTo("inspector",anchor:.top) }
+                .onChange(of:desk.issue) { _,issue in if issue != nil { reader.scrollTo("inspector",anchor:.top) } }
+                .onChange(of:draft.changing) { _,opened in
+                    if opened { reader.scrollTo("range",anchor:.center) }
+                }
+                // Keep previous and next in the same place during a jump.
+                // Their key commands also stay mounted above a long list.
+                if desk.page == .notes && !marks.isEmpty {
+                    Divider()
+                    NoteStepper(notes:marks,position:player.position,selection:draft.note,action:jumpToNeighbor) { id in
+                        reader.scrollTo(id,anchor:.center)
+                    }
+                    .padding(.horizontal,compact ? 11 : 15).padding(.vertical,compact ? 7 : 10)
+                    .background(Enamel.face)
+                }
+            }
+            if !short && desk.page != .notes {
+                Divider()
+                EditFooter(desk:desk,model:model,clip:clip)
+                    .padding(.horizontal,15).padding(.vertical,10).background(Enamel.face)
+            }
+        }
+        .background(Paper.recess)
+        .animation(reduced ? nil : TapeMotion.hover,value:desk.page)
+    }
+
+    private func workstation(_ clip: TakeLink,size: CGSize) -> some View {
+        let compact = size.height < 550 || size.width < 815
+        let side = min(352,max(style.large ? 304 : 278,size.width*0.32))
+        let gutter: CGFloat = compact ? 10 : 16
+        let source = DeskSource(clip:clip.id,path:clip.path,key:clip.key,
+                                marks:clip.moments.map(\.atMS),ready:canShow)
+        return VStack(spacing:0) {
+            HStack(spacing:0) {
+                GeometryReader { available in
+                    matte(clip,height:max(1,available.size.height))
+                }
+                .padding(gutter)
+                Divider()
+                inspector(clip,compact:compact,short:size.height < 474)
+                    .frame(width:side)
+            }
+            Divider()
+            transport(clip,notes:marks,compact:compact,width:size.width)
+        }
+        .task(id:source) { await desk.load(source,clip:clip,session:model.ready?.session) }
+        .task(id:[desk.zoomed ? desk.centerMS : -1,canShow ? 1 : 0,desk.findingScenes ? 1 : 0]) {
+            if canShow && !desk.findingScenes { await desk.detail(clip:clip,session:model.ready?.session) }
+        }
+        .onChange(of:desk.savedEdit(for:clip)) { _,receipt in
+            if voiceOver, NSApp.isActive, let receipt {
+                AccessibilityNotification.Announcement(receipt.announcement).post()
+            }
+        }
+        .onChange(of:desk.sceneSearchResult) { _,result in
+            if voiceOver, NSApp.isActive, let result {
+                AccessibilityNotification.Announcement(result + ".").post()
+            }
+        }
+        .onDisappear { desk.cancelIfNeeded() }
+    }
+
+    var body: some View {
+        let notes = marks
+        GeometryReader { geo in
+            if let clip { workstation(clip,size:geo.size).id(clip.id) }
+            else {
+                Text("This tape has notes but no clips. Use Capture Again to add one.").padding()
+            }
+        }
+        .onReceive(player.position.$ms.dropFirst()) { ms in
+            if let id = draft.selectedNote, let n = notes.first(where:{ $0.id == id }), ms != min(n.time,player.length) { draft.selectedNote = nil }
+        }
+        .onChange(of:notes.map(\.id)) { _,ids in
+            if let prior = draft.selectedNote, !ids.contains(prior) { draft.selectedNote = nil }
+        }
+        .sheet(item:$draft.movie) { choices in
+            if choices.reviewed, let first = choices.sources.first {
+                ReviewedMovieSheet(model:model,clip:first)
+            } else { MovieSheet(model:model,choice:choices) }
+        }
+        .sheet(isPresented:$bookmark) {
+            VStack(alignment:.leading,spacing:14) {
+                Text("Mark a moment").font(Paper.title(22))
+                Text(Paper.time(bookmarkAt)).monospacedDigit()
+                TextField("Moment name (optional)",text:$bookmarkName).textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { bookmark = false }.keyboardShortcut(.cancelAction)
+                    Button("Save Moment") { model.mark(name:bookmarkName,at:bookmarkAt); bookmark = false }
+                        .buttonStyle(DeckButton(finish:.primary,compact:true)).keyboardShortcut(.defaultAction)
+                }
+            }.frame(width:335).padding(22).background(Paper.base)
+        }
+        .sheet(isPresented:$report) {
+            if let clip,let original = model.ready?.session { CaptureReport(item:original,folder:clip.folder) }
+        }
+    }
+}

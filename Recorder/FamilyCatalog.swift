@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import Foundation
+import CryptoKit
+import Darwin
+
+// The catalogue is a local collection of references. It never writes to a
+// capture. A fresh index can recover the technical data from Capture.json.
+// Edits, manual grouping and reordering are kept in the user's shelf file.
+enum TapeSize: String, Codable, CaseIterable {
+    case vhs = "VHS"
+    case compact = "VHS-C"
+    case video8 = "Video8"
+}
+enum TapeInk: String, Codable, CaseIterable {
+    case brick = "Terracotta", pine = "Teal", gold = "Ochre"
+    case denim = "Denim", olive = "Olive", plum = "Plum"
+}
+enum ShelfStyle: String, Codable, CaseIterable {
+    case shelf = "Shelf", grid = "Sleeves", list = "Catalog"
+}
+enum ShelfSort: String, Codable, CaseIterable {
+    case recent = "Recent captures", title = "Title", filmed = "Filming date", length = "Longest first"
+}
+enum ShelfFilter: String, CaseIterable {
+    case all = "All tapes", undated = "Undated", needs = "To review", missing = "Locate folder", stars = "With moments"
+}
+struct TapeLabel: Codable, Equatable {
+    var name: String
+    var format = TapeSize.vhs
+    var ink = TapeInk.brick
+    var filmed = ""          // Optional, YYYY, YYYY-MM or YYYY-MM-DD. No time zone conversion.
+    var about = ""
+    var notes = ""
+    var era: String {
+        guard let year = Int(filmed.prefix(4)), year > 0 else { return "Undated" }
+        return "\(year/10*10)s"
+    }
+    func validate() throws {
+        guard name.count <= 200, !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              about.count <= 2048, notes.count <= 32000 else {
+            throw ArchiveError("Enter a title of 1–200 characters. Keep the description under 2,049 and notes under 32,001 characters.")
+        }
+        guard !filmed.isEmpty else { return }
+        let pieces = filmed.split(separator:"-", omittingEmptySubsequences:false)
+        let values = pieces.compactMap { Int($0) }
+        let invalid = ArchiveError("Use a year, YYYY-MM or YYYY-MM-DD, or leave the filming date empty.")
+        guard (1...3).contains(pieces.count), pieces.count == values.count,
+              pieces.enumerated().allSatisfy({ $0.element.count == ($0.offset == 0 ? 4 : 2) && $0.element.utf8.allSatisfy { (48...57).contains($0) } }),
+              (1...9999).contains(values[0]) else { throw invalid }
+        if values.count > 1 {
+            guard (1...12).contains(values[1]) else { throw invalid }
+            if values.count == 3 {
+                let date = DateComponents(year:values[0],month:values[1],day:values[2])
+                guard date.isValidDate(in:Calendar(identifier:.gregorian)) else { throw invalid }
+            }
+        }
+    }
+}
+
+struct ClipRange: Codable, Equatable {
+    var start = 0
+    var end: Int?
+    var trimmed: Bool { start != 0 || end != nil }
+    func checked(_ duration: Int) throws -> Range<Int> {
+        let until = end ?? duration
+        guard start >= 0, start < until, until <= duration, ArchiveSession.times.contains(duration) else {
+            throw ArchiveError("Choose a start before the end, within the recording.")
+        }
+        return start..<until
+    }
+    // Use whole pairs of PAL fields. An endpoint may equal the actual end,
+    // including the last partial tick occupied by sound alone.
+    static func near(_ mark: Int, radius: Int, length: Int) -> Self {
+        let point = max(0,min(mark,length))
+        let margin = min(max(radius,40),length)
+        return Self(start:max(0,(point-margin)/40*40),end:min(length,((point+margin+39)/40)*40))
+    }
+}
+struct SavedMoment: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var atMS: Int
+    var part: Int?
+    var frame: Int?
+    var uncertain = false
+    init(name: String, at time: Int, in session: ArchiveSession, folder: URL, heldPicture: Bool = false) throws {
+        guard (0..<session.lengthMS).contains(time) else { throw ArchiveError("Choose a time inside the recording.") }
+        atMS = time
+        let text = name.trimmingCharacters(in:.whitespacesAndNewlines)
+        self.name = text.isEmpty ? "Moment" : String(text.prefix(160))
+        // Ordinals are one based within the original master part. Gaps do
+        // not become fake frame references just because the MP4 contains black.
+        let point = heldPicture ? max(0,time-40) : time
+        // On a playback grid collision the later picture wins, including
+        // a pair straddling a part boundary.
+        for segment in session.segments.reversed() where segment.verified && segment.videoFrames > 0 &&
+            segment.startMS <= point+20 && point <= segment.endMS+20 {
+            let path = SegmentPaths(folder,segment).journal
+            let rows = try PacketInfo.checkedRows(path,part:segment).filter(\.video)
+            let pts = point/40
+            if let i = rows.lastIndex(where:{ ($0.sessionMS+19)/40 == pts }) {
+                part = segment.id
+                frame = i+1
+                uncertain = !rows[i].complete
+                return
+            }
+        }
+        uncertain = true
+    }
+}
+
+extension ArchiveSession {
+    var lengthMS: Int { segments.map(\.endMS).max() ?? 0 }
+    var mediaKey: String {
+        var hash = SHA256()
+        for p in segments {
+            hash.update(data:Data("\(p.id)|\(p.startMS)|\(p.endMS)|\(p.indexSHA256)|\(p.masterSHA256 ?? "-")\n".utf8))
+        }
+        return LocalStore.digest(hash)
+    }
+}
+
+// Cached fields support finding a tape even when an external drive is
+// offline. They are never used as authorization to export the folder.
+struct TakeLink: Codable, Identifiable, Equatable {
+    let id: UUID
+    let originalTape: UUID
+    var path: String
+    var previous = [String]()
+    var title: String
+    var created: Date
+    var duration: Int
+    var checked: Int
+    var issues: Bool
+    var finished: Bool
+    var key: String?
+    var marked: Int
+    var trim = ClipRange()
+    var moments = [SavedMoment]()
+    var viewingCopy: String?
+    var decisions: TapeEdits?
+    var edits: TapeEdits { decisions ?? TapeEdits() }
+    var folder: URL { URL(fileURLWithPath:path,isDirectory:true) }
+    init(_ item: ArchiveSession, at folder: URL) {
+        id = item.id
+        originalTape = item.tapeID
+        path = folder.standardizedFileURL.path
+        title = item.title
+        created = item.created
+        duration = item.lengthMS
+        checked = item.verifiedMS
+        issues = item.hasIssues
+        finished = item.finished
+        marked = item.moments.count
+        key = item.finished ? item.mediaKey : nil
+    }
+    func matches(_ item: ArchiveSession) -> Bool {
+        guard item.id == id, item.tapeID == originalTape else { return false }
+        return key.map { item.finished && item.mediaKey == $0 } ?? true
+    }
+    mutating func update(_ item: ArchiveSession, at folder: URL) throws {
+        guard matches(item) else { throw ArchiveError("This is a different recording or the list of checked files changed. Choose the original folder.") }
+        let old = self
+        self = TakeLink(item,at:folder)
+        previous = old.previous
+        if path != old.path { previous = Array(([old.path]+previous.filter { $0 != path && $0 != old.path }).prefix(5)) }
+        moments = old.moments
+        trim = old.trim
+        viewingCopy = old.viewingCopy
+        decisions = old.decisions
+    }
+}
+struct TapeCard: Codable, Identifiable, Equatable {
+    let id: UUID
+    var label: TapeLabel
+    var takes: [TakeLink]
+    var length: Int { takes.reduce(0) { $0+$1.duration } }
+    var last: Date { takes.map(\.created).max() ?? .distantPast }
+    var marks: Int { takes.reduce(0) { $0+$1.marked+$1.moments.count } }
+    var code: String { String(id.uuidString.prefix(6)) }
+    var searchable: String {
+        let fields = [label.name,label.filmed,label.about,label.notes,label.format.rawValue,code]
+        let clips = takes.flatMap { [$0.title,String($0.id.uuidString.prefix(8))]+$0.moments.map(\.name) }
+        let chapters = takes.flatMap { $0.edits.chapters.map(\.title) }
+        return (fields+clips+chapters).joined(separator:" ")
+    }
+}
+enum TakeState: String, Equatable {
+    case ready = "Verified", review = "Review notes", missing = "Locate folder", changed = "Check folder"
+    case unfinished = "Recovery needed", incomplete = "Missing files", busy = "In use"
+    var canReview: Bool { self == .ready || self == .review }
+    var needsAttention: Bool { self != .ready && self != .busy && self != .missing }
+    var explanation: String {
+        switch self {
+        case .missing: return "Reconnect the drive and refresh Archive, or locate the folder if you moved it."
+        case .review: return "Open the recording to review the notes from capture."
+        case .ready: return "File checks passed. Open the recording to review the picture and sound."
+        case .busy: return "This recording is in use. Refresh Archive when it finishes."
+        case .incomplete: return "Some recording files are missing from the folder."
+        case .unfinished: return "Open the recovery tools to check the unfinished recording."
+        case .changed: return "The folder does not match the saved recording. Check its location."
+        }
+    }
+}
+struct ShelfEntry {
+    var state: TakeState
+    var session: ArchiveSession?
+    var copy: URL?
+    var footprint: RecordingFootprint?
+    var viewingCopyBytes: Int64?
+}
+struct FamilyCatalog: Codable, Equatable {
+    var version = 1
+    var revision = UUID()
+    var tapes = [TapeCard]()
+    var roots = [String]()
+    var style: ShelfStyle = .shelf
+    var sort: ShelfSort = .recent
+    var groupEras = false
+    var selected: UUID?
+    var focused: UUID?
+
+    func positions(_ take: UUID) -> (Int,Int)? {
+        for (i,tape) in tapes.enumerated() {
+            if let j = tape.takes.firstIndex(where:{ $0.id == take }) { return (i,j) }
+        }
+        return nil
+    }
+    mutating func edit(_ take: UUID, _ change: (inout TakeLink) throws -> Void) throws {
+        guard let (i,j) = positions(take) else { throw ArchiveError("The clip is no longer on the shelf.") }
+        try change(&tapes[i].takes[j])
+    }
+
+    // Only UUIDs can associate two passes. Titles and E-180 sleeve labels
+    // are not physical identifiers. Duplicates never create a second take.
+    @discardableResult
+    mutating func include(_ item: ArchiveSession, at url: URL, relink: Bool = false) throws -> UUID {
+        let folder = url.standardizedFileURL
+        if let (i,j) = positions(item.id) {
+            let old = tapes[i].takes[j]
+            if old.path != folder.path && !relink { return tapes[i].id }
+            try tapes[i].takes[j].update(item,at:folder)
+            return tapes[i].id
+        }
+        let take = TakeLink(item,at:folder)
+        if let idx = tapes.firstIndex(where:{ $0.id == item.tapeID }) {
+            tapes[idx].takes.append(take)
+        } else {
+            let ink = TapeInk.allCases[tapes.count % TapeInk.allCases.count]
+            let name = item.title.trimmingCharacters(in:.whitespacesAndNewlines)
+            let details = TapeLabel(name:name.isEmpty ? "Untitled VHS" : String(name.prefix(200)),ink:ink)
+            tapes.append(TapeCard(id:item.tapeID,label:details,takes:[take]))
+        }
+        return item.tapeID
+    }
+
+    mutating func reorder(_ take: UUID, by step: Int) {
+        guard let (i,j) = positions(take), (step == -1 || step == 1), tapes[i].takes.indices.contains(j+step) else { return }
+        tapes[i].takes.swapAt(j,j+step)
+    }
+
+    // A user can correct the association without rewriting either manifest.
+    // Keep an emptied card when it carries notes, so grouping cannot erase them.
+    mutating func move(_ take: UUID, to target: UUID?) throws {
+        guard let (i,j) = positions(take) else { throw ArchiveError("Missing clip.") }
+        if let target {
+            guard let dest = tapes.firstIndex(where:{ $0.id == target }), dest != i else { throw ArchiveError("Choose a different tape.") }
+            let clip = tapes[i].takes.remove(at:j)
+            tapes[dest].takes.append(clip)
+            selected = target
+        } else {
+            guard tapes[i].takes.count > 1 else { throw ArchiveError("This is already a separate tape.") }
+            let clip = tapes[i].takes.remove(at:j)
+            let id = tapes.contains(where:{ $0.id == clip.originalTape }) ? UUID() : clip.originalTape
+            let newName = String(clip.title.prefix(200))
+            let card = TapeCard(id:id,label:TapeLabel(name:newName.isEmpty ? "Untitled VHS" : newName,
+                format:tapes[i].label.format,ink:tapes[i].label.ink),takes:[clip])
+            tapes.append(card)
+            selected = id
+        }
+        if tapes[i].takes.isEmpty && tapes[i].label.notes.isEmpty && tapes[i].label.about.isEmpty &&
+           tapes[i].label.filmed.isEmpty { tapes.remove(at:i) }
+        focused = take
+    }
+
+    func visible(search: String = "",filter: ShelfFilter = .all,states: [UUID:ShelfEntry]) -> [TapeCard] {
+        let q = search.trimmingCharacters(in:.whitespacesAndNewlines)
+        let matches = tapes.filter { tape in
+            if !q.isEmpty && !tape.searchable.localizedStandardContains(q) &&
+                !tape.takes.contains(where: { states[$0.id]?.session?.moments.contains(where: { $0.name.localizedStandardContains(q) }) == true }) { return false }
+            switch filter {
+            case .all: return true
+            case .needs: return tape.takes.contains { states[$0.id]?.state.needsAttention ?? true }
+            case .missing: return tape.takes.contains { states[$0.id]?.state == .missing }
+            case .undated: return tape.label.filmed.isEmpty
+            case .stars: return tape.marks > 0
+            }
+        }
+        return matches.sorted { a,b in
+            if groupEras && a.label.era != b.label.era { return a.label.era < b.label.era }
+            switch sort {
+            case .recent: if a.last != b.last { return a.last > b.last }
+            case .title:
+                let result = a.label.name.localizedStandardCompare(b.label.name)
+                if result != .orderedSame { return result == .orderedAscending }
+            case .filmed:
+                let x = a.label.filmed, y = b.label.filmed
+                if x != y { return (x.isEmpty ? "~" : x) < (y.isEmpty ? "~" : y) }
+            case .length: if a.length != b.length { return a.length > b.length }
+            }
+            return a.id.uuidString < b.id.uuidString
+        }
+    }
+    func validate() throws {
+        let takes = tapes.flatMap(\.takes)
+        guard version == 1, tapes.count <= 100000, takes.count <= 200000,
+              Set(tapes.map(\.id)).count == tapes.count, Set(takes.map(\.id)).count == takes.count,
+              roots.allSatisfy({$0.hasPrefix("/")}) else { throw ArchiveError("Invalid shelf format or repeated tape IDs.") }
+        for tape in tapes {
+            try tape.label.validate()
+            for item in tape.takes {
+                guard item.path.hasPrefix("/"), ArchiveSession.times.contains(item.duration),
+                      ArchiveSession.times.contains(item.checked),(0...1000000).contains(item.marked),
+                      Set(item.moments.map(\.id)).count == item.moments.count,
+                      item.moments.allSatisfy({ $0.atMS >= 0 && $0.atMS < item.duration }),
+                      (!item.trim.trimmed || (try? item.trim.checked(item.duration)) != nil)
+                else { throw ArchiveError("A clip or its edits are outside the saved duration.") }
+                try item.decisions?.checked(duration:item.duration,marks:item.moments.map(\.atMS))
+            }
+        }
+    }
+}

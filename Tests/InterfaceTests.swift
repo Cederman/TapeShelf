@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import AppKit
+import SwiftUI
+
+// In-process AppKit harness. No activation, hardware, player, personal shelf,
+// microphone or external accessibility permission. Synthetic inputs only.
+@main @MainActor enum InterfaceTests {
+    @discardableResult
+    static func render<V: View>(_ view: V, as name: String, width: CGFloat, height: CGFloat,
+                                enhanced: Bool = false) throws -> NSBitmapImageRep {
+        let rect = NSRect(x:0,y:0,width:width,height:height)
+        let win = NSWindow(contentRect:rect,styleMask:[.borderless],backing:.buffered,defer:false)
+        win.isReleasedWhenClosed = false
+        defer { win.close() }
+        win.appearance = NSAppearance(named:enhanced ? .accessibilityHighContrastDarkAqua : .darkAqua)
+        let host = NSHostingView(rootView:view.tapeAppearance(ReadingStyle(large:enhanced,strong:enhanced)).frame(width:width,height:height)
+            .dynamicTypeSize(enhanced ? .xxxLarge : .large)
+            .environment(\.legibilityWeight,enhanced ? .bold : nil))
+        host.frame = rect
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        win.layoutIfNeeded()
+        win.displayIfNeeded()
+        guard let image = host.bitmapImageRepForCachingDisplay(in:host.bounds) else { throw ArchiveError("Missing offscreen view") }
+        host.cacheDisplay(in:host.bounds,to:image)
+        try ScreenProof.check(image,named:"ui-"+name)
+        return image
+    }
+    static func colors() {
+        func luminance(_ color: Color) -> Double {
+            let paint = NSColor(color).usingColorSpace(.sRGB)!
+            func linear(_ u: CGFloat) -> Double { u <= 0.04045 ? u / 12.92 : pow((u+0.055)/1.055,2.4) }
+            return linear(paint.redComponent)*0.2126 + linear(paint.greenComponent)*0.7152 + linear(paint.blueComponent)*0.0722
+        }
+        func ratio(_ a: Color,_ b: Color) -> Double {
+            let x = luminance(a), y = luminance(b)
+            return (max(x,y)+0.05)/(min(x,y)+0.05)
+        }
+        var values = [Double]()
+        for ink in [Sleeve.ink,Sleeve.muted,Sleeve.red,Sleeve.teal] {
+            for surface in [Paper.base,Paper.sheet,Paper.recess,Sleeve.paper] {
+                values.append(ratio(ink,surface))
+            }
+        }
+        for item in TapeInk.allCases { values.append(ratio(item.onPaint,item.paint)) }
+        values += [ratio(Enamel.night,Sleeve.red),ratio(Enamel.night,Sleeve.teal),ratio(LabelStock.ink,Paper.honey),
+                   ratio(LabelStock.pencil,LabelStock.face),ratio(Enamel.type,Enamel.raised)]
+        for surface in [Enamel.night,Enamel.face,Enamel.light] {
+            for color in [Enamel.type,Enamel.muted,Enamel.mint,Enamel.flame,Enamel.gold] {
+                values.append(ratio(color,surface))
+            }
+        }
+        for pair in values { precondition(pair >= 4.5,"Insufficient contrast \(pair)") }
+        print("PASS \(values.count) sRGB text pairs, lowest",String(format:"%.2f to 1",values.min()!))
+    }
+
+    static func speech() {
+        precondition(Spoken.time(0) == "0 seconds")
+        precondition(Spoken.time(4_201_080,precise:true) == "1 hour, 10 minutes, 1 second, 80 milliseconds")
+        precondition(Spoken.time(40,precise:true) == "40 milliseconds")
+        precondition(Spoken.level(-2.2,hasSamples:true).contains("high level"))
+        precondition(Spoken.level(-.infinity,hasSamples:true) == "Digital silence")
+        precondition(Spoken.level(-.infinity,hasSamples:false) == "No samples")
+        let s = Screen()
+        var p = CaptureProgress(phase:.writing)
+        s.capture = p
+        let first = CaptureSpeech.current(s)
+        precondition(first.change(from:CaptureSpeech(phase:.armed)) == "Recording started.")
+        for i in 1...250 {
+            p.video = i*25
+            p.receivedMS = i*1000
+            p.checked = i/15
+            p.audio = i*48_000
+            p.remainingSeconds = 3000-i
+            s.capture = p
+            let now = CaptureSpeech.current(s)
+            precondition(now == first && now.change(from:first) == nil)
+        }
+        s.endRemaining = 15
+        let counting = CaptureSpeech.current(s)
+        precondition(counting.change(from:first)?.contains("Keep Recording") == true)
+        s.endRemaining = 7
+        precondition(CaptureSpeech.current(s).change(from:counting) == nil)
+        precondition(CaptureSpeech(phase:.interrupted,offline:true).change(from:counting)?.contains("interrupted") == true)
+        for phase in [CaptureProgress.Phase.verified,.review,.failed] {
+            precondition(CaptureSpeech(phase:phase).change(from:first) != nil)
+        }
+        print("PASS announcement transitions, 250 quiet recording updates and countdown ticks, spoken units and silence.")
+    }
+
+    static func fixture() -> Screen {
+        let screen = Screen()
+        screen.levels = PictureValues(contrast:112)
+        screen.decoder = DecoderTiming(values:evc_timing(htl:0x802,pll:0x161f1000,alternative:1))
+        screen.state = .stable(.pal)
+        var picture = PictureEvidence()
+        for _ in 0..<25 { picture.add(minY:18,maxY:220,chroma:80) }
+        picture.finish(interval:1,standard:.pal)
+        var check = IntervalCheck()
+        for _ in 0..<4 { check.add(.stable(.pal),vertical:true,vcr:true,color:true) }
+        check.levels.y[16] = 100
+        check.levels.y[254] = 1
+        check.levels.count = 101
+        for second in 1...17 {
+            screen.accept(MonitorSnapshot(elapsed:second,interval:1,picture:picture,incomplete:0,
+                longestGapMS:41.5,samples:48000,audio:.left,leftRMS:-13.6,rightRMS:-.infinity,
+                rails:0,videoErrors:0,audioErrors:0,shortRuns:0,longRuns:0,check:check))
+        }
+        screen.picture = ImageRenderer(content:LinearGradient(colors:[.indigo,.orange],startPoint:.topLeading,
+            endPoint:.bottomTrailing).frame(width:400,height:300)).cgImage
+        return screen
+    }
+
+    // Keep a single native hierarchy mounted. Re-rendering a fresh snapshot
+    // after each seek would miss a stale playhead subscription.
+    static func cursor() throws {
+        let player = FamilyPlayer(), desk = ReviewDesk()
+        player.load(clip:UUID(),copy:nil,duration:92_000,session:nil)
+        let bounds = NSRect(x:0,y:0,width:976,height:127)
+        let window = NSWindow(contentRect:bounds,styleMask:.borderless,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = ActivityTrack(desk:desk,player:player,notes:[],plan:TapeEdits(),trim:ClipRange(),compact:false)
+            .frame(width:bounds.width,height:bounds.height)
+            .background(Enamel.night).tapeAppearance(ReadingStyle(large:false,strong:false))
+        let host = NSHostingView(rootView:content)
+        host.frame = bounds
+        window.contentView = host
+        func check(_ position: Int, x: Int) throws {
+            player.seek(position)
+            RunLoop.main.run(until:Date().addingTimeInterval(0.02))
+            host.layoutSubtreeIfNeeded()
+            window.layoutIfNeeded()
+            CATransaction.flush()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ArchiveError("No cursor bitmap.") }
+            host.cacheDisplay(in:bounds,to:bitmap)
+            let sx = bitmap.pixelsWide/976, sy = bitmap.pixelsHigh/127
+            func ink(_ col: Int) -> Int {
+                (32..<98).filter { row in
+                    guard let c = bitmap.colorAt(x:col*sx,y:row*sy)?.usingColorSpace(.sRGB) else { return false }
+                    return min(c.redComponent,c.greenComponent,c.blueComponent) > 0.75
+                }.count
+            }
+            let observed = max(ink(x-1),ink(x))
+            guard observed >= 50, ink(x+6) < 14, player.point == position else {
+                throw ArchiveError("Cursor mismatch at \(position) ms, x \(x), white \(observed), scale \(sx)x\(sy)")
+            }
+        }
+        try check(23_000,x:282)
+        try check(69_000,x:742)
+        try check(46_000,x:512)
+        desk.zoomed = true
+        desk.centerMS = 30_000
+        RunLoop.main.run(until:Date().addingTimeInterval(0.02))
+        player.seek(81_000)
+        RunLoop.main.run(until:Date().addingTimeInterval(0.02))
+        precondition(desk.centerMS == 81_000)
+        var updates = 0, ticks = 0
+        let redraws = player.objectWillChange.sink { updates += 1 }
+        let clock = player.position.$ms.dropFirst().sink { _ in ticks += 1 }
+        for i in 1...250 { player.seek(i*40); player.seek(i*40) }
+        withExtendedLifetime((redraws,clock)) { precondition(updates == 0 && ticks == 250) }
+        print("PASS mounted cursor at 23, 69 and 46 s, zoom follows 81 s, 250 distinct ticks without a full-player redraw.")
+    }
+
+    static func archiveResponsiveness() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SlowShelf-\(UUID().uuidString)")
+        try LocalStore.directory(root)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let db = CatalogStore(directory:root.appendingPathComponent("Index"))
+        let model = ShelfModel(screen:fixture(),store:db,movies:root.appendingPathComponent("Movies"))
+        try LocalStore.directory(model.movies)
+        func until(_ ready: () -> Bool) throws {
+            let end = Date().addingTimeInterval(5)
+            while Date() < end {
+                if ready() { return }
+                RunLoop.main.run(until:Date().addingTimeInterval(0.002))
+            }
+            throw ArchiveError("Timeout waiting for the synthetic shelf.")
+        }
+        model.boot()
+        try until { !model.busy }
+        let start = DispatchSemaphore(value:0), resume = DispatchSemaphore(value:0)
+        let one = root.appendingPathComponent("First")
+        let two = root.appendingPathComponent("Second")
+        model.remember(one) { store, proposed in
+            start.signal()
+            guard resume.wait(timeout:.now()+4) == .success else { throw ArchiveError("UI waited for disk.") }
+            return try store.commit(proposed)
+        }
+        try until { start.wait(timeout:.now()) == .success }
+        precondition(model.busy && model.index.roots.isEmpty)
+        model.index.style = .list
+        model.index.sort = .title
+        let studio = StudioState(library:model)
+        precondition(studio.select(.guide) && studio.select(.live))
+        model.remember(one)
+        model.remember(two)
+        var completions = 0
+        model.finishForQuit { completions += 1 }
+        precondition(completions == 0 && model.busy)
+        resume.signal()
+        try until { completions == 1 }
+        precondition(!model.busy)
+        let stored = try db.load()
+        precondition(stored.roots == [one.path,two.path] && model.index.roots == stored.roots)
+        precondition(model.index.style == .list && model.index.sort == .title)
+        print("PASS quit held for blocked shelf registration, one duplicate, two durable roots and one completion.")
+
+        FixtureShelf.populate(model,root:root)
+        precondition(model.summary.count == 125 && model.summary.marks == 2)
+        let cached = model.results
+        let navigation = cached.layout(columns:10)
+        for i in 0..<500 {
+            model.select(cached.cards[i%125],show:false)
+            precondition(model.results === cached && model.results.layout(columns:10).ids == navigation.ids)
+        }
+        precondition(cached.layout(columns:4).rows[0].count == 4)
+        func check(_ old: ShelfResults) -> ShelfResults {
+            let current = model.results
+            precondition(old !== current)
+            precondition(current.cards == model.index.visible(search:model.search,filter:model.filter,states:model.entries))
+            return current
+        }
+        model.index.groupEras = true
+        var old = check(cached)
+        precondition(old.sections.count > 1)
+        model.index.sort = .filmed
+        old = check(old)
+        model.index.tapes[0].label.name = "Northern lights"
+        old = check(old)
+        model.search = "Northern lights"
+        old = check(old)
+        precondition(old.cards.count == 1)
+        model.filter = .missing
+        old = check(old)
+        precondition(old.cards.isEmpty)
+        model.entries[model.index.tapes[0].takes[0].id]?.state = .missing
+        old = check(old)
+        precondition(old.cards.count == 1)
+        model.index.tapes.removeLast()
+        precondition(model.summary.count == 124)
+        model.finishForQuit { completions += 1 }
+        let third = root.appendingPathComponent("Third")
+        model.remember(third)
+        try until { completions == 2 }
+        let saved = try db.load()
+        precondition(!model.busy && saved.tapes.count == 124 && saved == model.index)
+        precondition(saved.roots == [one.path,two.path,third.path])
+        precondition(saved.tapes.first?.label.name == "Northern lights" && saved.groupEras && saved.sort == .filmed)
+        print("PASS idle quit committed the final shelf, selection and layout before completion.")
+        print("PASS delayed folder write, duplicate and queued destinations, 500 selections, resize, sort, group, title, search, filter and file changes.")
+    }
+
+    // Invoke the retained actions in the same main-loop turn as the page
+    // change, before a detached hosting view can unregister its shortcuts.
+    static func rapidCommands() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Commands-\(UUID().uuidString)")
+        let screen = Screen()
+        let model = ShelfModel(screen:screen,store:CatalogStore(directory:root),movies:root)
+        let state = StudioState(library:model)
+        let live = StudioCommands(state,page:.live)
+        let archive = StudioCommands(state,page:.archive)
+        var records = 0, edits = 0
+        let record = live { records += 1 }
+        let edit = archive { edits += 1 }
+        let stop = live(screen.requestStop)
+        screen.capture = CaptureProgress(phase:.writing)
+        for i in 1...100 {
+            precondition(state.select(.archive))
+            stop()
+            record()
+            edit()
+            precondition(state.select(.guide))
+            stop()
+            edit()
+            precondition(state.select(.live))
+            edit()
+            record()
+            precondition(screen.stopRequest == nil && edits == i && records == i)
+        }
+        stop()
+        precondition(screen.stopRequest != nil && !state.select(.guide) && state.page == .live)
+        screen.stopRequest = nil
+        precondition(state.select(.guide) && screen.capture?.phase == .writing)
+        precondition(StudioCommands.defaultValue.active)
+        print("PASS 300 immediate page changes, retained shortcuts scoped, and stop confirmation cannot be parked.")
+    }
+
+    static func navigation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Navigation-\(UUID().uuidString)")
+        let model = ShelfModel(screen:fixture(),store:CatalogStore(directory:root),movies:root)
+        InterfaceLab.populate(model,root:root)
+        let encoded = try JSONEncoder().encode(model.index)
+        let restored = try JSONDecoder().decode(FamilyCatalog.self,from:encoded)
+        precondition(restored == model.index && Set(restored.tapes.map(\.label.format)) == Set(TapeSize.allCases))
+        for group in [false,true] {
+            model.index.groupEras = group
+            let cards = model.visible
+            for n in [1,3,11,16,130] {
+                let plan = ShelfNavigation(cards,columns:n,grouped:group)
+                precondition(plan.ids.count == 125 && plan.rows.flatMap { Array($0) } == Array(0..<125))
+                for (line,row) in plan.rows.enumerated() {
+                    precondition(row.count > 0 && row.count <= n)
+                    if group { precondition(Set(row.map { cards[$0].label.era }).count == 1) }
+                    for pos in row {
+                        let id = cards[pos].id
+                        precondition(plan.target(from:id,.first) == cards.first?.id)
+                        precondition(plan.target(from:id,.last) == cards.last?.id)
+                        precondition(plan.target(from:id,.left) == cards[max(0,pos-1)].id)
+                        precondition(plan.target(from:id,.right) == cards[min(pos+1,124)].id)
+                        for (action,offset) in [(ShelfNavigation.Direction.up,-1),(.down,1)] {
+                            let next = line+offset
+                            let target = plan.target(from:id,action)
+                            if !plan.rows.indices.contains(next) { precondition(target == id); continue }
+                            let indexes = plan.rows[next]
+                            let expected = indexes.dropFirst(pos-row.lowerBound).first ?? indexes.last!
+                            precondition(target == cards[expected].id)
+                        }
+                    }
+                }
+            }
+        }
+        model.select(model.index.tapes[0])
+        let marks = RibbonNote.list(model.take!,model.ready?.session)
+        precondition(marks.map(\.time) == [14_160,14_160,48_800,68_920])
+        precondition(marks[0].kind == .moment && marks[1].kind == .flagged)
+        precondition(marks[1].spoken.contains("through 15 seconds, 40 milliseconds"))
+        precondition(RibbonNote.summary(marks) == "2 moments, 2 signal checks")
+        precondition(RibbonNote.target(marks,at:0,id:nil,next:true) == 0)
+        precondition(RibbonNote.target(marks,at:14_160,id:nil,next:false) == 1)
+        precondition(RibbonNote.target(marks,at:14_161,id:nil,next:true) == 2)
+        precondition(RibbonNote.target(marks,at:0,id:nil,next:false) == nil)
+        for i in marks.indices {
+            for next in [true,false] {
+                let j = RibbonNote.target(marks,at:marks[i].time,id:marks[i].id,next:next)
+                let index = i + (next ? 1 : -1)
+                precondition(j == (marks.indices.contains(index) ? index : nil))
+            }
+        }
+        let dense = (0..<2000).map { RibbonNote(id:"collision-\($0)",time:0,name:"Cue \($0)",kind:.moment) }
+        precondition(RibbonNote.ordered(dense).map(\.id) == dense.map(\.id))
+        let spread = dense.enumerated().map { i,n in var v = n; v.time = (i/7)*20; return v }
+        for list in [[],marks,dense,spread] {
+            for time in [-1,0,1,20,299,2_000,5_700,14_160,14_161,68_920,Int.max] {
+                let pair = RibbonNote.neighbors(list,at:time,selected:nil)
+                precondition(pair.previous == list.lastIndex { $0.time <= time })
+                precondition(pair.next == list.firstIndex { $0.time >= time })
+            }
+        }
+        try render(ArchiveView(model:model),as:"review-regular",width:1060,height:784)
+        try render(ArchiveView(model:model),as:"review-large",width:706,height:522,enhanced:true)
+        try ReviewDeskTests.run(model)
+        model.back()
+        print("PASS stable order for 2,000 simultaneous events and both directions across a bookmark and a timed issue.")
+        model.index.groupEras = false
+        model.index.selected = model.index.tapes[3].id
+        for layout in ShelfStyle.allCases {
+            model.index.style = layout
+            try render(ArchiveView(model:model),as:"large-"+layout.rawValue,width:706,height:522,enhanced:true)
+        }
+        model.index.style = .shelf
+        model.blocked = false
+        for (i,tape) in model.index.tapes.enumerated() {
+            let state: TakeState = i%29 == 9 ? .missing : i%19 == 6 ? .review : .ready
+            model.entries[tape.takes[0].id] = ShelfEntry(state:state)
+        }
+        try render(ArchiveView(model:model),as:"shelf",width:1030,height:752)
+        try render(ArchiveView(model:model),as:"wide",width:1440,height:815)
+        let empty = ShelfModel(screen:fixture(),store:CatalogStore(directory:root),movies:root)
+        try render(ArchiveView(model:empty),as:"first",width:730,height:575)
+        try render(ArchiveView(model:empty),as:"first-large",width:706,height:522,enhanced:true)
+        let studio = StudioState(library:model)
+        let selected = model.index.selected
+        for destination in StudioPage.allCases {
+            precondition(studio.select(destination) && studio.page == destination)
+            try render(TapeStudio(state:studio),as:"studio-"+destination.rawValue,width:1140,height:805)
+            try render(TapeStudio(state:studio),as:"top-"+destination.rawValue,width:706,height:580,enhanced:true)
+        }
+        studio.screen.archiveWindow = true
+        precondition(!studio.select(.live) && studio.page == .guide)
+        studio.screen.archiveWindow = false
+        studio.fullScreen = true
+        precondition(studio.select(.live) && studio.cinema)
+        precondition(studio.select(.archive) && !studio.cinema && model.index.selected == selected)
+        studio.screen.capture = CaptureProgress(phase:.writing,receivedMS:62100,verifiedMS:60000,video:1552,audio:2_980_800,checked:4,moments:1,pendingMS:2100)
+        studio.screen.endRemaining = 12
+        try render(TapeStudio(state:studio),as:"top-countdown",width:706,height:580,enhanced:true)
+        precondition(studio.select(.guide) && studio.screen.capture?.receivedMS == 62100)
+        try render(TapeStudio(state:studio),as:"studio-countdown",width:968,height:580,enhanced:true)
+        studio.screen.capture = nil
+        studio.screen.endRemaining = nil
+        print("PASS one window, three pages, two sizes, full screen, setup protection and persistent transfer status.")
+        model.search = "NO MATCH"
+        precondition(ShelfNavigation(model.visible,columns:1,grouped:false).rows.isEmpty)
+        print("PASS 125 tapes × 5 layout widths × grouped and ungrouped navigation, 3 large-text layouts and empty search.")
+    }
+
+    static func main() throws {
+
+        let app = NSApplication.shared
+        if CommandLine.arguments.contains("--test-quit") { try QuitTests.run(app); return }
+        if CommandLine.arguments.contains("--navigation") || CommandLine.arguments.contains("--menu-fill") {
+            // A missed timing threshold should fail the command without
+            // triggering macOS crash reporting on a busy development Mac.
+            do {
+                if CommandLine.arguments.contains("--menu-fill") { try InteractionTests.firstMenuUpdate() }
+                else { try InteractionTests.run() }
+            }
+            catch {
+                FileHandle.standardError.write(Data("FAIL navigation: \(error)\n".utf8))
+                exit(EXIT_FAILURE)
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--motion-proof") { try MotionProof.run(); return }
+        if Bundle.main.bundleIdentifier == "local.tapeshelf.InterfaceLab" {
+            let lab = InterfaceLab()
+            app.setActivationPolicy(.regular)
+            app.delegate = lab
+            withExtendedLifetime(lab) { app.run() }
+            return
+        }
+        try EditorHandoffTests.run()
+        try ConnectionTests.run()
+        try cursor()
+        rapidCommands()
+        try InteractionTests.firstMenuUpdate()
+        try archiveResponsiveness()
+        speech()
+        colors()
+        try navigation()
+        for page in TapeGuide.Page.allCases {
+            try render(TapeGuide(page:page),as:"guide-"+page.rawValue,width:480,height:420,enhanced:true)
+            if page.player {
+                try render(TapeGuide(page:page,device:.canon),as:"canon-"+page.rawValue,width:535,height:640)
+            }
+        }
+        try render(TapeGuide(page:.protect),as:"write-protect",width:540,height:700)
+        print("PASS guide chapters and both device instructions at minimum and regular sizes.")
+        let screen = fixture()
+        for tab in InstrumentPage.allCases {
+            let panel = MonitorView(screen:screen,expanded:true,page:tab)
+            try render(panel,as:tab.rawValue,width:540,height:535,enhanced:true)
+            let metrics = tab.metrics(screen.snapshot!,screen:screen)
+            precondition(Set(metrics.map(\.id)).count == metrics.count)
+            precondition(metrics.allSatisfy { !$0.speech.isEmpty && $0.speech != "—" })
+        }
+        try render(MonitorView(screen:screen,expanded:true),as:"main",width:720,height:790)
+        screen.capture = CaptureProgress(phase:.writing,receivedMS:7_010_560,verifiedMS:6_999_120,video:175_200,audio:336_000_000,checked:465,moments:35,remainingSeconds:182,pendingMS:11440)
+        for n in 1...62 {
+            let frame = TapeSample(startMS:0,endMS:1000,kind:n > 2 ? .idle : .program)
+            _ = screen.watch.add(frame,second:n,receivedMS:7_010_560-1000*(62-n),limit:nil)
+        }
+        try render(MonitorView(screen:screen),as:"end-alert",width:540,height:460,enhanced:true)
+        try render(EndPanel(screen:screen),as:"watch",width:370,height:320,enhanced:true)
+        screen.selectEndPolicy(120)
+        precondition(screen.choice.options.smartEndSeconds == 120 && screen.watch.timerMS == 0)
+        try render(EndPanel(screen:screen),as:"watch-opt",width:370,height:390)
+        try render(RecordingSetup(screen:screen),as:"watch-setup",width:508,height:690)
+        screen.endRemaining = 30
+        try render(MonitorView(screen:screen,expanded:true),as:"writing",width:540,height:460,enhanced:true)
+        screen.capture?.phase = .interrupted
+        screen.handleDisconnect(2)
+        try render(MonitorView(screen:screen,expanded:true),as:"offline-small",width:540,height:460,enhanced:true)
+        screen.capture = nil
+        screen.handleDisconnect(1)
+        try render(MonitorView(screen:screen),as:"offline",width:760,height:670)
+        screen.handleDisconnect(3)
+        try render(MonitorView(screen:screen),as:"offline-unsafe",width:540,height:460,enhanced:true)
+        print("PASS offscreen diagnostics, expanded and recording in small and regular windows.")
+    }
+}

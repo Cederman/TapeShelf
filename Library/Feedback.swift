@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import SwiftUI
+
+// Share the actual state between the monitor, full screen and the small
+// preview on the other pages. USB availability and PAL lock are independent.
+@MainActor extension Screen {
+    var readyToResume: Bool {
+        (capture?.phase == .paused || (capture?.phase == .interrupted && !choice.resumeOnPlayback)) &&
+            readyForInput && capture?.storage?.mayRecord != false && profile == originalProfile && presentation == .locked
+    }
+
+    func captureHeading(_ phase: CaptureProgress.Phase) -> String {
+        guard phase == .interrupted else { return phase.rawValue }
+        if !readyForInput { return "Recording paused" }
+        if originalProfile != profile { return "Restore settings" }
+        if presentation.waitingForVideo { return "Waiting for video" }
+        if choice.resumeOnPlayback { return "Waiting for playback" }
+        return readyToResume ? "Ready to resume" : "Check picture"
+    }
+}
+
+extension CaptureProgress.Phase {
+    var tint: Color {
+        switch self {
+        case .preparing,.finishing: return Enamel.type
+        case .armed,.paused,.interrupted,.review: return Enamel.gold
+        case .writing,.failed: return Enamel.flame
+        case .verified: return Enamel.mint
+        case .disarmed: return Enamel.muted
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .preparing: return "folder.badge.plus"
+        case .armed: return "timer"
+        case .writing: return "record.circle.fill"
+        case .paused,.interrupted: return "pause.circle.fill"
+        case .finishing: return "doc.text.magnifyingglass"
+        case .verified: return "checkmark.seal.fill"
+        case .review: return "flag.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        case .disarmed: return "stop.circle"
+        }
+    }
+}
+
+struct PaperKey: ButtonStyle {
+    var compact = false
+    var emphasized = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.isFocused) private var focused
+    @Environment(\.readingStyle) private var style
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let over = hovering && enabled
+        let box = RoundedRectangle(cornerRadius:compact ? 7 : 9,style:.continuous)
+        let down = configuration.isPressed
+        let rim = focused || over ? Sleeve.teal : style.strong ? Sleeve.ink : Enamel.rim
+        configuration.label
+            .font(style.label.weight(.semibold))
+            .foregroundStyle(emphasized ? Sleeve.teal : Sleeve.ink)
+            .lineLimit(1).padding(.horizontal,compact ? 9 : 12)
+            .frame(minHeight:compact ? 29 : 34)
+            .background(box.fill(down ? Paper.kraft : over ? Enamel.rim : Enamel.raised))
+            .overlay(box.strokeBorder(rim,lineWidth:focused ? 2 : style.stroke))
+            .shadow(color:Paper.shade.opacity(down || !enabled ? 0 : 0.1),radius:1.5,y:1)
+            .scaleEffect(reduced ? 1 : down ? 0.969 : 1)
+            .animation(reduced ? nil : TapeMotion.press,value:down)
+            .animation(reduced ? nil : TapeMotion.hover,value:over)
+            .opacity(enabled ? 1 : 0.58)
+            .contentShape(Rectangle()).focusEffectDisabled().onHover { hovering = $0 }
+    }
+}
+
+// One short glint for an accepted bookmark. A failed click or a preview of
+// an old recording never increments the count and cannot trigger the effect.
+struct MomentKey: View {
+    let count: Int
+    var uncertain = false
+    var action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var receipt: Int?
+    var body: some View {
+        Button(action:action) {
+            HStack(spacing:6) {
+                Image(systemName:receipt == nil ? "star" : "star.fill")
+                    .foregroundStyle(receipt == nil ? Sleeve.ink : Enamel.gold)
+                    .symbolEffect(.bounce,value:reduced ? 0 : count)
+                ViewThatFits(in:.horizontal) {
+                    Text(receipt.map { uncertain ? "Time uncertain" : "Marked \($0)" } ?? "Mark Moment").fixedSize()
+                    Text(receipt.map { uncertain ? "Check" : "\($0)" } ?? "Mark").fixedSize()
+                    EmptyView()
+                }
+            }.monospacedDigit().contentTransition(.opacity)
+        }
+        .buttonStyle(PaperKey())
+        .keyboardShortcut("m",modifiers:[.command,.shift])
+        .accessibilityLabel("Mark moment")
+        .accessibilityValue(Spoken.count(count,"moment") + " saved" + (uncertain ? ". Check the last mark’s timing." : ""))
+        .help(receipt != nil && uncertain ? "Moment saved. Check its time in review because the picture was unstable." :
+              "Mark the picture currently in the viewfinder  ⇧⌘M")
+        .onChange(of:count) { before,after in
+            if after > before { receipt = after }
+        }
+        .task(id:receipt) {
+            guard receipt != nil else { return }
+            do { try await Task.sleep(for:.milliseconds(1550)) } catch { return }
+            receipt = nil
+        }
+        .animation(reduced ? nil : TapeMotion.hover,value:receipt)
+    }
+}
+
+// Only bytes corresponding to independently checked parts earn a solid
+// segment. A completed bar still requires the final manifest to be saved.
+struct FileCheckMeter: View {
+    let progress: CaptureProgress
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.readingStyle) private var style
+    static func fraction(_ p: CaptureProgress) -> Double {
+        let checked = Double(max(0,p.verifiedMS))
+        let total = checked + Double(max(0,p.pendingMS))
+        return total > 0 ? checked/total : 0
+    }
+    var body: some View {
+        let fraction = Self.fraction(progress)
+        VStack(alignment:.leading,spacing:4) {
+            HStack(spacing:4) {
+                ForEach(0..<16,id:\.self) { i in
+                    let fill = min(1,max(0,fraction*16-Double(i)))
+                    Capsule().fill(Enamel.rim).overlay(alignment:.leading) {
+                        GeometryReader { geo in
+                            Capsule().fill(Enamel.mint).frame(width:geo.size.width*fill)
+                        }
+                    }
+                }
+            }.frame(height:5)
+             .animation(reduced ? nil : TapeMotion.settle,value:fraction)
+            Text(progress.pendingMS > 0 ? "Keep the disk connected" : "Finishing the report")
+                .font(style.note).foregroundStyle(Enamel.muted).lineLimit(1).minimumScaleFactor(0.85)
+        }.frame(minWidth:165,maxWidth:260)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("File verification. Keep the disk connected.")
+        .accessibilityValue(Spoken.count(progress.checked,"part") + " checked. " +
+            (progress.pendingMS > 0 ? Spoken.time(progress.pendingMS) + " pending." : "Finishing the report."))
+    }
+}
+
+// A fixed-size confirmation carries the result. An imprint settles only
+// after a transition into the verified state, never on a failed check.
+struct VerificationSeal: View {
+    let valid: Bool
+    var needsReview = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var seated = false
+    var body: some View {
+        Image(systemName:valid ? "checkmark.seal.fill" : needsReview ? "flag.fill" : "exclamationmark.triangle.fill")
+            .font(.system(size:20,weight:.medium))
+            .foregroundStyle(valid ? Sleeve.teal : needsReview ? Enamel.gold : Sleeve.red)
+            .scaleEffect(seated || reduced || !valid ? 1 : 1.43)
+            .rotationEffect(.degrees(seated || reduced || !valid ? 0 : -14))
+            .onAppear { withAnimation(reduced ? nil : TapeMotion.stamp) { seated = true } }
+            .accessibilityHidden(true)
+    }
+}

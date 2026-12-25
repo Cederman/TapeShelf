@@ -1,0 +1,44 @@
+# Local builds and standalone packages belong in GitHub Releases.
+/.build/
+/Releases/
+/dist/
+/.swiftpm/
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# Keep recordings, captures and the on-device investigation private.
+/LocalMedia/
+/Validation/
+/VALIDATION.md
+/VHS-CAPTURE-PLAN.md
+/prototype/
+*.mkv
+*.mp4
+*.mov
+*.avi
+*.dv
+*.wav
+*.aiff
+*.heic
+*.uyvy
+*.s16le
+*.jpg
+*.jpeg
+*.jsonl
+*.log
+*.zip
+*.dmg
+*.pkg
+
+# Local signing, authentication and build configuration.
+.env
+.env.*
+*.key
+*.pem
+*.p8
+*.p12
+*.mobileprovision
+*.keychain*
+*.private
+/.secrets/

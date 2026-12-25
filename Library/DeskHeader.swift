@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import SwiftUI
+
+struct DeskHeader: View {
+    @Environment(\.studioCommands) private var commands
+    @ObservedObject var model: ShelfModel
+    @ObservedObject var draft: ReviewDraft
+    @ObservedObject var desk: ReviewDesk
+    let standalone: Bool
+    var back: () -> Void
+    var label: () -> Void
+    @Environment(\.readingStyle) private var style
+    @State private var showStorage = false
+
+    private var name: String { model.current?.label.name ?? "Tape" }
+    private var storageRate: Int64? {
+        guard let entry = model.ready, let footprint = entry.footprint, footprint.complete,
+              let bytes = footprint.bytes, let ms = entry.session?.verifiedMS, ms > 0 else { return nil }
+        return Int64(exactly:(Double(bytes)*60_000/Double(ms)).rounded())
+    }
+    private var disabled: Bool {
+        draft.changing || model.take == nil ||
+          (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true))
+    }
+    private func export(reviewed: Bool) {
+        guard let clip = model.take, !disabled else { return }
+        model.player.pause()
+        draft.movie = MovieChoices(sources:[clip],reviewed:reviewed)
+    }
+
+    private func storage(_ tape: TapeCard) -> some View {
+        let total = model.footprint(for:tape)
+        return Button { showStorage.toggle() } label: {
+            Label(total.bytes == nil ? "Size unavailable" : total.shortSize,systemImage:"internaldrive")
+                .font(style.note.monospacedDigit()).foregroundStyle(Enamel.muted)
+                .lineLimit(1).minimumScaleFactor(0.82)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Tape storage")
+        .accessibilityValue(total.sizeDescription)
+        .accessibilityHint("Show storage details")
+        .help(total.sizeDescription + ". Show storage details.")
+        .popover(isPresented:$showStorage,arrowEdge:.bottom) {
+            VStack(alignment:.leading,spacing:9) {
+                Text("Tape storage").font(style.title).tapeHeading()
+                LabeledContent("Recording files",value:total.shortSize)
+                    .accessibilityValue(total.sizeDescription)
+                if tape.takes.count > 1, let clip = model.take {
+                    let size = model.entries[clip.id]?.footprint
+                    LabeledContent("Selected clip",value:size?.shortSize ?? "—")
+                        .accessibilityValue(size?.sizeDescription ?? "Recording size unavailable")
+                }
+                if let rate = storageRate {
+                    LabeledContent("Measured per minute",value:StorageText.perMinute(rate))
+                        .help("Average for the selected recording. New tapes can compress differently.")
+                }
+                if let entry = model.ready, entry.copy != nil {
+                    LabeledContent("Viewing MP4",value:entry.viewingCopyBytes.map(StorageText.size) ?? "—")
+                        .help("Stored separately from the recording files.")
+                }
+                Text(total.bytes == nil ? "Refresh Archive when the recording drive is available." :
+                    total.complete ? "File sizes include indexed recording parts and their logs. Viewing movies are separate. Actual disk use can differ." :
+                    "Only available recording files are counted. Refresh Archive after reconnecting a drive or finishing a recording.")
+                    .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+            }
+            .font(style.label).monospacedDigit().foregroundStyle(Enamel.type)
+            .frame(width:286,alignment:.leading).padding(16).background(Enamel.face)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing:10) {
+            Button(action:commands(back)) {
+                Image(systemName:"chevron.left").font(.body.weight(.semibold)).frame(width:13)
+            }.keyboardShortcut(.cancelAction).buttonStyle(DeckButton(compact:true))
+                .help("Back to the selected tape  Esc").accessibilityLabel("Back to archive")
+            VStack(alignment:.leading,spacing:1) {
+                Text(name).font(Paper.title(style.large ? 23 : 21)).tapeHeading()
+                    .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle).help(name)
+                if let tape = model.current { storage(tape) }
+            }
+            Spacer(minLength:0)
+            PaperChoices(name:"Review tools",options:ReviewPage.allCases,selection:$desk.page,shortcuts:true)
+                .fixedSize(horizontal:true,vertical:false).disabled(model.take == nil || draft.changing)
+            Menu {
+                Button("Edit Tape Label…",action:commands(label)).keyboardShortcut("i",modifiers:.command).disabled(model.busy)
+                Button("Capture Again…") { model.capture(again:true) }.disabled(model.fileBusy)
+                if standalone { Button("Show Viewfinder") { model.live() } }
+                Divider()
+                if let clip = model.take {
+                    Button("Export a Range…") { export(reviewed:false) }
+                        .disabled(disabled || desk.fixture)
+                    Button("Make Full Viewing Copy…") {
+                        model.player.pause()
+                        draft.movie = MovieChoices(sources:[clip],full:true,forReview:true)
+                    }.disabled(disabled || desk.fixture)
+                    Button("Show Original Files") { NSWorkspace.shared.activateFileViewerSelecting([clip.folder]) }
+                        .disabled(model.ready?.state == .missing || desk.fixture)
+                }
+            } label: { Image(systemName:"ellipsis.circle").font(.title3).frame(width:24,height:28) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("More tape actions").help("Edit label, capture again or export a range")
+            Button {
+                guard commands.active else { return }
+                export(reviewed:desk.fixture || desk.page != .notes || model.take?.edits.custom == true)
+            } label: { Label("Export…",systemImage:"square.and.arrow.up") }
+                .buttonStyle(DeckButton(finish:.primary,compact:true))
+                .accessibilityLabel("Review MP4 export").keyboardShortcut("e",modifiers:.command)
+                .disabled(disabled).help("Check the movie before saving  ⌘E")
+                .fixedSize()
+        }
+        .foregroundStyle(Enamel.type).padding(.horizontal,Enamel.gutter).padding(.vertical,11)
+        .background(LinearGradient(colors:[Enamel.face,Enamel.night],startPoint:.leading,endPoint:.trailing))
+    }
+}

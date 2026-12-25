@@ -1,0 +1,44 @@
+# Which hardware works with Tape Shelf?
+
+Tape Shelf currently supports **one USB capture family and a PAL video workflow**. The first release target is the **Elgato Video Capture V2** tested on this Mac. The player supplies an analogue picture and sound. The USB adapter converts them for the Mac.
+
+| Component | Support today |
+|---|---|
+| Mac | Apple silicon. The app and USB library require macOS 26.0 or later. A 2021 M1 Pro meets the CPU requirement. Test on the intended Mac before a long transfer. |
+| Capture adapter | Elgato Video Capture, USB vendor and product `0fd9:0037`, device revision `4002` (hex). Verified on Apple silicon, macOS 26.6, at 480 Mb/s through a hub. Other revisions of that pair can match the driver but are unverified. |
+| Picture | Yellow composite, PAL 625/50. Tested with the Panasonic NV-M5 and VW-AM5E adapter, and the Canon UC200. The S-Video socket can be selected in the app. A real S-Video transfer is still to be checked. |
+| Sound | The white input carries left or mono. Leave red disconnected for a mono source. Both incoming channels are preserved. Listening in mono sends the white input to both ears. True stereo separation remains to be verified with a two-channel source. |
+| Cassette and player | A matching player is essential. The Panasonic takes full-size PAL VHS and plays SP. The Canon is an 8 mm machine. A Hitachi menu reached the Mac through SCART, but that alone does not establish tape playback. |
+| Outside the current scope | USB webcams, other USB capture products, HDMI, direct DV/FireWire, NTSC and SECAM. A player with a compatible PAL analogue output can be tried independently of its tape format. This would be an analogue transfer. |
+
+## Check the connection
+
+1. **On the player**, use the video and audio **outputs**. With SCART, check the adapter points out of the player. Follow the [player-specific guide](PLAYBACK.md) for the controls.
+2. **On the Mac**, open Viewfinder with ⌘1. Close any other app using the same USB device. Choose the input you actually wired. For the yellow lead, use **Composite**.
+3. **Check the device name** in the input control. The app shows it once the driver starts streaming. A smaller window may shorten the name. The input menu and accessibility description give the full model. The adapter can be active while waiting for video.
+4. **Check a moving scene and the audio meters** before recording. Use **Show input** to see a confirmed idle field. A blue field, a player menu and the camera lens can all arrive through a working cable. No signal reading identifies the tape, its position or whether more scenes follow.
+5. If USB drops during capture, stop the player, reconnect and inspect the scene before resuming. Keep the disk attached. If the device disconnects during Resume, the app discards that request. Check the input again before continuing. [Recording and recovery](RECORDING.md) explains how to continue a take and check the join.
+
+The connection name describes the **USB adapter**. Two adapters with the same model and revision look alike to Tape Shelf. No serial number is saved. Composite and S-Video carry no reliable player model or tape identity. Changing the camera instructions in Guide never changes the hardware. New capture profiles include the adapter name, USB ID and revision when available. They omit the serial number. Older recordings remain readable.
+
+## Check responsiveness without a cassette
+
+Use the camera's live picture or a player's menu. Leave the tape out and confirm that no recording, export or still save is in progress.
+
+1. **On the Mac**, switch between Viewfinder, Archive and Guide with ⌘1, ⌘2 and ⌘3. The selected tab should change immediately. Tab to the navigation and use the arrow keys to move the gold keyboard focus along with it.
+2. **On the camera or player**, turn off the source while leaving the USB adapter attached. The device name should stay visible. A decoder idle field can lead to the waiting scene. A real blue or black picture may still be valid video.
+3. **At the Mac**, to check USB recovery, unplug only the capture adapter. Leave the hub, disk and power connected. The viewfinder should clear its last frame, remove the device name and prevent a new recording. You can still open **Plan**. Switch pages while it waits.
+4. **Reconnect the adapter** and turn on the source. Wait for the device name, then look for a fresh moving picture. Confirm the meters react if the source supplies sound. Reconnecting a device alone should never start a new recording.
+
+The `make test-reconnect-soak` and `make test-capture-navigation` tests exercise delayed release and repeated recovery. A physical check also includes the time the USB controller and driver take to report the change. To test interruption during a recording, use a replaceable test source in a separate session.
+
+## Adding a capture adapter
+
+The app has a common monitoring interface and one concrete driver. There is no plug-in installer. A new backend requires code and hardware validation.
+
+1. **Recognize and claim the device.** Define a `CaptureHardware` identity in [Monitor.swift](Diagnostics/Monitor.swift) using the backend's verified identifiers. Extend [the USB watcher](Library/CaptureDeviceArrival.swift) for that family or provide its native discovery path. Route a chosen device to its own worker in [Preview.swift](Diagnostics/Preview.swift). The current driver claims the first device matching its exact ID. Multiple devices would need explicit selection. Never send this driver's control transfers to an unrelated device.
+2. **Separate arrival, connection and picture.** Arrival can wake a pending retry. Announce `MonitorDisplay.connected` only after a successful stream start. Pass settings, loss, recording status and fresh frames through the current session. Discard late replies after a route change. Drain transfers before releasing ownership or reopening. A failed drain must inhibit retries. Preserve the difference between no device, no picture, weak picture and a valid lock in [ViewfinderSignal.swift](Library/ViewfinderSignal.swift).
+3. **Meet the media contract or extend it explicitly.** [The callbacks](Diagnostics/Monitor.swift) supply packed UYVY, 720 × 576, 829,440 bytes per complete frame at 25 frames/s with both fields intact. PAL 4∶3 uses a 16∶15 sample aspect ratio. Audio is signed little-endian 16-bit interleaved stereo PCM, 48,000 sample frames/s, four bytes per sample frame. Use a shared monotonic nanosecond clock and document when each block was timestamped. Report incomplete frames, discontinuities and audio errors. Copy temporary buffers into bounded queues. Keep display work, storage, decoding and compression off the driver callback.
+4. **Gate device-specific features.** Define the available sockets, pixel format, field order, audio mapping, lock readings and controls. The tested decoder's uniform blue field, timing comparison and grouped picture writes are specific to it. The optional control writes require revision `0x4002`, PAL and composite. See [the driver notes](Vendor/libevc/UPSTREAM.md) and [input routing](Library/VideoInput.swift). Do not apply a blue or silence rule to another device without calibration.
+5. **Protect the master.** Extend [the capture profile](Recorder/Session.swift) and [signal log](CAPTURE-LOG.md) if needed. Refuse an incompatible mid-take resume. A new standard needs matching timestamps, geometry, levels, field order, audio timing, storage forecasts, stills, activity classification, export and AirPlay tests. Start with [packets](Recorder/Packets.swift), [storage](Recorder/Storage.swift) and [media verification](Recorder/Media.swift). Changing a USB ID alone is insufficient.
+6. **Test in stages.** Run `make test test-interface test-recorder test-reconnect` with synthetic inputs, then `make test-combined` for local loopback. With suitable hardware, use a replaceable test source of known duration, motion, colour, separate left and right cues and an audio/visual sync reference. Check the beginning and end, genuine blanks, quiet scenes, pause, search, power loss, USB return and incompatible-device refusal. Compare the saved lossless parts, log, viewing copy and receiver. Record the exact hardware, OS, limits and results in your change notes before advertising support.

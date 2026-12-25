@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Offline comparison through the local monitor and the AirPlay encoder. Reads
+// the previously saved Fuji fixture only. No listener, USB, new media or sound
+// output. Decode the fragments in memory at the stream's own sample rate.
+import Foundation
+import Darwin
+import AVFoundation
+
+@main enum AirSamples {
+    struct Block {
+        let video: Bool, offset: Int, bytes: Int, time: UInt64
+        init?(_ line: Substring) {
+            let f = line.split(separator:",",omittingEmptySubsequences:false)
+            guard f.count == 5, let at = Int(f[1]), let count = Int(f[2]), let ns = UInt64(f[3]) else { return nil }
+            video = f[0] == "video"
+            let step = video ? PALTransport.videoSize : 4
+            offset = at * step
+            bytes = count * step
+            time = ns
+        }
+    }
+    static func transform(_ exe:URL,_ args:[String],_ data:Data) throws -> Data {
+        let job = Process(), src = Pipe(), dst = Pipe()
+        job.executableURL = exe
+        job.arguments = args
+        job.standardInput = src
+        job.standardOutput = dst
+        guard fcntl(src.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1) != -1 else { throw ArchiveError("Pipe setup failed.") }
+        try job.run()
+        let sent = DispatchSemaphore(value:0)
+        DispatchQueue.global(qos:.utility).async {
+            defer { try? src.fileHandleForWriting.close(); sent.signal() }
+            try? src.fileHandleForWriting.write(contentsOf:data)
+        }
+        let bytes = dst.fileHandleForReading.readDataToEndOfFile()
+        job.waitUntilExit()
+        guard sent.wait(timeout:.now()+5) == .success, job.terminationStatus == 0 else { throw ArchiveError("Decode failed.") }
+        return bytes
+    }
+    static func stream(_ pic:Data, _ pcm:Data, _ rows:[Block], delay:Int) throws -> Data {
+        let encoder = try AirEncoder(wide:false,stereo:false)
+        encoder.setSoundDelay(delay)
+        defer { encoder.stop() }
+        let feed = AirFeed()
+        feed.attach(encoder)
+        let until = Date().addingTimeInterval(30)
+        for row in rows {
+            while encoder.queued > 4_000_000 {
+                if let error = encoder.problem { throw ArchiveError(error) }
+                guard Date()<until else { throw ArchiveError("Encoder stalled.") }
+                usleep(2500)
+            }
+            let source = row.video ? pic : pcm
+            precondition(row.offset >= 0 && row.offset+row.bytes <= source.count)
+            source.withUnsafeBytes { p in
+                feed.send(video:row.video,time:row.time,bytes:p.baseAddress!.advanced(by:row.offset),length:row.bytes,intact:true)
+            }
+        }
+        feed.attach(nil)
+        while encoder.window.status.segments < 10 {
+            if let error = encoder.problem { throw ArchiveError(error) }
+            guard Date()<until else { throw ArchiveError("Too few fragments.") }
+            usleep(5000)
+        }
+        var result = encoder.window.resource("init.mp4")!.bytes
+        for n in 0..<10 { result.append(encoder.window.resource("\(n).m4s")!.bytes) }
+        return result
+    }
+    static func left(_ pcm:Data) -> [Double] {
+        pcm.withUnsafeBytes { raw in
+            let src = raw.bindMemory(to:Int16.self)
+            return stride(from:0,to:src.count,by:2).map { Double(src[$0]) }
+        }
+    }
+    // Normalized correlation across +/- 32 ms including one AAC priming
+    // packet. A speed error moves the best match as elapsed time grows.
+    static func match(_ raw:[Double], _ coded:[Double], _ at:Int, expected: Int) -> (Int,Double) {
+        let n = 4800
+        var best = -2.0, shift = 0, power = 0.0, xSum = 0.0
+        for i in at..<at+n { let x = raw[i]; xSum += x; power += x*x }
+        for lag in (expected-1536)...(expected+1536) {
+            var xy = 0.0, yy = 0.0, ySum = 0.0
+            for i in at..<at+n {
+                let x = raw[i], y = coded[i+lag]
+                xy += x*y; yy += y*y; ySum += y
+            }
+            let scale = sqrt(max(1,(power-xSum*xSum/Double(n))*(yy-ySum*ySum/Double(n))))
+            let r = (xy-xSum*ySum/Double(n))/scale
+            if r > best { best = r; shift = lag }
+        }
+        return (shift,best)
+    }
+    // Render the actual mono monitor graph into memory. Offline mode must
+    // succeed before prepare() can start the engine. A hardware rate of 44.1
+    // kHz also exercises the mixer's rate conversion from 48 kHz input.
+    static func monitor(_ sound:Data, rate:Int) throws {
+        let live = LiveAudio()
+        let format = AVAudioFormat(standardFormatWithSampleRate:Double(rate),channels:1)!
+        let quantum = AVAudioFrameCount(rate * 80 / 1000)
+        try live.engine.enableManualRenderingMode(.offline,format:format,maximumFrameCount:quantum)
+        guard live.engine.isInManualRenderingMode,live.engine.manualRenderingMode == .offline,
+              let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:quantum),
+              sound.count >= 480_000 * 4 else { throw ArchiveError("Offline monitor unavailable.") }
+        try live.prepare()
+        defer { live.finish() }
+        var frames = [Double]()
+        try sound.withUnsafeBytes { bytes in
+            let source = bytes.bindMemory(to:Int16.self).baseAddress!
+            var input = 0
+            for block in 0..<125 {
+                // Queue another 80 ms ahead to keep the graph fed through
+                // each offline pull, including any sample rate conversion.
+                while input < min((block+2)*3840,480_000) {
+                    live.submit(source.advanced(by:2*input),384)
+                    input += 384
+                }
+                live.work.sync {}
+                let result = try live.engine.renderOffline(quantum,to:buffer)
+                guard result == .success, buffer.frameLength == quantum,
+                      let data = buffer.floatChannelData?[0] else { throw ArchiveError("Offline render failed.") }
+                for i in 0..<Int(quantum) { frames.append(Double(data[i])*32768) }
+            }
+        }
+        guard frames.count == rate*10, live.dropped == 0, live.queued == 480_000 else {
+            throw ArchiveError("Missing monitor samples.")
+        }
+        // Compare both rates on the original 48 kHz time grid.
+        let reference = left(sound)
+        let output = (0..<480_000).map { i -> Double in
+            let pos = Double(i*rate)/48000, j = Int(pos)
+            let next = frames[min(j+1,frames.count-1)]
+            return frames[j]+(next-frames[j])*(pos-Double(j))
+        }
+        let windows = (0..<10).map { match(reference,output,$0*48000+19200,expected:0) }
+        let offsets = windows.map { $0.0 }, minimum = windows.map { $0.1 }.min()!
+        print("Mac offline \(rate) Hz, white channel offsets on 48 kHz grid \(offsets), minimum r \(minimum)")
+        guard minimum >= 0.98, offsets.max()!-offsets.min()! <= 1, abs(offsets[0]) <= 128 else {
+            throw ArchiveError("Monitor changed the timing or sound.")
+        }
+        print("PASS offline local listening at \(rate) Hz. No hardware output.")
+    }
+    static func main() throws {
+        setbuf(stdout,nil)
+        let root = URL(fileURLWithPath:"LocalMedia/Fuji-E180-01",isDirectory:true)
+        let video = try Data(contentsOf:root.appendingPathComponent("frames.uyvy"),options:.mappedIfSafe)
+        let sound = try Data(contentsOf:root.appendingPathComponent("sound.s16le"),options:.mappedIfSafe)
+        let rows = try String(contentsOf:root.appendingPathComponent("arrivals.csv"),encoding:.utf8)
+            .split(separator:"\n").dropFirst().compactMap(Block.init).sorted { $0.time < $1.time }
+        guard rows.count == 1800 else { throw ArchiveError("Wrong arrival fixture.") }
+        for rate in [48000,44100] { try monitor(sound,rate:rate) }
+        for delay in [0,-300,300,-20,20] {
+            try verify(video:video,sound:sound,rows:rows,delay:delay)
+        }
+    }
+    static func verify(video:Data,sound:Data,rows:[Block],delay:Int) throws {
+        print("Comparing the white input with the TV encode. Sound delay \(delay) ms.")
+        let media = try stream(video,sound,rows,delay:delay)
+        let tools = try MediaTools.locate()
+        let info = String(decoding:try transform(tools.probe,["-v","error","-protocol_whitelist","pipe","-select_streams","a:0","-show_entries","stream=sample_rate,channels,codec_name,start_time","-of","compact","pipe:0"],media),as:UTF8.self)
+        print(info.trimmingCharacters(in:.whitespacesAndNewlines))
+        guard info.contains("sample_rate=48000"),info.contains("channels=2") else { throw ArchiveError("Wrong audio format.") }
+        let bytes = try transform(tools.ffmpeg,MediaTools.base+["-protocol_whitelist","pipe","-i","pipe:0","-map","0:a:0","-f","s16le","pipe:1"],media)
+        let raw = left(sound), coded = left(bytes)
+        guard raw.count >= 480000 && coded.count >= 475000 else { throw ArchiveError("Too little audio.") }
+        var offsets = [Int](), minimum = 1.0
+        for i in 0..<10 {
+            let t = i * 48000 + 19200
+            let (delta,score) = match(raw,coded,t,expected:delay*48)
+            print(String(format:"%.1f s   lag %+5d samples   r %.5f",Double(t)/48000,delta,score))
+            offsets.append(delta)
+            minimum = min(minimum,score)
+        }
+        guard minimum >= 0.9 && offsets.allSatisfy({abs($0-delay*48) <= 3}) else { throw ArchiveError("Audio timing or correlation mismatch.") }
+        print("PASS 10 matched windows over 9 s. No measurable time stretch in encoded sound. No external output.")
+    }
+}

@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import Foundation
+import CryptoKit
+import Darwin
+
+struct ArchiveError: LocalizedError, CustomStringConvertible {
+    let description: String
+    init(_ text: String) { description = text }
+    var errorDescription: String? { description }
+}
+
+enum LocalStore {
+    static func free(_ dir: URL) throws -> Int64 {
+        var info = statfs()
+        guard statfs(dir.path, &info) == 0 else { throw ArchiveError("Cannot reach the selected volume.") }
+        guard info.f_flags & UInt32(MNT_LOCAL) != 0 else {
+            throw ArchiveError("Choose a local disk for recording.")
+        }
+        return Int64(info.f_bavail) * Int64(info.f_bsize)
+    }
+    static func directory(_ url: URL) throws {
+        guard mkdir(url.path, 0o700) == 0 else { throw ArchiveError("Couldn’t create a new folder. Check the destination.") }
+    }
+    static func writer(_ path: URL) throws -> FileHandle {
+        let fd = open(path.path, O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw ArchiveError("Couldn’t create " + path.lastPathComponent + ". Check available space and access.") }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+    static func syncFolder(_ path: URL) throws {
+        let fd = open(path.path,O_RDONLY | O_CLOEXEC | O_DIRECTORY)
+        guard fd >= 0 else { throw ArchiveError("Cannot reopen the recording folder.") }
+        defer { close(fd) }
+        if fsync(fd) != 0 && errno != EINVAL && errno != ENOTSUP {
+            throw ArchiveError("The disk could not confirm the folder update.")
+        }
+    }
+    static func save(_ bytes: Data, to path: URL) throws {
+        let folder = path.deletingLastPathComponent()
+        let temp = folder.appendingPathComponent("." + UUID().uuidString + ".writing")
+        let handle = try writer(temp)
+        try handle.write(contentsOf: bytes)
+        try handle.synchronize()
+        try handle.close()
+        guard rename(temp.path, path.path) == 0 else { throw ArchiveError("The recording index could not be updated.") }
+        try syncFolder(folder)
+    }
+    static func json<T: Encodable>(_ value: T, at path: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        try save(encoder.encode(value), to:path)
+    }
+    // Indexes come from folders the user can move or copy. Reject truncated,
+    // oversized or linked files before using their counts or running a helper.
+    static func readIndex(_ path: URL, limit: Int = 32 * 1024 * 1024) throws -> Data {
+        let fd = open(path.path,O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw ArchiveError("Missing or unavailable index " + path.lastPathComponent + ".") }
+        let input = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer { try? input.close() }
+        var stats = stat()
+        guard fstat(fd,&stats) == 0, stats.st_mode & S_IFMT == S_IFREG,
+              stats.st_size > 0, stats.st_size <= limit,
+              let data = try input.read(upToCount:Int(stats.st_size)), data.count == stats.st_size else {
+            throw ArchiveError("Check the size and contents of " + path.lastPathComponent + ".")
+        }
+        return data
+    }
+    static func load<T: Decodable>(_ path: URL) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(T.self,from:readIndex(path))
+    }
+    static func publish(_ temp: URL, to path: URL) throws {
+        guard renamex_np(temp.path, path.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw ArchiveError("A file already exists or could not be published. Both copies were kept.")
+        }
+        try syncFolder(path.deletingLastPathComponent())
+    }
+    static func hash(_ url: URL, check: () throws -> Void = {}) throws -> String {
+        let f = try FileHandle(forReadingFrom: url)
+        defer { try? f.close() }
+        return try hash(f,check:check)
+    }
+    static func hash(_ f: FileHandle, check: () throws -> Void = {}) throws -> String {
+        var hash = SHA256()
+        // A multi-hour archive can be hundreds of GB. Reuse this allocation
+        // even on worker threads with a long-lived autorelease pool.
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount:1<<20,alignment:64)
+        defer { buffer.deallocate() }
+        while true {
+            try check()
+            let n = Darwin.read(f.fileDescriptor,buffer.baseAddress,buffer.count)
+            if n == 0 { break }
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { throw ArchiveError("Could not read the file for verification.") }
+            hash.update(bufferPointer:UnsafeRawBufferPointer(rebasing:buffer[..<n]))
+        }
+        return digest(hash)
+    }
+    static func digest(_ hash: SHA256) -> String {
+        hash.finalize().map { String(format:"%02x",$0) }.joined()
+    }
+}
+
+struct CaptureProfile: Codable, Equatable {
+    var input = "PAL composite"
+    var picture = "Neutral"
+    var timing = "Original"
+    var monitoring = "White input in mono"
+    var geometry = "720 × 576, 25 interlaced fps, UYVY, 16:15 SAR, top field first assumed"
+    var sound = "48 kHz, stereo 16-bit PCM, unchanged"
+    var brightness: Int?
+    var contrast: Int?
+    var saturation: Int?
+    var hue: Int?
+    var htlHex: String?
+    var pllHex: String?
+    // Optional for pre-device-identity archives and synthetic inputs. Never a serial number.
+    var captureDevice: String?
+    var usbID: String?
+    var usbRevision: String?
+}
+
+struct ArchiveEvent: Codable, Equatable {
+    var atMS: Int
+    var throughMS: Int?
+    var track: String
+    var reason: String
+    var uncertain = true
+    var code: String?
+    var valid: Bool {
+        ArchiveSession.times.contains(atMS) && (throughMS.map { $0 >= atMS && ArchiveSession.times.contains($0) } ?? true)
+    }
+}
+
+struct ArchiveMark: Codable, Identifiable {
+    var id = UUID()
+    var atMS: Int
+    var name: String
+    var estimated = true
+    var hostNS: UInt64?
+    var part: Int?
+    var frame: Int?
+    var uncertain: Bool?
+}
+
+// Approximate one-second observations from live input. Keep these separate
+// from file integrity and from the physical tape's remaining contents.
+struct CaptureEvidence: Codable, Equatable {
+    var windows = 0
+    var stableVCR = 0
+    var changingWithAudio = 0
+    var quietNoVCR = 0
+    var idle = 0
+    var overWhite = 0
+    var peakDB: Double?
+    var firstPlaybackMS: Int?
+    var lastPlaybackMS: Int?
+    var warning: String? {
+        guard windows >= 3, stableVCR == 0 else { return nil }
+        if quietNoVCR >= windows-1 { return "No tape playback detected. A stopped or empty camera can show a live lens view." }
+        if idle >= windows-1 { return "The input showed the decoder’s idle picture. Check the recording." }
+        return "Tape playback was not confirmed. Check the picture and sound."
+    }
+    var description: String {
+        var result = "Stable PAL with VCR flag in \(stableVCR) of \(windows) checks. Motion with sound in \(changingWithAudio). Quiet PAL without the flag in \(quietNoVCR). Blue idle output in \(idle)."
+        if let peakDB { result += String(format:" White input peak %.1f dBFS.",peakDB) }
+        if overWhite > 0 { result += " High picture levels in \(overWhite) tape checks." }
+        if let start = firstPlaybackMS, let end = lastPlaybackMS {
+            result += " First and last motion with audio near \(ArchiveSession.time(start)) and \(ArchiveSession.time(end))."
+        }
+        return result
+    }
+}
+
+struct SegmentInfo: Codable, Identifiable {
+    var id: Int
+    var startMS: Int
+    var endMS: Int
+    var stem: String { String(format:"Part-%05d",id) }
+    var file: String { stem + ".mkv" }
+    var videoFrames = 0
+    var soundFrames = 0
+    var audioPackets = 0
+    var audioLimits: AudioLimits?
+    var damaged = 0
+    var bytes: UInt64 = 0
+    var pictureSHA256 = ""
+    var soundSHA256 = ""
+    var indexSHA256 = ""
+    var masterSHA256: String?
+    var verified = false
+    var error: String?
+    var events = [ArchiveEvent]()
+    var duration: Int { max(0,endMS-startMS) }
+    // Parts normally span 15 s. Allow a wide margin for future part sizes
+    // and interruptions while keeping packet arithmetic and memory bounded.
+    func valid(id expected: Int) -> Bool {
+        guard id == expected, ArchiveSession.times.contains(startMS), ArchiveSession.times.contains(endMS),
+              endMS >= startMS, endMS-startMS <= 600_000, (0...60_000).contains(videoFrames),
+              (0...1_000_000).contains(audioPackets), (0...28_800_000).contains(soundFrames),
+              (0...videoFrames).contains(damaged), soundFrames >= audioPackets,
+              (soundFrames == 0) == (audioPackets == 0), videoFrames + audioPackets > 0,
+              events.allSatisfy(\.valid) else { return false }
+        if let counts = audioLimits, !counts.left.valid(self) || !counts.right.valid(self) { return false }
+        let rawBytes = UInt64(videoFrames * PALTransport.videoSize + soundFrames * 4 + PALTransport.header.count)
+        guard bytes >= rawBytes, bytes <= rawBytes + UInt64(videoFrames + audioPackets)*64 else { return false }
+        func digest(_ text: String) -> Bool {
+            text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
+        return digest(pictureSHA256) && digest(soundSHA256) && digest(indexSHA256) &&
+            (masterSHA256.map(digest) ?? !verified)
+    }
+}
+
+// Optional for archives from before 0.7. Recovered recordings retain
+// the original log identity, even when segment numbers have changed.
+struct CaptureLogInfo: Codable, Equatable {
+    static let filename = "CaptureLog.jsonl"
+    var file = filename
+    var schemaVersion = 1
+    let sourceSessionID: UUID
+    var entries = 0
+    var measurements = 0
+    var sha256: String?
+    var issue: String?
+}
+
+struct ArchiveSession: Codable, Identifiable {
+    var format = 1
+    var id = UUID()
+    var tapeID = UUID()
+    var created = Date()
+    var title = "Untitled VHS"
+    var startedBy: String?
+    var requestedLimitMS: Int?
+    var bufferedMS: Int?
+    var finishReason: String?
+    // Positions of intentional joins. Separate from transport errors and
+    // user bookmarks. A pause without a following packet creates no entry.
+    var manualJoinsMS: [Int]?
+    var evidence: CaptureEvidence?
+    var captureLog: CaptureLogInfo?
+    var clockEvidence: ClockEvidence?
+    var profile: CaptureProfile
+    var originNS: UInt64?
+    var state = "Preparing"
+    var closed: Date?
+    var failure: String?
+    var segments = [SegmentInfo]()
+    var events = [ArchiveEvent]()
+    var moments = [ArchiveMark]()
+    var activePart: Int?
+    var incomingMS = 0
+    var verifiedMS: Int {
+        var total = 0, end = 0
+        for s in segments where s.verified {
+            total += max(0,s.endMS-max(end,s.startMS))
+            end = max(end,s.endMS)
+        }
+        return total
+    }
+    var hasIssues: Bool {
+        failure != nil || captureLog?.issue != nil || evidence?.warning != nil || !events.isEmpty || segments.contains { !$0.verified || !$0.events.isEmpty || $0.damaged > 0 }
+    }
+    var finished: Bool { closed != nil && activePart == nil && !segments.isEmpty && segments.allSatisfy(\.verified) }
+    // A verified copy of a quiet camera feed has a source question,
+    // separate from damage, a USB interruption or a failed file check.
+    var playbackOnlyWarning: Bool {
+        finished && evidence?.warning != nil && failure == nil && captureLog?.issue == nil &&
+        events.isEmpty && segments.allSatisfy { $0.events.isEmpty && $0.damaged == 0 }
+    }
+    static let indexName = "Capture.json"
+    static let times = 0...2_678_400_000
+    func save(_ folder: URL) throws { try LocalStore.json(self,at:folder.appendingPathComponent(Self.indexName)) }
+    static func read(_ folder: URL) throws -> Self {
+        let session: Self = try LocalStore.load(folder.appendingPathComponent(indexName))
+        guard session.format == 1, times.contains(session.incomingMS),
+              session.evidence.map({ (0...3_000_000).contains($0.windows) }) ?? true,
+              session.clockEvidence?.valid ?? true,
+              session.activePart == nil || session.activePart == session.segments.count+1,
+              session.events.allSatisfy(\.valid),
+              session.manualJoinsMS?.allSatisfy(times.contains) ?? true,
+              session.moments.allSatisfy({ times.contains($0.atMS) }),
+              Set(session.moments.map(\.id)).count == session.moments.count,
+              session.segments.enumerated().allSatisfy({ $0.element.valid(id:$0.offset+1) }),
+              zip(session.segments,session.segments.dropFirst()).allSatisfy({ $0.startMS <= $1.startMS }) else {
+            throw ArchiveError("This capture index has an unsupported layout.")
+        }
+        return session
+    }
+    static func time(_ ms: Int) -> String {
+        let s = max(0,ms)/1000
+        return String(format:"%02d:%02d:%02d",s/3600,s/60%60,s%60)
+    }
+    func saveReport(_ folder: URL) throws {
+        var rows = ["# " + title, "", state, "", "Captured on " + created.ISO8601Format(),
+                    "",startedBy ?? "Manual recording",
+                    bufferedMS.map { "Included about \($0) ms from the armed buffer." } ?? "",
+                    requestedLimitMS.map { "Selected limit \($0/1000) seconds." } ?? "",
+                    finishReason ?? "",
+                    "","## Source", "",profile.input,profile.geometry,profile.sound,profile.picture,profile.timing,
+                    "", "## File checks","",
+                    "Checked files were closed and decoded. Their video and PCM hashes, packet counts, timestamps and stream formats matched the incoming samples. This does not rate picture quality or establish lip sync.",
+                    "","Part | Start | End | Video frames | PCM sample frames | Checked","---|---|---|---|---|---"]
+        for s in segments {
+            rows.append([s.stem,Self.time(s.startMS),Self.time(s.endMS),String(s.videoFrames),String(s.soundFrames),s.verified ? "Yes" : "Pending"].joined(separator:" | "))
+        }
+        rows += ["","## Things to review","","Time estimates use USB arrival and sample clocks. A delayed block may also reflect host buffering. Missing frames and audio are never invented for the master."]
+        if let failure { rows += ["",failure] }
+        if let log = captureLog {
+            rows += ["","## Recording log","",
+                     "CaptureLog.jsonl · version \(log.schemaVersion) · \(log.entries) entries · \(log.measurements) signal readings.",
+                     "Each complete line is one JSON record. Times are milliseconds from the Mac recording’s origin. Match signal samples to the host_ns column in Part-*.csv. The first interval can overlap the start.",
+                     "A likely blank interval estimates what reached the capture device. More recorded scenes may follow. The app preserves these intervals.",
+                     "Source recording ID \(log.sourceSessionID.uuidString)."]
+            if log.sourceSessionID != id { rows += ["The log uses the original recording’s part numbers. Match by session time in this recovered copy."] }
+            if let hash = log.sha256 { rows += ["Log SHA-256 \u{60}\(hash)\u{60}"] }
+            if let issue = log.issue { rows += ["",issue] }
+        }
+        if let clockEvidence { rows += ["",clockEvidence.description] }
+        if let stats = measuredAudio {
+            rows += ["",stats.left.summary("White"),stats.right.summary("Red"),
+                     "These counts refer to the saved PCM. Full-scale samples alone do not prove distortion."]
+        }
+        if let evidence {
+            if let message = evidence.warning { rows += ["",message] }
+            rows += ["",evidence.description,"Live checks describe the source around each interval. The VCR flag alone cannot establish what was recorded on a cassette."]
+        }
+        for s in segments {
+            if let error = s.error { rows.append("- " + s.stem + " · " + error) }
+            if s.damaged > 0 { rows.append("- " + s.stem + " · " + String(s.damaged) + " flagged video frames may include reused rows.") }
+        }
+        if let joins = manualJoinsMS, !joins.isEmpty {
+            rows += ["", "## Recording pauses", "", "The Mac omitted the paused time. Check these joins in the archive."]
+            for time in joins { rows.append("- " + Self.time(time) + " · resumed recording") }
+        }
+        let allEvents = (events + segments.flatMap(\.events)).sorted { $0.atMS < $1.atMS }
+        for event in allEvents {
+            let when = Self.time(event.atMS) + (event.throughMS.map { "–" + Self.time($0) } ?? "")
+            rows.append("- " + when + " · " + event.track + " · " + event.reason)
+        }
+        if !hasIssues { rows += ["", "No interruptions were flagged in the incoming tracks."] }
+        if !moments.isEmpty {
+            rows += ["","## Moments",""]
+            for m in moments {
+                var location = Self.time(m.atMS) + String(format:".%03d",m.atMS%1000)
+                if let p = m.part, let f = m.frame { location += " · Part \(p), frame \(f)" }
+                if m.estimated { location += " · estimated" }
+                if m.uncertain == true { location += " · check signal" }
+                rows.append("- " + location + " · " + m.name)
+            }
+        }
+        rows += ["","Full timing details and hashes are in Capture.json and each part’s CSV. Keep these files together.", ""]
+        try LocalStore.save(Data(rows.joined(separator:"\n").utf8),to:folder.appendingPathComponent("Capture report.md"))
+    }
+}

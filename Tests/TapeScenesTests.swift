@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import Foundation
+
+// Synthetic RGB thumbnails and numeric signal observations only.
+enum TapeScenesTests {
+    private static func image(_ pixel: (Int, Int) -> (Int, Int, Int)) -> [UInt8] {
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(48*36*3)
+        for y in 0..<36 {
+            for x in 0..<48 {
+                let (r,g,b) = pixel(x,y)
+                bytes.append(UInt8(clamping: r))
+                bytes.append(UInt8(clamping: g))
+                bytes.append(UInt8(clamping: b))
+            }
+        }
+        return bytes
+    }
+
+    private static func coast(_ offset: Int) -> [UInt8] {
+        image { x,y in
+            if (x+offset)%48 < 6 && y < 24 { return (95,107,55) }
+            if y < 14 { return (128,192,226) }
+            if y < 23 { return (54,130,165) }
+            return (218,188,135)
+        }
+    }
+
+    private static let room = image { x,y in
+        if x < 12 { return (59,41,33) }
+        if (23..<34).contains(x) && y < 19 { return (230,208,156) }
+        if y >= 27 { return (99,63,38) }
+        return (173,102,64)
+    }
+
+    private static func activity(_ parts: [(Int,TapeSample.Kind)], marks: [Int] = []) -> TapeActivity {
+        var cursor = 0
+        let rows = parts.map { length, kind in
+            defer { cursor += length }
+            return TapeSample(startMS: cursor, endMS: cursor+length, kind: kind)
+        }
+        return TapeActivity(durationMS: cursor, samples: rows, bookmarks: marks)
+    }
+
+    private static func frames(_ seconds: Int, _ rgb: (Int) -> [UInt8]) -> [SceneFrame] {
+        (0..<seconds).map { SceneFrame(atMS: $0*1_000+107, rgb: rgb($0)) }
+    }
+
+    private static func changes(_ rows: [SceneFrame], _ seconds: Int, _ log: TapeActivity? = nil) -> [TapeChapter] {
+        TapeScenes.identify(frames: rows, activity: log, durationMS: seconds*1_000)
+    }
+
+    private static func returns() {
+        func hints(_ activity: TapeActivity) -> [TapeChapter] {
+            TapeScenes.identify(frames: [], activity: activity, durationMS: activity.durationMS)
+        }
+        let good = activity([(11_036,.program),(15_000,.idle),(1_000,.sound),(9_000,.program)], marks:[19_000])
+        let hint = hints(good)
+        precondition(good.suggestedMS == 0 && hint.count == 1)
+        precondition(hint[0].atMS == 26_040 && hint[0].kind == .resume && hint[0].detail.contains("15 seconds"))
+        // A trip through a player menu, missing evidence or a long dark
+        // passage cannot establish that the recording stopped and resumed.
+        for kind in [TapeSample.Kind.dark, .camera, .still, .unknown, .sound, .motion] {
+            precondition(hints(activity([(8_000,.program),(40_000,kind),(8_000,.program)])).isEmpty)
+        }
+        precondition(hints(activity([(8_000,.program),(12_000,.idle),(8_000,.program)])).isEmpty)
+        precondition(hints(activity([(8_000,.program),(30_000,.idle)])).isEmpty)
+        precondition(hints(activity([(30_000,.idle),(8_000,.program)])).isEmpty)
+        precondition(hints(activity([(8_000,.program),(30_000,.idle),(1_000,.unknown),(8_000,.program)])).isEmpty)
+        precondition(hints(activity([(8_000,.program),(4_000,.sound),(30_000,.idle),(8_000,.program)])).isEmpty)
+        let variable = TapeActivity(durationMS: 40_000, samples: [
+            TapeSample(startMS: 0, endMS: 10_000, kind: .program),
+            TapeSample(startMS: 10_000, endMS: 22_000, kind: .idle, rmsDB: -53),
+            TapeSample(startMS: 22_000, endMS: 30_000, kind: .idle, rmsDB: -48),
+            TapeSample(startMS: 30_000, endMS: 40_000, kind: .program)])
+        precondition(hints(variable).isEmpty)
+    }
+
+    private static func visual() {
+        let coast = (0..<48).map(Self.coast)
+        let cut = frames(51) { $0 < 25 ? coast[$0] : room }
+        let result = changes(cut.reversed(),51)
+        precondition(result.count == 1 && result[0].atMS == 25_120)
+        precondition(result[0].kind == .scene && result[0].id == result[0].atMS)
+        precondition((0...1).contains(result[0].strength) && !result[0].detail.isEmpty)
+        precondition(changes(cut,51,activity([(51_000,.motion)])) == result)
+        precondition(changes(cut,51,activity([(51_000,.sound)])) == result)
+        // Strong silent changes are useful as chapter hints. A static shot
+        // does not become a blank segment just because no one is talking.
+        let locked = frames(51) { $0 < 25 ? coast[0] : room }
+        let quiet = activity([(51_000,.still)])
+        precondition(changes(locked,51,quiet).map(\.atMS) == [25_120])
+        precondition(quiet.suggestedMS == 0 && changes(locked,51,quiet) == changes(locked,51))
+        precondition(changes(cut,51,activity([(26_000,.program),(1_000,.still),(24_000,.program)])) == result)
+        // Reject misleading transitions near missing, stale or damaged data.
+        for kind in [TapeSample.Kind.unknown, .idle, .dark, .camera] {
+            let log = activity([(26_000,.program),(1_000,kind),(24_000,.program)])
+            precondition(changes(cut,51,log).isEmpty)
+        }
+        precondition(changes(cut.filter { $0.atMS != 24_107 },51).isEmpty)
+        precondition(changes(cut+[cut[25]],51).isEmpty)
+        let shortLoss = activity([(24_700,.program),(180,.unknown),(26_120,.program)])
+        precondition(changes(cut,51,shortLoss).isEmpty)
+        var malformed = cut
+        malformed[25] = SceneFrame(atMS: 25_107, rgb: [200])
+        precondition(changes(malformed,51).isEmpty)
+        let extra = [SceneFrame(atMS: .min, rgb: []), SceneFrame(atMS: .max, rgb: [])]
+        precondition(changes(cut+extra,51) == result)
+        precondition(changes(cut,29).isEmpty)
+        precondition(changes(cut,51,activity([(60_000,.program)])).isEmpty)
+        precondition(TapeScenes.identify(frames: cut, activity: nil, durationMS: .min).isEmpty)
+        precondition(TapeScenes.identify(frames: cut, activity: nil, durationMS: .max).isEmpty)
+
+        for length in 1...9 {
+            let excursion = frames(52) { (20..<20+length).contains($0) ? room : coast[0] }
+            precondition(changes(excursion,52).isEmpty)
+        }
+        let pan = frames(62) { coast[$0%48] }
+        let jump = frames(62) { coast[$0 < 35 ? 4 : 33] }
+        let rapid = frames(62) { ($0/4)%2 == 0 ? coast[0] : room }
+        precondition(changes(pan,62).isEmpty && changes(jump,62).isEmpty && changes(rapid,62).isEmpty)
+        let dim = room.map { UInt8(Int($0)*3/5) }
+        let exposure = frames(50) { $0 < 25 ? dim : room }
+        precondition(changes(exposure,50).isEmpty)
+        let horizontal = image { _,y in y < 18 ? (180,180,180) : (45,45,45) }
+        let vertical = image { x,_ in x < 24 ? (180,180,180) : (45,45,45) }
+        let monochrome = frames(50) { $0 < 25 ? horizontal : vertical }
+        precondition(changes(monochrome,50).map(\.atMS) == [25_120])
+        let fade = frames(50) { second in
+            let amount = min(9, abs(second-25))
+            return room.map { UInt8(Int($0)*amount/9) }
+        }
+        precondition(changes(fade,50).isEmpty)
+        let snow = image { x,y in
+            let phase = (x*319+y*371+x*y*13)%251
+            return (phase,phase,phase)
+        }
+        for mask in [snow, image { _,_ in (0,0,180) }, image { _,_ in (250,250,250) }, image { _,_ in (3,3,3) }] {
+            let interruption = frames(68) { (26..<45).contains($0) ? mask : coast[0] }
+            precondition(changes(interruption,68).isEmpty)
+        }
+        let many = frames(120) { ($0/12)%2 == 0 ? coast[0] : room }
+        let chapters = changes(many,120)
+        precondition(!chapters.isEmpty && chapters.count <= 5)
+        for (a,b) in zip(chapters,chapters.dropFirst()) { precondition(b.atMS-a.atMS >= 20_000) }
+        let overlapping = frames(95) { $0 < 30 || (43..<68).contains($0) ? coast[0] : room }
+        let log = activity([(15_000,.program),(15_000,.idle),(65_000,.program)])
+        let mixed = changes(overlapping,95,log)
+        precondition(mixed.map(\.atMS) == [30_000,68_120] && mixed.map(\.kind) == [.resume,.scene])
+    }
+
+    private static func longSession() {
+        let coast = Self.coast(0)
+        let hours = 6
+        let seconds = 3_600*hours
+        let continuous = frames(seconds) { ($0/3_600)%2 == 0 ? coast : room }
+        let program = (0..<seconds).map {
+            TapeSample(startMS: $0*1_000, endMS: ($0+1)*1_000, kind: .program)
+        }
+        let result = changes(continuous,seconds,TapeActivity(durationMS: seconds*1_000, samples: program))
+        precondition(result.map(\.atMS) == (1..<hours).map { $0*3_600_000+120 })
+    }
+
+    static func run() throws {
+        returns()
+        visual()
+        longSession()
+    }
+}

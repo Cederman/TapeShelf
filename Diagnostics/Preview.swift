@@ -1,0 +1,1085 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import SwiftUI
+import AppKit
+
+// Visual check only. Sample one field for a comb-free 25 Hz preview.
+// The USB monitor still receives complete interlaced frames.
+private func render(_ source: Data, width: Int, height: Int) -> CGImage? {
+    let rows = height / 2
+    let rgb = CGColorSpaceCreateDeviceRGB()
+    guard let context = CGContext(data: nil, width: width, height: rows, bitsPerComponent: 8,
+                                  bytesPerRow: width * 4, space: rgb,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+          let output = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    source.withUnsafeBytes { bytes in
+        let input = bytes.bindMemory(to: UInt8.self)
+        for row in 0..<rows {
+            for col in stride(from: 0, to: width, by: 2) {
+                let i = (row * 2 * width + col) * 2
+                let u = Int(input[i]) - 128
+                let v = Int(input[i + 2]) - 128
+                for x in 0...1 {
+                    let y = 298 * (Int(input[i + 1 + x * 2]) - 16) + 128
+                    let p = (row * width + col + x) * 4
+                    output[p] = UInt8(clamping: (y + 409 * v) >> 8)
+                    output[p + 1] = UInt8(clamping: (y - 100 * u - 208 * v) >> 8)
+                    output[p + 2] = UInt8(clamping: (y + 516 * u) >> 8)
+                    output[p + 3] = 255
+                }
+            }
+        }
+    }
+    return context.makeImage()
+}
+
+// Only this surface redraws at the incoming frame rate. The diagnostics,
+// menus, archive and controls update when their own measurements change.
+final class PreviewFrames: ObservableObject {
+    @Published var image: CGImage?
+}
+
+struct LivePicture: View {
+    @ObservedObject var frames: PreviewFrames
+    var wide = false
+    var stale = false
+    var placeholder = ""
+    var body: some View {
+        if let frame = frames.image {
+            Image(frame,scale:1,label:Text(stale ? "Last live frame" : "Live video preview"))
+                .resizable().aspectRatio(wide ? 16/9 : 4/3,contentMode:.fit)
+        } else if !placeholder.isEmpty {
+            Text(placeholder).foregroundStyle(.white)
+        }
+    }
+}
+
+// Published state and rendering counters are confined to the main queue.
+// Audio submission and toggling share a lock. Rendering uses a single bounded slot.
+final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
+    let frames = PreviewFrames()
+    @MainActor lazy var stills = StillSaver()
+    let airFeed = AirFeed()
+    @MainActor lazy var air = LiveAirPlay(self)
+    @Published var airExternal = false
+    @Published var airPreparing = false
+    @Published var airPanel = false
+    private(set) var displayedPAL: Data?
+    private(set) var precedingPAL: Data?
+    @MainActor func resetPhoto() { displayedPAL = nil; precedingPAL = nil }
+    // Publish only the coarse kind on this object. Frames at 25 Hz belong
+    // exclusively to PreviewFrames. An opening retry keeps its waiting scene.
+    @Published private(set) var raster = ViewfinderRaster.empty
+    private var blueRun = 0
+    @Published private(set) var hardware: CaptureHardware?
+    private(set) var everConnected = false
+    private(set) var hadPicture = false
+    private(set) var deviceRetry = false
+    @Published var probe = USBProbeFeedback.idle
+    private func publish(_ image: CGImage?, kind: ViewfinderRaster) {
+        let next: ViewfinderRaster = image == nil ? .empty : kind
+        if next != .empty {
+            everConnected = true
+            deviceRetry = false
+            if probe != .idle { probe = .idle }
+            if state == .stable(.pal) { hadPicture = true }
+        }
+        // A marginal analogue source can alternate field by field. Only hold
+        // entry to the waiting illustration, never the incoming pixels. The
+        // first nonuniform frame still restores the picture immediately.
+        blueRun = next == .decoderBlue ? min(3,blueRun+1) : 0
+        if next != raster && !(raster == .picture && next == .decoderBlue && blueRun < 3) {
+            raster = next
+        }
+        frames.image = image
+    }
+    var picture: CGImage? {
+        get { frames.image }
+        set { publish(newValue,kind:.picture) }
+    }
+    #if PREVIEW_TEST
+    @MainActor func rehearseFrame(_ image: CGImage, kind: ViewfinderRaster) {
+        publish(image,kind:kind)
+        lastPicture = Date()
+        lastFrameAge = nil
+    }
+    #endif
+    @Published var state: SignalState? {
+        didSet { if state == .stable(.pal) && raster != .empty { hadPicture = true } }
+    }
+    @Published var snapshot: MonitorSnapshot?
+    private let blankLock = NSLock()
+    private var blankDetector = BlankDetector()
+    private(set) var blankReading = BlankReading()
+    @MainActor func resetBlankReading() {
+        blankLock.withLock { blankDetector = BlankDetector() }
+        blankReading = BlankReading()
+    }
+    @MainActor var visibleHint: BlankReading? {
+        if capture?.phase == .writing && watch.dismissed { return nil }
+        guard !routing, interruption == nil, !settling, scan == nil, lastFrameAge == nil,
+              state == .absent || state == .unlocked, blankReading.headline != nil else { return nil }
+        return blankReading
+    }
+    @Published var lastFrameAge: Int?
+    @Published var interruption: String?
+    @Published var listening = false
+    @Published private(set) var startingSound = false
+    @Published var reviewAudio = false
+    @Published var soundError = false
+    @Published var capture: CaptureProgress?
+    @Published var stopRequest: StopRequest?
+    @Published var storageReserveGB = StoragePreferences.savedGB {
+        didSet { StoragePreferences.save(storageReserveGB) }
+    }
+    @Published var notice: String?
+    @Published var backgroundWork: String?
+    @Published var destination: URL?
+    @Published var capacity: Int64?
+    @Published var capacityPending = false
+    @MainActor var capacityTicket = 0
+    @Published var archiveWindow = false
+    @Published var nextTape: UUID?
+    @Published var libraryExport = false
+    @Published var wide = false
+    @Published var fullScreen = false
+    var toggleFullScreen: (@MainActor () -> Void)?
+    var showShelf: (@MainActor (URL?) -> Void)?
+    var showGuide: (@MainActor () -> Void)?
+    var shelfUpdate: (@MainActor (URL,URL?) -> Void)?
+    var titleOnShelf: (@MainActor (UUID) -> String?)?
+    var nameOnShelf: (@MainActor (UUID,String) -> String?)?
+    var startedIn: (@MainActor (URL) -> Void)?
+    var beforeRecording: (@MainActor () -> Void)?
+    @Published var choice = RecordingChoice()
+    @Published var endRemaining: Int?
+    var gate = PlaybackGate()
+    var watch = EndWatch()
+    @Published var automaticFinish = false
+    @Published var captureTitle = ""
+    @Published var archive: ArchiveSession?
+    @Published var latestCopy: URL?
+    @Published var exportJob: ReviewJob?
+    @Published var lastCaptureUpdate = Date.distantPast
+    @Published var reconnectHint: String?
+    @Published var unsafeRetry = false
+    @Published private(set) var releasingInput = false
+    private var healthyBeforeLoss = false
+    var pendingRestore: RestoreOptions?
+    @Published var connector: PALConnector = .composite
+    @Published var routing = false
+    @Published var scan: PALScan?
+    var compositeOptions: RestoreOptions?
+    private var requestedRoute: PALConnector?
+    private var pictureEpoch: UInt64 = 0
+    var changingRoute: Bool { changeLock.withLock { requestedRoute != nil } }
+    @MainActor func requestRoute(_ target: PALConnector) {
+        changeLock.withLock { requestedRoute = target }
+    }
+    @MainActor func takeRequestedRoute() -> PALConnector? {
+        changeLock.withLock {
+            defer { requestedRoute = nil }
+            return requestedRoute
+        }
+    }
+    var originalProfile: CaptureProfile?
+    let writerLock = NSLock()
+    var writer: CaptureWriter?
+    // Ordered with resume admission even before the main queue processes
+    // the disconnect. Never hold this lock over a volume or driver call.
+    private var transportEnded = false
+    var awaitingTransport: Bool { writerLock.withLock { transportEnded } }
+    @MainActor func resumeWriter(profile: CaptureProfile, automatic: Bool) {
+        writerLock.withLock {
+            if !transportEnded { writer?.resume(profile:profile,automatic:automatic) }
+        }
+    }
+    var activity: NSObjectProtocol?
+    @Published var decoder = DecoderTiming()
+    @Published var switching = false
+    @Published var levels: PictureValues?
+    @Published var levelsError: String?
+    @Published var changingLevels = false
+    @Published var settling = false
+    private var requestedLevels: PictureValues?
+    private let changeLock = NSLock()
+    private var requested: Bool?
+    var wantsTiming: Bool { true }
+    @MainActor func requestTiming() {
+        guard decoder.values != nil, !decoder.identical, !switching, !changingLevels, interruption == nil, !settingsLocked else { return }
+        switching = true
+        let next = !decoder.active
+        changeLock.withLock { requested = next }
+    }
+    func nextTimingChange() -> Bool? {
+        changeLock.withLock {
+            defer { requested = nil }
+            return requested
+        }
+    }
+    func timingResult(_ value: DecoderTiming) {
+        let epoch = changeLock.withLock { pictureEpoch }
+        DispatchQueue.main.async { [self] in
+            guard epoch == changeLock.withLock({ pictureEpoch }), !routing, interruption == nil else { return }
+            recent.removeAll()
+            resetBlankReading()
+            decoder = value
+            settling = true
+            switching = false
+        }
+    }
+    @MainActor func requestLevels(_ p: PictureValues) {
+        guard let levels, p != levels, !changingLevels, !switching, interruption == nil, !settingsLocked else { return }
+        changingLevels = true
+        changeLock.withLock { requestedLevels = p }
+    }
+    func nextPictureChange() -> PictureValues? {
+        changeLock.withLock {
+            defer { requestedLevels = nil }
+            return requestedLevels
+        }
+    }
+    func pictureResult(_ settings: PictureValues?, error: String?) {
+        let epoch = changeLock.withLock { pictureEpoch }
+        DispatchQueue.main.async { [self] in
+            guard epoch == changeLock.withLock({ pictureEpoch }), !routing, interruption == nil else { return }
+            recent.removeAll()
+            resetBlankReading()
+            levels = settings
+            levelsError = error
+            changingLevels = false
+            settling = true
+        }
+    }
+    let monitorAudio: MonitorAudio
+    init(monitorAudio: MonitorAudio = MonitorAudio()) { self.monitorAudio = monitorAudio }
+    private(set) var listeningSpeed: Double?
+    private(set) var recent: [MonitorSnapshot] = []
+    var sessionTime: String {
+        let t = snapshot?.elapsed ?? 0
+        return String(format: "%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+    }
+
+    func listen(_ pcm: UnsafePointer<Int16>, frames: Int) {
+        guard frames > 0 else { return }
+        monitorAudio.submit(pcm,frames)
+    }
+
+    @MainActor func setSound(_ on: Bool, comparison:Bool = false) {
+        guard !on || !airExternal || comparison else { return }
+        if soundError { soundError = false }
+        guard listening != on else { return }
+        listeningSpeed = nil
+        startingSound = on
+        listening = on
+        monitorAudio.change(to:on) { [weak self] succeeded in
+            guard let self else { return }
+            self.startingSound = false
+            if !succeeded {
+                self.listening = false
+                self.soundError = true
+            }
+        }
+    }
+
+    func connected(_ hardware: CaptureHardware) {
+        let epoch = changeLock.withLock { pictureEpoch }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, epoch == self.changeLock.withLock({ self.pictureEpoch }) else { return }
+            self.setHardware(hardware)
+        }
+    }
+
+    // Signal loss immediately, before the driver drains outstanding USB work.
+    // Only the worker completion below can release the connection for retry.
+    func inputLost() {
+        writerLock.withLock {
+            transportEnded = true
+            writer?.suspend()
+        }
+        let epoch = changeLock.withLock { pictureEpoch &+= 1; return pictureEpoch }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, epoch == self.changeLock.withLock({ self.pictureEpoch }),
+                  !self.releasingInput, self.interruption == nil else { return }
+            self.healthyBeforeLoss = (self.snapshot?.elapsed ?? 0) >= 10
+            self.releasingInput = true
+            self.handleDisconnect(2)
+        }
+    }
+
+    @MainActor func inputClosed(_ code: Int32) -> Bool {
+        let healthy = releasingInput ? healthyBeforeLoss : (snapshot?.elapsed ?? 0) >= 10
+        if !releasingInput || code != 2 { handleDisconnect(code) }
+        releasingInput = false
+        healthyBeforeLoss = false
+        return healthy
+    }
+
+    @MainActor func setHardware(_ device: CaptureHardware?) {
+        if device != nil {
+            guard interruption == nil, !routing else { return }
+            everConnected = true
+            deviceRetry = false
+            if probe != .idle { probe = .idle }
+        }
+        if hardware != device { hardware = device }
+    }
+
+    @MainActor func beginSession(rechecking: Bool = false) {
+        setHardware(nil)
+        deviceRetry = rechecking
+        hadPicture = false
+        interruption = nil
+        decoder = DecoderTiming()
+        switching = false
+        levels = nil
+        levelsError = nil
+        changingLevels = false
+        settling = false
+        changeLock.withLock { requested = nil; requestedLevels = nil; pictureEpoch &+= 1 }
+        writerLock.withLock { transportEnded = false }
+        recent.removeAll()
+        resetBlankReading()
+        state = nil
+        picture = nil
+        resetPhoto()
+        pictureHostNS = nil
+        lastFrameAge = nil
+        snapshot = nil
+    }
+
+    @MainActor func accept(_ value: MonitorSnapshot, hint: BlankReading? = nil) {
+        guard !routing, interruption == nil else { return }
+        everConnected = true
+        deviceRetry = false
+        if probe != .idle { probe = .idle }
+        blankReading = hint ?? blankLock.withLock { blankDetector.add(value) }
+        // Keep numerical readings only, even when the viewfinder runs all day.
+        recent.removeAll { $0.elapsed <= value.elapsed - 60 }
+        recent.append(value)
+        listeningSpeed = monitorAudio.renderRate()
+        settling = false
+        snapshot = value
+        restoreMonitoring()
+        observeInputScan(value)
+        observePlayback(value)
+    }
+
+    private let queue = DispatchQueue(label: "preview.convert", qos: .userInitiated)
+    private let slot = DispatchSemaphore(value: 1)
+    private struct PreviewFrame {
+        let epoch: UInt64
+        let arrival: Date
+        let time: UInt64?
+        let pal: Data?
+        let kind: ViewfinderRaster
+        let image: CGImage
+    }
+    // At most one conversion and one ready-to-display frame. Keep the newest
+    // ready frame if the window is busy. Never queue a catch-up sequence or
+    // conflate this preview path with the writer's full packet stream.
+    private let frameLock = NSLock()
+    private var pendingFrame: PreviewFrame?
+    private(set) var rendered = 0
+    private(set) var lastPicture = Date.distantPast
+
+    @MainActor func checkPreviewAge(now: Date = Date()) {
+        guard picture != nil else { return }
+        let age = now.timeIntervalSince(lastPicture)
+        if age >= 1 {
+            let seconds = Int(age)
+            if seconds != lastFrameAge {
+                if lastFrameAge == nil { resetEndWatch() }
+                lastFrameAge = seconds
+            }
+        }
+    }
+
+    private(set) var pictureHostNS: UInt64?
+    @MainActor func markVisibleFrame() {
+        activeWriter?.mark(host:pictureHostNS,stale:lastFrameAge != nil || picture == nil || state != .stable(.pal))
+    }
+
+    func submit(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int, time: UInt64? = nil) {
+        // Never gate available complete frames on a potentially intermittent flag.
+        if writerLock.withLock({ writer })?.canRender == false { return }
+        guard slot.wait(timeout: .now()) == .success else { return }
+        let epoch = changeLock.withLock { pictureEpoch }
+        let arrival = Date()
+        let frame = Data(bytes: pixels, count: width * height * 2)
+        queue.async { [self] in
+            defer { slot.signal() }
+            let kind = ViewfinderRaster.classify(frame,width:width,height:height)
+            guard let image = render(frame,width:width,height:height) else { return }
+            let ready = PreviewFrame(epoch:epoch,arrival:arrival,time:time,
+                                     pal:width == 720 && height == 576 ? frame : nil,
+                                     kind:kind,image:image)
+            let schedule = frameLock.withLock {
+                let wasEmpty = pendingFrame == nil
+                pendingFrame = ready
+                return wasEmpty
+            }
+            if schedule { DispatchQueue.main.async { [self] in presentLatest() } }
+        }
+    }
+
+    @MainActor private func presentLatest() {
+        let ready = frameLock.withLock {
+            defer { pendingFrame = nil }
+            return pendingFrame
+        }
+        guard let ready, interruption == nil, !routing,
+              ready.epoch == changeLock.withLock({ pictureEpoch }) else { return }
+        let adjacent = ready.time.map { t in pictureHostNS.map { t > $0 && t-$0 < 62_000_000 } == true } ?? false
+        precedingPAL = adjacent ? displayedPAL : nil
+        displayedPAL = ready.pal
+        lastPicture = ready.arrival
+        pictureHostNS = ready.time
+        let age = Date().timeIntervalSince(ready.arrival)
+        if age >= 1 {
+            if lastFrameAge == nil { resetEndWatch() }
+            lastFrameAge = Int(age)
+        } else if lastFrameAge != nil { lastFrameAge = nil }
+        rendered += 1
+        publish(ready.image,kind:ready.kind)
+    }
+
+    #if PREVIEW_TEST
+    // Wait exclusively for the conversion lane while deliberately keeping
+    // the UI loop still. Never compiled into the shipping preview.
+    @MainActor func finishPreviewConversion() { queue.sync {} }
+    #endif
+
+    func signal(_ value: SignalState) {
+        let epoch = changeLock.withLock { pictureEpoch }
+        DispatchQueue.main.async { [self] in
+            guard interruption == nil, !routing, epoch == changeLock.withLock({ pictureEpoch }) else { return }
+            if state != value { state = value }
+        }
+    }
+
+    func summary(_ value: MonitorSnapshot) {
+        let epoch = changeLock.withLock { pictureEpoch }
+        guard !awaitingTransport else { return }
+        let host = DispatchTime.now().uptimeNanoseconds
+        let hint = blankLock.withLock { blankDetector.add(value) }
+        if let writer = writerLock.withLock({ writer }), writer.recording || writer.armed {
+            writer.observeInput(CaptureReading(sample:value,hint:hint,at:host))
+        }
+        let produced = ProcessInfo.processInfo.systemUptime
+        DispatchQueue.main.async { [self] in
+            guard epoch == changeLock.withLock({ pictureEpoch }) else { return }
+            // Stale observations after a blocked UI must never operate a gate.
+            if ProcessInfo.processInfo.systemUptime-produced > 1.5 {
+                resetEndWatch()
+                gate = PlaybackGate()
+                endRemaining = nil
+                return
+            }
+            accept(value,hint:hint)
+        }
+    }
+}
+
+private struct PictureControls: View {
+    @ObservedObject var screen: Screen
+    @State var proposed: PictureValues
+    @Environment(\.dismiss) var dismiss
+
+    func control(_ label: String, _ key: WritableKeyPath<PictureValues, Int>,
+                 _ bounds: ClosedRange<Int>) -> some View {
+        let binding = Binding(get: { proposed[keyPath:key] }, set: { proposed[keyPath:key] = $0 })
+        return HStack {
+            Text(label).frame(width: 84, alignment: .leading)
+            PositionRail(name:label,value:binding.wrappedValue,limits:bounds,increment:1,timecode:false) {
+                binding.wrappedValue = $0
+            }
+            Text("\(binding.wrappedValue)").monospacedDigit().frame(width: 32, alignment: .trailing)
+            Stepper(label, value: binding, in: bounds).labelsHidden()
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Input picture").font(Paper.title(20)).tapeHeading()
+            Text("Changes affect the incoming video. Compare the same scene before recording.")
+                .font(.callout).foregroundStyle(Sleeve.muted).fixedSize(horizontal: false, vertical: true)
+            control("Brightness", \.brightness, 96...160)
+            control("Contrast", \.contrast, 80...160)
+            control("Saturation", \.saturation, 64...176)
+            control("Hue", \.hue, -24...24)
+            HStack {
+                Button("Neutral") { proposed = PictureValues() }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Apply") { screen.requestLevels(proposed); dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }.padding(18).frame(width:365).foregroundStyle(Sleeve.ink).background(Sleeve.paper).environment(\.colorScheme,.dark)
+    }
+}
+
+struct MonitorView: View {
+    @ObservedObject var screen: Screen
+    @State var expanded = false
+    @State private var tuning = false
+    @Environment(\.studio) private var studio
+    @State private var showingRecent = false
+    var reconnect: () -> Void = {}
+
+    private var title: String {
+        if screen.routing { return "Switching PAL input…" }
+        if screen.scan != nil { return "Looking for PAL video…" }
+        if screen.presentation.waiting { return screen.presentation.shortLabel }
+        if let n = screen.lastFrameAge { return "Last live frame · \(n) s ago" }
+        if screen.state == .stable(.pal), let cue = RecentInput(rows:screen.recent).cue { return cue }
+        return (screen.snapshot?.picture ?? PictureEvidence()).title(for:screen.state)
+    }
+
+    @Environment(\.readingStyle) private var style
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private func deckHeader(size: CGSize, heading: String, warning: Bool) -> some View {
+        let compact = size.height < 550 || size.width < 630
+        return HStack(spacing:5) {
+            VStack(alignment:.leading,spacing:4) {
+                Text("Viewfinder")
+                    .font(compact ? Paper.title(20) : style.pageTitle).tracking(-0.45)
+                    .tapeHeading()
+                HStack(spacing:6) {
+                    SignalMark(signal:screen.presentation)
+                    Text(heading).font(style.label.weight(.medium))
+                        .lineLimit(1).truncationMode(.tail).contentTransition(reduced ? .identity : .opacity)
+                        .help(heading).foregroundStyle(warning ? Enamel.gold : screen.presentation == .locked ? Enamel.mint : Enamel.muted)
+                }
+            }
+            Spacer(minLength:0)
+            InputMenu(screen:screen,compact:size.width < 740)
+            if !compact { Divider().frame(height:18).overlay(Enamel.muted.opacity(0.35)).padding(.horizontal,4) }
+            if studio == nil {
+                Button { screen.showShelf?(screen.capture?.done == true ? screen.capture?.folder : nil) } label: {
+                    Label("Archive",systemImage:"books.vertical")
+                }.labelStyle(.iconOnly).buttonStyle(InstrumentButton()).font(.title3).help("Archive  ⌘2")
+            }
+            PictureActions(screen:screen)
+            if studio == nil {
+                Button { screen.showGuide?() } label: { Image(systemName:"questionmark.circle").font(.title3) }
+                .buttonStyle(InstrumentButton()).accessibilityLabel("Tape Guide").help("Tape Guide  ⌘?")
+            }
+        }.foregroundStyle(Enamel.type).environment(\.deckSurface,true)
+    }
+
+    private func deck(_ size: CGSize) -> some View {
+        let hint = screen.visibleHint
+        let tight = size.height < 580
+        let compact = tight || size.width < 644
+        let heading = hint?.headline ?? title
+        let frame = RoundedRectangle(cornerRadius:tight ? 6 : 10,style:.continuous)
+        return VStack(spacing:tight ? 7 : 12) {
+            deckHeader(size:size,heading:heading,warning:hint != nil || screen.presentation == .videoLeft || screen.unsafeRetry || screen.lastFrameAge != nil)
+            ViewfinderSurface(screen:screen,reconnect:reconnect)
+                .padding(tight ? 4 : 7)
+                .background(.black,in:frame)
+                .overlay(frame.strokeBorder(LinearGradient(colors:[.black,.white.opacity(0.32)],startPoint:.top,endPoint:.bottom),lineWidth:1.2))
+                .overlay(SignalArrival(signal:screen.presentation,radius:tight ? 6 : 10,padding:tight ? 4 : 7,wide:screen.wide))
+                .shadow(color:.black.opacity(0.25),radius:3,y:-1)
+                .frame(minHeight:78,maxHeight:.infinity)
+                .accessibilityElement(children:.contain)
+            if screen.interruption == nil, !screen.routing, let sample = screen.snapshot {
+                DeckTelemetry(screen:screen,sample:sample,compact:compact,showingRecent:$showingRecent)
+                    .fixedSize(horizontal:false,vertical:true)
+            } else {
+                Label(screen.unsafeRetry ? "The USB device didn’t release. Automatic retries are paused." :
+                        screen.presentation.waitingForDevice ? "Tape Shelf checks for a capture device automatically." :
+                        screen.routing ? "Preparing the selected input…" : "Opening the capture device…",
+                      systemImage:screen.unsafeRetry ? "exclamationmark.triangle" : "cable.connector")
+                    .font(style.label).foregroundStyle(screen.unsafeRetry ? Enamel.gold : Enamel.muted).lineLimit(2)
+                    .frame(maxWidth:.infinity,minHeight:compact ? 32 : 46,alignment:.leading)
+            }
+        }
+        .padding(.horizontal,Enamel.gutter).padding(.top,tight ? 10 : 18).padding(.bottom,tight ? 8 : 13)
+        .background {
+            LinearGradient(stops:[.init(color:Enamel.face,location:0),
+                                  .init(color:Enamel.face,location:0.48),
+                                  .init(color:Enamel.face,location:1)],startPoint:.topLeading,endPoint:.bottomTrailing)
+        }
+    }
+
+    @State var page = InstrumentPage.video
+    @State private var floatingDiagnostics = false
+
+    @ViewBuilder private func readingBlock(_ sample: MonitorSnapshot) -> some View {
+        Group {
+            if page == .adjust { adjustments }
+            else { ReadingsTable(readings:page.metrics(sample,screen:screen)) }
+        }
+        .padding(.horizontal,11).padding(.vertical,6)
+        .frame(maxWidth:.infinity)
+        .background(Paper.sheet,in:RoundedRectangle(cornerRadius:8))
+        .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(style.strong ? Sleeve.ink : Paper.kraft,lineWidth:style.stroke))
+    }
+
+    private func diagnostics(_ sample: MonitorSnapshot, floating: Bool) -> some View {
+        let errors = sample.videoErrors != 0 || sample.audioErrors != 0
+        let waiting = screen.presentation.waitingForVideo
+        let text = errors ? "USB errors · video \(sample.videoErrors) · audio \(sample.audioErrors)" :
+            waiting ? (screen.capture?.phase == .writing ? "Recording · no signal" : "USB connected") : "No USB errors"
+        let showing = floating ? floatingDiagnostics : expanded
+        return VStack(spacing:6) {
+            HStack(spacing:8) {
+                Button {
+                    guard studio == nil || studio?.page == .live else { return }
+                    if floating { floatingDiagnostics.toggle() }
+                    else { withAnimation(reduced ? nil : TapeMotion.settle) { expanded.toggle() } }
+                } label: {
+                    HStack(spacing:6) {
+                        Image(systemName:floating ? "slider.horizontal.3" : "chevron.right")
+                            .font(style.note.bold()).frame(width:12)
+                            .rotationEffect(.degrees(!floating && showing ? 90 : 0))
+                        Text(floating ? "Diagnostics…" : "Diagnostics").fontWeight(.semibold)
+                    }.padding(.horizontal,4)
+                }
+                .buttonStyle(InstrumentButton(compact:true))
+                .accessibilityLabel(showing ? "Hide diagnostics" : "Show diagnostics")
+                .keyboardShortcut("d",modifiers:[.command])
+                .help("Show or hide diagnostics  ⌘D")
+                .popover(isPresented:$floatingDiagnostics) {
+                    VStack(alignment:.leading,spacing:12) {
+                        HStack {
+                            Text("Diagnostics").font(Paper.title(20)).tapeHeading()
+                            Spacer()
+                            Button { floatingDiagnostics = false } label: { Image(systemName:"xmark.circle") }
+                                .buttonStyle(InstrumentButton(compact:true)).accessibilityLabel("Close diagnostics")
+                                .keyboardShortcut(.cancelAction)
+                        }
+                        PaperChoices(name:"Diagnostic readings",options:InstrumentPage.allCases,selection:$page)
+                        if let current = screen.snapshot { readingBlock(current) }
+                    }.frame(width:458).padding(18).background(Paper.base)
+                    .foregroundStyle(Sleeve.ink).environment(\.colorScheme,.dark)
+                }
+                if expanded && !floating {
+                    PaperChoices(name:"Diagnostic readings",options:InstrumentPage.allCases,selection:$page)
+                        .transition(.opacity)
+                } else {
+                    EmptyView()
+                }
+                Spacer(minLength:0)
+                Label(errors ? "USB errors" : text,systemImage:errors ? "exclamationmark.triangle.fill" :
+                        waiting ? (screen.capture?.phase == .writing ? "video.slash" : "cable.connector") : "checkmark.circle")
+                    .font(style.label.weight(.medium)).fixedSize()
+                    .foregroundStyle(errors ? Sleeve.red : waiting ? (screen.capture?.phase == .writing ? Enamel.gold : Enamel.muted) : Sleeve.teal)
+                    .accessibilityLabel(text).help(text)
+            }.font(style.label)
+            if errors {
+                Text(text).font(style.label.weight(.semibold)).foregroundStyle(Sleeve.red)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
+            if expanded && !floating {
+                readingBlock(sample)
+                    .fixedSize(horizontal:false,vertical:true)
+                    .transition(.opacity)
+            }
+        }.monospacedDigit()
+         .onChange(of:floating) { _,sheet in if !sheet { floatingDiagnostics = false } }
+    }
+
+    private var adjustments: some View {
+        VStack(spacing:2) {
+            if let p = screen.levels {
+                HStack {
+                    Text("Contrast \(p.contrast)").font(.callout).monospacedDigit()
+                    ForEach([128,120,112], id: \.self) { c in
+                        Button("\(c)") { var v = p; v.contrast = c; screen.requestLevels(v) }
+                            .disabled(p.contrast == c)
+                            .accessibilityLabel("Set contrast to \(c)")
+                    }
+                    Spacer()
+                    Button("Neutral") { screen.requestLevels(PictureValues()) }.disabled(p == PictureValues())
+                    Button("Picture…") { tuning = true }
+                        .popover(isPresented: $tuning) { PictureControls(screen: screen, proposed: p) }
+                }
+                .help(p.description)
+                .disabled(screen.changingLevels || screen.switching || screen.settingsLocked || screen.scan != nil)
+                .padding(.top, 4)
+            }
+            if let e = screen.levelsError { Text(e).foregroundStyle(Sleeve.red) }
+            if screen.connector == .composite {
+            HStack {
+                Text(screen.decoder.label).font(.system(.caption, design: .monospaced))
+                Spacer()
+                if screen.settling { Text("Measuring…").font(.caption) }
+                Button(screen.switching ? "Checking…" : screen.decoder.active ? "Restore timing" : "Test timing") {
+                    screen.requestTiming()
+                }
+                .disabled(screen.switching || screen.changingLevels || screen.decoder.values == nil || screen.decoder.identical || screen.settingsLocked || screen.scan != nil)
+                .help("Temporarily compare horizontal sync. The original values are restored on normal exit.")
+            }.padding(.top, 6)
+            } else {
+                Text("S-Video · use both audio plugs for stereo or white for mono.").font(.callout)
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if screen.fullScreen {
+                TheaterView(screen:screen,heading:title,reconnect:reconnect)
+            } else {
+                console
+            }
+        }
+        .modifier(ConnectionMotion(signal:screen.presentation))
+        .onChange(of:expanded) { _,value in studio?.expanded = value }
+        .onChange(of:page) { _,value in studio?.instrument = value }
+    }
+
+    private var console: some View {
+        GeometryReader { geo in
+            let tight = geo.size.height < 550
+            VStack(spacing:0) {
+                deck(geo.size)
+                VStack(spacing:tight ? 5 : 10) {
+                    if let hint = screen.visibleHint, !screen.watch.alert, screen.endRemaining == nil {
+                        Label(hint.detail + (screen.capture?.phase == .writing ? " Still recording." : ""),
+                              systemImage:"info.circle")
+                            .font(style.label.weight(.medium)).lineLimit(2).fixedSize(horizontal:false,vertical:true)
+                            .frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(Enamel.gold)
+                            .help("The video input cannot tell whether a tape is loaded. A stopped player, ejection or lost signal can look like blank tape. Automatic finish requires an explicit timer.")
+                    }
+                    if screen.interruption == nil, let sample = screen.snapshot {
+                        let extra = screen.notice != nil || screen.latestCopy != nil || screen.capture?.warning != nil || screen.visibleHint != nil || screen.endRemaining != nil
+                        let crowded = geo.size.height < (screen.capture == nil ? (extra ? 545 : 482) : (extra ? 620 : 548))
+                        diagnostics(sample,floating:crowded)
+                        Divider()
+                    }
+                    CapturePanel(screen:screen).fixedSize(horizontal:false,vertical:true).layoutPriority(2)
+                }
+                .padding(.horizontal,Enamel.gutter).padding(.vertical,tight ? 8 : 12)
+                .background(Enamel.face)
+                .overlay(alignment:.top) { Divider() }
+                .layoutPriority(1)
+            }
+            .foregroundStyle(Sleeve.ink)
+        }
+        .frame(minWidth:540,minHeight:460)
+        .background(Paper.base).environment(\.colorScheme,.dark)
+    }
+}
+
+// Quit is a one-way transition. Both the input worker and the catalog may
+// finish last. Even an already-idle shelf must reply on a later turn so
+// AppKit has received terminateLater. Never block the main thread on either.
+@MainActor final class StudioQuit {
+    private let pending = DispatchGroup()
+    private(set) var closing = false
+    private var waitingForInput = false
+
+    func request(_ library: ShelfModel,inputActive: Bool,close: () -> Void) -> NSApplication.TerminateReply {
+        if closing { return .terminateLater }
+        guard library.screen.mayQuit() else { return .terminateCancel }
+        closing = true
+        library.screen.backgroundWork = "Closing Tape Shelf…"
+        if inputActive { waitingForInput = true; pending.enter() }
+        close()
+        pending.enter()
+        library.finishForQuit { [pending] in pending.leave() }
+        pending.notify(queue:.main) {
+            // A transfer can still register its last folder while the input
+            // worker drains. Snapshot it too if it started after our save.
+            if library.busy {
+                library.finishForQuit { NSApp.reply(toApplicationShouldTerminate:true) }
+            } else { NSApp.reply(toApplicationShouldTerminate:true) }
+        }
+        return .terminateLater
+    }
+
+    func inputClosed() {
+        guard waitingForInput else { return }
+        waitingForInput = false
+        pending.leave()
+    }
+}
+
+#if !PREVIEW_TEST
+@main
+@MainActor
+private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let screen = Screen()
+    private lazy var library = ShelfModel(screen:screen)
+    private lazy var studio = StudioState(library:library)
+    private var preparation: Task<Void,Never>?
+    private var window: NSWindow?
+    private let readingMenu = ReadingMenu()
+    private var fullItem: NSMenuItem?
+    private var pinned = false
+    private var transitioning = false
+    private var timer: Timer?
+    private let quit = StudioQuit()
+    private var closing: Bool { quit.closing }
+    private var working = false
+    private var retry = ReconnectPolicy()
+    private var deviceArrival: CaptureDeviceArrival?
+
+    static func main() {
+        if CommandLine.arguments.dropFirst().first == "--verify-bundle" {
+            do {
+                let apps = try MediaTools.locate()
+                let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
+                guard apps.ffmpeg.deletingLastPathComponent().standardizedFileURL.path == helpers.standardizedFileURL.path else {
+                    throw ArchiveError("Missing embedded media helpers.")
+                }
+                try apps.ready()
+                for scene in ArchivePainting.allCases {
+                    guard let image = scene.image, image.isValid, image.size.width >= 880 else {
+                        throw ArchiveError("Missing or unusable Tape Shelf artwork.")
+                    }
+                }
+                print("PASS embedded FFV1, PCM and FFprobe preflight. USB was not opened.")
+                return
+            } catch { print(error.localizedDescription); exit(1) }
+        }
+        let app = NSApplication.shared
+        app.appearance = NSAppearance(named:.darkAqua)
+        let owner = Preview()
+        app.setActivationPolicy(.regular)
+        app.delegate = owner
+        withExtendedLifetime(owner) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        library.live = { [weak self] in self?.showViewfinder() }
+        screen.showShelf = { [weak self] folder in self?.openShelf(folder) }
+        screen.showGuide = { [weak self] in self?.showTapeGuide() }
+        screen.shelfUpdate = { [weak self] folder,copy in self?.library.receive(folder,copy:copy) }
+        screen.startedIn = { [weak self] folder in self?.library.remember(folder) }
+        screen.beforeRecording = { [weak self] in self?.library.player.pause() }
+        let frame = NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1160,height:840)
+        let size = NSSize(width:min(1140,frame.width-36),height:min(805,frame.height-54))
+        let panel = NSWindow(contentRect:NSRect(origin:.zero,size:size),
+                             styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+        panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
+        panel.title = "Tape Shelf"
+        panel.collectionBehavior.insert(.fullScreenPrimary)
+        screen.toggleFullScreen = { [weak self] in self?.togglePicture() }
+        panel.appearance = NSAppearance(named:.darkAqua)
+        panel.contentMinSize = StudioState.minimum
+        panel.contentView = NSHostingView(rootView:TapeStudio(state:studio,reconnect:{ [weak self] in
+            self?.connect(manual:true)
+        }).tapeAppearance())
+        panel.setContentSize(size)
+        panel.delegate = self
+        panel.center()
+        panel.setFrameAutosaveName("TapeShelfStudio")
+        window = panel
+        let bar = NSMenu()
+        let menu = NSMenu()
+        menu.addItem(withTitle: "About Tape Shelf", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        menu.addItem(withTitle: "Quit Tape Shelf", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let item = NSMenuItem()
+        item.submenu = menu
+        bar.addItem(item)
+        NSApp.mainMenu = bar
+        let edit = NSMenu(title:"Edit")
+        for (name,sel,key) in [("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
+            edit.addItem(withTitle:name,action:NSSelectorFromString(sel),keyEquivalent:key)
+        }
+        let editItem = NSMenuItem(title:"Edit",action:nil,keyEquivalent:"")
+        editItem.submenu = edit
+        bar.addItem(editItem)
+        let windowMenu = NSMenu(title:"Window")
+        windowMenu.addItem(withTitle:"Show Viewfinder",action:#selector(showViewfinder),keyEquivalent:"1").target = self
+        windowMenu.addItem(withTitle:"Archive",action:#selector(showArchive),keyEquivalent:"2").target = self
+        windowMenu.addItem(withTitle:"Tape Guide",action:#selector(showTapeGuide),keyEquivalent:"3").target = self
+        windowMenu.addItem(NSMenuItem.separator())
+        let full = windowMenu.addItem(withTitle:"Enter Full Screen",action:#selector(togglePicture),keyEquivalent:"f")
+        full.keyEquivalentModifierMask = [.control,.command]
+        full.target = self
+        fullItem = full
+        let pin = windowMenu.addItem(withTitle:"Keep Tape Shelf in Front",action:#selector(togglePin(_:)),keyEquivalent:"")
+        pin.target = self
+        windowMenu.addItem(withTitle:"Widescreen Preview (16∶9)",action:#selector(toggleWide(_:)),keyEquivalent:"").target = self
+        readingMenu.add(to:windowMenu)
+        let windowItem = NSMenuItem(title:"Window",action:nil,keyEquivalent:"")
+        windowItem.submenu = windowMenu
+        bar.addItem(windowItem)
+        let help = NSMenu(title:"Help")
+        help.addItem(withTitle:"Tape Guide",action:#selector(showTapeGuide),keyEquivalent:"?").target = self
+        let helpItem = NSMenuItem(title:"Help",action:nil,keyEquivalent:"")
+        helpItem.submenu = help
+        bar.addItem(helpItem)
+        NSApp.helpMenu = help
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(wake),
+            name:NSWorkspace.didWakeNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(sleeping),
+            name:NSWorkspace.willSleepNotification,object:nil)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [screen] _ in
+            Task { @MainActor in screen.checkPreviewAge() }
+        }
+        deviceArrival = CaptureDeviceArrival { [weak self] in
+            // Let macOS finish publishing the USB interfaces. An older
+            // scheduled retry is invalidated as soon as connect starts.
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.22) { [weak self] in
+                guard let self, self.screen.hardware == nil,
+                      self.screen.interruption != nil || self.screen.deviceRetry else { return }
+                self.connect(arrival:true)
+            }
+        }
+        connect()
+        library.boot()
+    }
+
+    // Let launch, device startup and the initial shelf read go first. Split
+    // the two one-time layouts across separate idle periods. Neither runs
+    // while showing a real picture, transferring, editing or browsing.
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
+        preparation?.cancel()
+        preparation = Task { @MainActor [weak self] in
+            for page in [StudioPage.archive,.guide] {
+                do { try await Task.sleep(for:.milliseconds(950)) } catch { return }
+                guard let self, let panel = self.window, panel.isKeyWindow,
+                      panel.occlusionState.contains(.visible), panel.attachedSheet == nil,
+                      !panel.inLiveResize, !self.transitioning, !self.closing,
+                      NSEvent.pressedMouseButtons == 0 else { return }
+                if let event = NSApp.currentEvent, event.window === panel,
+                   ProcessInfo.processInfo.systemUptime-event.timestamp < 0.6 { return }
+                self.studio.prepareWhenIdle(page)
+            }
+        }
+    }
+
+    @objc private func togglePicture() {
+        guard let window, !transitioning, window.attachedSheet == nil else { return }
+        window.toggleFullScreen(nil)
+    }
+    private func mode(_ full: Bool, changing: Bool) {
+        transitioning = changing
+        window?.level = pinned && !full && !changing ? .floating : .normal
+        screen.fullScreen = full
+        studio.fullScreen = full
+        fullItem?.title = full ? "Exit Full Screen" : "Enter Full Screen"
+    }
+    func windowWillEnterFullScreen(_ note: Notification) {
+        if note.object as? NSWindow === window { mode(true,changing:true) }
+    }
+    func windowDidEnterFullScreen(_ note: Notification) {
+        if note.object as? NSWindow === window { mode(true,changing:false) }
+    }
+    func windowWillExitFullScreen(_ note: Notification) {
+        if note.object as? NSWindow === window { transitioning = true }
+    }
+    func windowDidExitFullScreen(_ note: Notification) {
+        if note.object as? NSWindow === window { mode(false,changing:false) }
+    }
+    func windowDidFailToEnterFullScreen(_ sender: NSWindow) {
+        if sender === window { mode(false,changing:false) }
+    }
+    func windowDidFailToExitFullScreen(_ sender: NSWindow) {
+        if sender === window { mode(true,changing:false) }
+    }
+    @objc private func toggleWide(_ sender: NSMenuItem) {
+        if screen.airPreparing {
+            screen.notice = "Stop AirPlay before changing the aspect ratio."
+            return
+        }
+        screen.wide.toggle()
+        sender.state = screen.wide ? .on : .off
+    }
+
+    @objc private func showArchive() { openShelf(nil) }
+
+    private func navigate(_ page: StudioPage) {
+        guard let window, window.attachedSheet == nil, !transitioning,
+              studio.select(page) else { return }
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func showTapeGuide() { navigate(.guide) }
+
+    private func openShelf(_ folder: URL?) {
+        navigate(.archive)
+        guard studio.page == .archive, let folder else { return }
+        library.receive(folder,open:true)
+    }
+    @objc private func sleeping(_ notification: Notification) {
+        screen.air.stop(message:"AirPlay stopped when the Mac went to sleep.")
+        screen.systemWillSleep()
+    }
+
+    @objc private func wake(_ notification: Notification) {
+        guard !closing, !working, !screen.unsafeRetry else { return }
+        connect()
+    }
+
+    @objc private func showViewfinder() { navigate(.live) }
+    @objc private func togglePin(_ sender: NSMenuItem) {
+        guard let window else { return }
+        pinned.toggle()
+        if !screen.fullScreen && !transitioning { window.level = pinned ? .floating : .normal }
+        sender.state = pinned ? .on : .off
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        navigate(studio.page)
+        return true
+    }
+    func connect(manual: Bool = false, arrival: Bool = false) {
+        guard !closing, !screen.unsafeRetry else { return }
+        if working {
+            if (manual || arrival) && screen.hardware == nil {
+                retry.queueCheck(manual:manual)
+                if manual { screen.probe = .checking }
+            }
+            return
+        }
+        let token = retry.start()
+        working = true
+        if manual { screen.probe = .checking }
+        screen.reconnectHint = nil
+        screen.beginSession(rechecking:screen.interruption != nil)
+        let source = screen.connector
+        DispatchQueue.global(qos: .userInitiated).async { [screen] in
+            let code = run(input:source.driver, mode: "pal", duration: nil, display: screen)
+            DispatchQueue.main.async { [self] in
+                working = false
+                if closing { screen.setSound(false); quit.inputClosed(); return }
+                if screen.readyToReopen(code:code) { connect(); return }
+                let releasing = screen.releasingInput
+                let healthy = screen.inputClosed(code)
+                if let manual = retry.takeCheck(code:code,healthy:healthy && !releasing) {
+                    connect(manual:manual)
+                    return
+                }
+                guard let delay = retry.delay(code:code, healthy:healthy) else { return }
+                screen.reconnectHint = "Checking automatically every \(delay) seconds."
+                DispatchQueue.main.asyncAfter(deadline:.now()+Double(delay)) { [weak self] in
+                    guard let self, self.retry.token == token else { return }
+                    self.connect()
+                }
+            }
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if screen.fullScreen { togglePicture() }
+        else if screen.mayQuit() {
+            library.player.pause()
+            library.persist()
+            sender.miniaturize(nil)
+        }
+        return false
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        quit.request(library,inputActive:working) {
+            preparation?.cancel()
+            screen.air.stop(restoreSound:false)
+            library.player.clear()
+            if working { stopRequest.signal() }
+        }
+    }
+}
+#endif

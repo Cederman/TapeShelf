@@ -1,0 +1,233 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VHS Signal Monitor · CaptureLog.jsonl · v1",
+  "description": "Apply to each LF-terminated JSON object in sequence. Allow extra fields. Use the reader for sequence checks, manifest checksums and frame resolution.",
+  "type": "object",
+  "required": ["schemaVersion","seq","kind","sessionID","tapeID","loggedUTC","atMS"],
+  "definitions": {
+    "uint": {"type":"integer","minimum":0},
+    "pos": {"type":"integer","minimum":1},
+    "num": {"type":"number"},
+    "text": {"type":"string"},
+    "bool": {"type":"boolean"},
+    "id": {"type":"string","pattern":"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"},
+    "digest": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+    "host": {
+      "type": "string",
+      "pattern": "^[0-9]{1,20}$",
+      "description": "Monotonic nanoseconds on the source Mac. Keep the integer string intact."
+    },
+    "level": {"type":"number","description":"dBFS. The app omits nonfinite values, including digital silence."},
+    "luma": {"type":"integer","minimum":0,"maximum":255},
+    "reading": {
+      "type": "object",
+      "properties": {
+        "endHostNS": {"$ref":"#/definitions/host"},
+        "intervalMS": {"$ref":"#/definitions/uint"},
+        "idleRunMS": {"$ref":"#/definitions/uint"},
+        "polls": {"$ref":"#/definitions/uint"},
+        "stablePAL": {"$ref":"#/definitions/uint"},
+        "failedReads": {"$ref":"#/definitions/uint"},
+        "vcr": {"$ref":"#/definitions/uint"},
+        "vcrPolls": {"$ref":"#/definitions/uint"},
+        "colour": {"$ref":"#/definitions/uint"},
+        "colourPolls": {"$ref":"#/definitions/uint"},
+        "videoFrames": {"$ref":"#/definitions/uint"},
+        "incompleteFrames": {"$ref":"#/definitions/uint"},
+        "idleFrames": {"$ref":"#/definitions/uint"},
+        "videoUSBErrors": {"$ref":"#/definitions/uint"},
+        "audioUSBErrors": {"$ref":"#/definitions/uint"},
+        "shortFields": {"$ref":"#/definitions/uint"},
+        "longFields": {"$ref":"#/definitions/uint"},
+        "slantedFrames": {"$ref":"#/definitions/uint"},
+        "analysedFrames": {"$ref":"#/definitions/uint"},
+        "lumaSamples": {"$ref":"#/definitions/uint"},
+        "lowLimitSamples": {"$ref":"#/definitions/uint"},
+        "highLimitSamples": {"$ref":"#/definitions/uint"},
+        "pcmFrames": {"$ref":"#/definitions/uint"},
+        "leftFullScale": {"$ref":"#/definitions/uint"},
+        "rightFullScale": {"$ref":"#/definitions/uint"},
+        "playbackSeen": {"$ref":"#/definitions/bool"},
+        "tapeFlag": {"$ref":"#/definitions/bool"},
+        "quietCamera": {"$ref":"#/definitions/bool"},
+        "leftRMSDBFS": {"$ref":"#/definitions/level"},
+        "rightRMSDBFS": {"$ref":"#/definitions/level"},
+        "leftPeakDBFS": {"$ref":"#/definitions/level"},
+        "rightPeakDBFS": {"$ref":"#/definitions/level"},
+        "longestFrameMS": {"$ref":"#/definitions/num"},
+        "meanLumaChange": {"$ref":"#/definitions/num"},
+        "spatialLumaDifference": {"$ref":"#/definitions/num"},
+        "chromaRowDifference": {"$ref":"#/definitions/num"},
+        "lumaP01": {"$ref":"#/definitions/luma"},
+        "lumaP99": {"$ref":"#/definitions/luma"},
+        "audioStatus": {"$ref":"#/definitions/text"},
+        "classification": {"enum":["movingWithAudio","tapeSignal","quietSource","idle","uncertain"]},
+        "blankState": {"enum":["watching","idle","noPicture","likelyBlank","possibleEnd"]},
+        "flags": {"type":"array","items":{"$ref":"#/definitions/text"}},
+        "transport": {"type":"object","additionalProperties":{"$ref":"#/definitions/uint"}}
+      },
+      "required": ["endHostNS","intervalMS","classification","blankState","idleRunMS","playbackSeen","polls","stablePAL","failedReads","vcr","vcrPolls","colour","colourPolls","videoFrames","incompleteFrames","idleFrames","videoUSBErrors","audioUSBErrors","shortFields","longFields","slantedFrames","analysedFrames","lumaSamples","lowLimitSamples","highLimitSamples","pcmFrames","leftFullScale","rightFullScale","flags","tapeFlag","quietCamera"]
+    },
+    "clock": {
+      "type": "object",
+      "properties": {
+        "largestOffsetMS": {"$ref":"#/definitions/uint"},
+        "videoSteps": {"$ref":"#/definitions/uint"},
+        "batchedAudio": {"$ref":"#/definitions/uint"},
+        "firstStepMS": {"$ref":"#/definitions/uint"},
+        "audioOffsetMS": {"type":"integer"},
+        "videoOffsetMS": {"type":"integer"}
+      },
+      "required": ["audioOffsetMS","largestOffsetMS","videoOffsetMS","videoSteps","batchedAudio"]
+    },
+    "profile": {
+      "type": "object",
+      "properties": {
+        "captureDevice": {"$ref":"#/definitions/text"},
+        "usbID": {"$ref":"#/definitions/text"},
+        "usbRevision": {"$ref":"#/definitions/text"},
+        "input": {"$ref":"#/definitions/text"},
+        "picture": {"$ref":"#/definitions/text"},
+        "timing": {"$ref":"#/definitions/text"},
+        "monitoring": {"$ref":"#/definitions/text"},
+        "geometry": {"$ref":"#/definitions/text"},
+        "sound": {"$ref":"#/definitions/text"},
+        "htlHex": {"$ref":"#/definitions/text"},
+        "pllHex": {"$ref":"#/definitions/text"},
+        "brightness": {"$ref":"#/definitions/uint"},
+        "contrast": {"$ref":"#/definitions/uint"},
+        "saturation": {"$ref":"#/definitions/uint"},
+        "hue": {"type":"integer"}
+      },
+      "required": ["input","picture","timing","monitoring","geometry","sound"]
+    },
+    "format": {
+      "type": "object",
+      "properties": {
+        "width": {"$ref":"#/definitions/pos"},
+        "height": {"$ref":"#/definitions/pos"},
+        "framesPerSecond": {"$ref":"#/definitions/pos"},
+        "fieldsPerSecond": {"$ref":"#/definitions/pos"},
+        "sampleRate": {"$ref":"#/definitions/pos"},
+        "interlaced": {"$ref":"#/definitions/bool"},
+        "fieldOrder": {"$ref":"#/definitions/text"},
+        "sampleAspect": {"$ref":"#/definitions/text"},
+        "inputPacking": {"$ref":"#/definitions/text"},
+        "masterVideo": {"$ref":"#/definitions/text"},
+        "masterAudio": {"$ref":"#/definitions/text"},
+        "channels": {"type":"array","items":{"$ref":"#/definitions/text"}}
+      },
+      "required": ["width","height","framesPerSecond","fieldsPerSecond","sampleRate","interlaced","fieldOrder","sampleAspect","inputPacking","masterVideo","masterAudio","channels"]
+    }
+  },
+  "properties": {
+    "schemaVersion": {"const":1},
+    "kind": {"type":"string","minLength":1},
+    "loggedUTC": {"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$"},
+    "seq": {"$ref":"#/definitions/pos"},
+    "part": {"$ref":"#/definitions/pos"},
+    "frame": {"$ref":"#/definitions/pos"},
+    "sessionID": {"$ref":"#/definitions/id"},
+    "tapeID": {"$ref":"#/definitions/id"},
+    "markID": {"$ref":"#/definitions/id"},
+    "originHostNS": {"$ref":"#/definitions/host"},
+    "pausedHostNS": {"$ref":"#/definitions/host"},
+    "frameHostNS": {"$ref":"#/definitions/host"},
+    "appVersion": {"$ref":"#/definitions/text"},
+    "build": {"$ref":"#/definitions/text"},
+    "os": {"$ref":"#/definitions/text"},
+    "startMode": {"$ref":"#/definitions/text"},
+    "detectionRule": {"$ref":"#/definitions/text"},
+    "reason": {"$ref":"#/definitions/text"},
+    "atMS": {"$ref":"#/definitions/uint"},
+    "throughMS": {"$ref":"#/definitions/uint"},
+    "segmentMS": {"$ref":"#/definitions/uint"},
+    "requestedLimitMS": {"$ref":"#/definitions/uint"},
+    "bufferedMS": {"$ref":"#/definitions/uint"},
+    "endCountdownSeconds": {"$ref":"#/definitions/uint"},
+    "smartEndSeconds": {"type":"integer","enum":[35,50,80,120,300,600,1200]},
+    "queueLimitBytes": {"$ref":"#/definitions/uint"},
+    "diskReserveBytes": {"$ref":"#/definitions/uint"},
+    "requestedLeadInMS": {"$ref":"#/definitions/uint"},
+    "frameMS": {"$ref":"#/definitions/uint"},
+    "queueBytes": {"$ref":"#/definitions/uint"},
+    "uncompressedThroughMS": {"$ref":"#/definitions/uint"},
+    "encodingParts": {"$ref":"#/definitions/uint"},
+    "freeBytes": {"$ref":"#/definitions/uint"},
+    "workingSpaceBytes": {"$ref":"#/definitions/uint"},
+    "verifiedBytes": {"$ref":"#/definitions/uint"},
+    "measuredBytesPerMinute": {"$ref":"#/definitions/uint"},
+    "videoFrames": {"$ref":"#/definitions/uint"},
+    "pcmFrames": {"$ref":"#/definitions/uint"},
+    "verifiedMS": {"$ref":"#/definitions/uint"},
+    "damagedFrames": {"$ref":"#/definitions/uint"},
+    "resumeOnPlayback": {"$ref":"#/definitions/bool"},
+    "observationOverlapsStart": {"$ref":"#/definitions/bool"},
+    "estimated": {"$ref":"#/definitions/bool"},
+    "uncertain": {"$ref":"#/definitions/bool"},
+    "masterSHA256": {"$ref":"#/definitions/digest"},
+    "indexSHA256": {"$ref":"#/definitions/digest"},
+    "reading": {"$ref":"#/definitions/reading"},
+    "clock": {"$ref":"#/definitions/clock"},
+    "format": {"$ref":"#/definitions/format"},
+    "profile": {"$ref":"#/definitions/profile"}
+  },
+  "allOf": [
+    {
+      "if": {"properties":{"kind":{"const":"opened"}}},
+      "then": {
+        "required": ["appVersion","os","profile","format","segmentMS","startMode","resumeOnPlayback","queueLimitBytes","diskReserveBytes","requestedLeadInMS","detectionRule"],
+        "properties": {"atMS":{"const":0},"seq":{"const":1}}
+      }
+    },
+    {
+      "if": {"properties":{"kind":{"const":"sample"}}},
+      "then": {
+        "required": ["reading","throughMS","observationOverlapsStart","queueBytes","uncompressedThroughMS","encodingParts","videoFrames","pcmFrames","verifiedMS"],
+        "dependencies": {
+          "part": ["frame","frameMS","frameHostNS"],
+          "frame": ["part","frameMS","frameHostNS"],
+          "frameMS": ["part","frame","frameHostNS"],
+          "frameHostNS": ["part","frame","frameMS"]
+        }
+      }
+    },
+    {
+      "if": {"properties":{"kind":{"const":"blankHint"}}},
+      "then": {
+        "required": ["throughMS","reason","uncertain"],
+        "properties": {"reason":{"enum":["noPicture","likelyBlank","possibleEnd"]},"uncertain":{"const":true}}
+      }
+    },
+    {"if":{"properties":{"kind":{"const":"blankCleared"}}},"then":{"required":["throughMS","reason"]}},
+    {"if":{"properties":{"kind":{"const":"partOpened"}}},"then":{"required":["part"]}},
+    {
+      "if": {"properties":{"kind":{"const":"partClosed"}}},
+      "then": {"required":["part","throughMS","videoFrames","pcmFrames","damagedFrames","indexSHA256"]}
+    },
+    {
+      "if": {"properties":{"kind":{"const":"partVerified"}}},
+      "then": {"required":["part","throughMS","verifiedMS","masterSHA256"]}
+    },
+    {
+      "if": {"properties":{"kind":{"const":"partFailed"}}},
+      "then": {"required":["part","throughMS","verifiedMS","reason"]}
+    },
+    {"if":{"properties":{"kind":{"const":"mark"}}},"then":{"required":["markID","estimated"]}},
+    {
+      "if": {"properties":{"kind":{"const":"markFrame"}}},
+      "then": {"required":["markID","part","frame","frameMS","frameHostNS"]}
+    },
+    {"if":{"properties":{"kind":{"const":"control"}}},"then":{"required":["reason"]}},
+    {"if":{"properties":{"kind":{"const":"resumeRefused"}}},"then":{"required":["reason"]}},
+    {"if":{"properties":{"kind":{"const":"resumeRequested"}}},"then":{"required":["profile"]}},
+    {"if":{"properties":{"kind":{"const":"usbGap"}}},"then":{"required":["throughMS"]}},
+    {"if":{"properties":{"kind":{"const":"timing"}}},"then":{"required":["reason"]}},
+    {"if":{"properties":{"kind":{"const":"writerError"}}},"then":{"required":["reason"]}},
+    {"if":{"properties":{"kind":{"const":"finishing"}}},"then":{"required":["encodingParts"]}},
+    {
+      "if": {"properties":{"kind":{"const":"closed"}}},
+      "then": {"required":["videoFrames","pcmFrames","verifiedMS","queueBytes","reason"]}
+    }
+  ]
+}

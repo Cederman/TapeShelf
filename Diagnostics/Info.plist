@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Tape Shelf</string>
+    <key>CFBundleDisplayName</key><string>Tape Shelf</string>
+    <key>CFBundleExecutable</key><string>evc-preview</string>
+    <key>CFBundleIdentifier</key><string>local.vhscapture.signalmonitor</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>22</string>
+    <key>CFBundleShortVersionString</key><string>0.21</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>TapeShelfUpdatePublicKey</key><string>bQunzjks1PzoVLV76+TCwRIVLShOfYvNABnxaAlR4k0=</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Let your AirPlay TV receive the live VHS picture and sound when you choose AirPlay.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+    <key>CFBundleIconFile</key><string>VHS.icns</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

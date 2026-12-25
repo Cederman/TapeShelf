@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import AppKit
+import SwiftUI
+
+// Optional, explicitly launched keyboard and VoiceOver rehearsal. No USB
+// session, input feed, player, media helpers, or personal shelf boot.
+@MainActor final class InterfaceLab: NSObject, NSApplicationDelegate {
+    private let screen = Screen()
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("TapeShelf-Lab-" + UUID().uuidString)
+    private lazy var model = ShelfModel(screen:screen,store:CatalogStore(directory:root.appendingPathComponent("Shelf")),movies:root)
+    private lazy var studio = StudioState(library:model)
+    private var window: NSWindow!
+    private let readingMenu = ReadingMenu()
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        screen.handleDisconnect(1)
+        screen.destination = root
+        screen.backgroundWork = "Fixture"
+        screen.showShelf = { [weak self] _ in self?.archive() }
+        screen.showGuide = { [weak self] in self?.guide() }
+        model.live = { [weak self] in self?.monitor() }
+        model.blocked = true
+        Self.populate(model,root:root)
+        addWindows()
+    }
+
+    static func populate(_ model: ShelfModel, root: URL) {
+        FixtureShelf.populate(model,root:root)
+        model.rehearsalSeed = ReviewDeskTests.seed
+    }
+
+    private func addWindows() {
+        add(TapeStudio(state:studio,reconnect:{ [weak self] in self?.attach() }),"Studio",1110,760)
+        let menu = NSMenu()
+        let main = NSMenu()
+        let item = NSMenuItem()
+        item.submenu = main
+        menu.addItem(item)
+        main.addItem(withTitle:"Synthetic input",action:#selector(monitor),keyEquivalent:"1").target = self
+        main.addItem(withTitle:"Sample shelf",action:#selector(archive),keyEquivalent:"2").target = self
+        main.addItem(withTitle:"Tape guide",action:#selector(guide),keyEquivalent:"3").target = self
+        main.addItem(withTitle:"Simulate status change",action:#selector(status),keyEquivalent:"4").target = self
+        main.addItem(withTitle:"Simulate missing USB",action:#selector(unplug),keyEquivalent:"5").target = self
+        main.addItem(withTitle:"Simulate device without signal",action:#selector(attach),keyEquivalent:"6").target = self
+        main.addItem(withTitle:"Simulate PAL lock",action:#selector(lock),keyEquivalent:"7").target = self
+        main.addItem(withTitle:"Simulate interrupted input",action:#selector(interrupt),keyEquivalent:"8").target = self
+        readingMenu.add(to:main)
+        main.addItem(withTitle:"Quit Interface Lab",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        NSApp.mainMenu = menu
+        monitor()
+        NSApp.activate(ignoringOtherApps:true)
+    }
+
+    private func add<V: View>(_ rootView: V, _ title: String, _ width: CGFloat, _ height: CGFloat) {
+        let w = NSWindow(contentRect:NSRect(x:0,y:0,width:width,height:height),
+                       styleMask:[.titled,.resizable,.closable],backing:.buffered,defer:false)
+        w.title = "Interface Lab · " + title
+        w.isReleasedWhenClosed = false
+        w.isRestorable = false
+        w.appearance = NSAppearance(named:.darkAqua)
+        w.contentView = NSHostingView(rootView:rootView.tapeAppearance())
+        w.setContentSize(NSSize(width:width,height:height))
+        w.center()
+        w.contentMinSize = StudioState.minimum
+        window = w
+    }
+
+    private func show(_ destination: StudioPage) {
+        guard window.attachedSheet == nil else { return }
+        studio.select(destination)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func monitor() { show(.live) }
+    @objc private func archive() { show(.archive) }
+    @objc private func guide() { show(.guide) }
+    @objc private func unplug() { screen.handleDisconnect(1) }
+    @objc private func attach() { ConnectionTests.waitForVideo(screen) }
+    @objc private func lock() { ConnectionTests.showVideo(screen) }
+    @objc private func interrupt() {
+        if screen.capture?.phase == .writing { screen.capture?.phase = .interrupted }
+        screen.handleDisconnect(2)
+    }
+    @objc private func status() {
+        switch screen.capture?.phase {
+        case nil:
+            screen.originalProfile = screen.profile
+            screen.capture = CaptureProgress(phase:.writing,receivedMS:62100,verifiedMS:60000,video:1552,audio:2_980_800,checked:4,moments:1,pendingMS:2100)
+        case .writing: screen.capture?.phase = .interrupted
+        case .interrupted: screen.capture?.phase = .verified
+        default: screen.capture = nil
+        }
+    }
+}
