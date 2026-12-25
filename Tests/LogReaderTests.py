@@ -14,27 +14,19 @@ import zipfile
 
 fixture = Path(".build/test-log07")
 reader = Path("Tools/read_capture_log.py")
-# Keep this test usable on a fresh checkout, including a machine without
-# Apple's media frameworks. Prefer a new fixture from the Swift UI tests.
+package = Path("Examples/SignalLog.zip")
 fixture.parent.mkdir(exist_ok=True)
-example = tempfile.TemporaryDirectory(dir=fixture.parent)
-sample = Path(example.name)
-with zipfile.ZipFile("Examples/SignalLog.zip") as archive:
-    for name in ["Capture.json", "CaptureLog.jsonl"] + [f"Part-{i:05d}.csv" for i in range(1, 5)]:
-        (sample / name).write_bytes(archive.read("SignalLog/Example/" + name))
-    assert archive.read("SignalLog/Tools/read_capture_log.py") == reader.read_bytes()
-    assert archive.read("SignalLog/CAPTURE-LOG.md") == Path("CAPTURE-LOG.md").read_bytes()
-    schema = Path("Tools/CaptureLog-v1.schema.json").read_bytes()
-    assert archive.read("SignalLog/Tools/CaptureLog-v1.schema.json") == schema
+schema = Path("Tools/CaptureLog-v1.schema.json").read_bytes()
+
+
+def check_schema(folder):
     shape = json.loads(schema)
-    for line in (sample / "CaptureLog.jsonl").read_bytes().splitlines():
+    for line in (folder / "CaptureLog.jsonl").read_bytes().splitlines():
         record = json.loads(line)
         assert set(shape["required"]) <= record.keys() <= set(shape["properties"])
         if record["kind"] == "sample":
             reading = shape["definitions"]["reading"]
             assert set(reading["required"]) <= record["reading"].keys() <= set(reading["properties"])
-if not fixture.exists():
-    fixture = sample
 
 
 def read(folder, *options, succeeds=True):
@@ -47,10 +39,26 @@ def read(folder, *options, succeeds=True):
     return p.stdout
 
 
-with zipfile.ZipFile("Examples/SignalLog.zip") as archive:
-    for output, options in [("Summary.json", []), ("Samples.csv", ["--csv"]), ("Events.jsonl", ["--events"])]:
-        assert read(sample, "--verify", "--check-frames", *options) == archive.read("SignalLog/" + output).decode()
-print("PASS standalone sample, reader, guide, summary, full CSV and event stream.")
+# The optional standalone example also works on machines without AppKit.
+# On a fresh checkout, make test-log-reader generates the Swift fixture.
+example = tempfile.TemporaryDirectory(dir=fixture.parent)
+if package.is_file():
+    sample = Path(example.name)
+    with zipfile.ZipFile(package) as archive:
+        for name in ["Capture.json", "CaptureLog.jsonl"] + [f"Part-{i:05d}.csv" for i in range(1, 5)]:
+            (sample / name).write_bytes(archive.read("SignalLog/Example/" + name))
+        assert archive.read("SignalLog/Tools/read_capture_log.py") == reader.read_bytes()
+        assert archive.read("SignalLog/CAPTURE-LOG.md") == Path("CAPTURE-LOG.md").read_bytes()
+        assert archive.read("SignalLog/Tools/CaptureLog-v1.schema.json") == schema
+        check_schema(sample)
+        for output, options in [("Summary.json", []), ("Samples.csv", ["--csv"]), ("Events.jsonl", ["--events"])]:
+            assert read(sample, "--verify", "--check-frames", *options) == archive.read("SignalLog/" + output).decode()
+    print("PASS standalone sample, reader, guide, summary, full CSV and event stream.")
+    if not fixture.exists():
+        fixture = sample
+if not fixture.is_dir():
+    sys.exit("Run make test-log-reader on a Mac to generate the synthetic recording log.")
+check_schema(fixture)
 summary = json.loads(read(fixture, "--verify", "--check-frames"))
 assert summary["status"] == "checked" and summary["samples"] == 50
 assert summary["frameReferencesChecked"] == 51 and summary["profile"]["contrast"] == 112

@@ -100,6 +100,8 @@ import SwiftUI
             let bounds = NSRect(origin:.zero,size:top ? StudioState.minimum : NSSize(width:1110,height:760))
             let window = NSWindow(contentRect:bounds,styleMask:.borderless,backing:.buffered,defer:false)
             window.isReleasedWhenClosed = false
+            // Match the sampling thresholds even when the display has a wide colour gamut.
+            window.colorSpace = .sRGB
             defer { window.close() }
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("MenuFill-\(UUID().uuidString)")
             let screen = Screen()
@@ -124,9 +126,7 @@ import SwiftUI
                     var positions = [Int]()
                     for y in stride(from:top ? 4 : 81,to:top ? 55 : 270,by:3) {
                         for x in stride(from:top ? 144 : 10,to:top ? 500 : 194,by:3) {
-                            // The display profile changes brightness. The
-                            // dark teal surface remains distinct from text
-                            // and the nearly neutral unselected background.
+                            // Count the dark teal fill, excluding text and unselected tabs.
                             guard let c = image.colorAt(x:Int(CGFloat(x)*sx),y:Int(CGFloat(y)*sy))?.usingColorSpace(.sRGB),
                                   (0.18...0.43).contains(c.greenComponent), c.greenComponent > c.redComponent*1.7,
                                   abs(c.greenComponent-c.blueComponent) < 0.05 else { continue }

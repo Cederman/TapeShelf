@@ -3,14 +3,25 @@ import Foundation
 
 @main
 enum SignalTests {
-    static func main() throws {
-        try replay()
-        try replayPlayback()
-        try replayCadence()
-        try replaySocketChange()
-        try replayVerticalLock()
-        try timedCheck()
-        try replayPanasonic()
+    static func main() {
+        if CommandLine.arguments.contains("--replay-local") {
+            do {
+                try replay()
+                try replayPlayback()
+                try replayCadence()
+                try replaySocketChange()
+                try replayVerticalLock()
+                try replayTimedCheck()
+                try replayPanasonic()
+            } catch {
+                let message = "Cannot replay local measurements in Validation/. \(error.localizedDescription)\nUse make test for synthetic checks.\n"
+                FileHandle.standardError.write(Data(message.utf8))
+                exit(EXIT_FAILURE)
+            }
+            return
+        }
+        deliveryChecks()
+        timedCheck()
         recentInput()
         rasterChecks()
         timingAndLevels()
@@ -235,6 +246,29 @@ enum SignalTests {
         print("PASS cross-interval complete frame timestamps and bounded audio level display.")
     }
 
+    static func deliveryChecks() {
+        var good = PictureEvidence()
+        for _ in 0..<24 { good.add(minY: 20, maxY: 225, chroma: 30) }
+        good.finish(interval: 1.01, standard: .pal)
+        precondition(good.title(for: .stable(.pal)) == "Stable PAL sync")
+        var sparse = PictureEvidence()
+        for _ in 0..<15 { sparse.add(minY: 35, maxY: 120, chroma: 84) }
+        sparse.finish(interval: 1, standard: .pal)
+        precondition(sparse.title(for: .stable(.pal)).contains("too few"))
+        precondition(sparse.title(for: .absent).contains("Unstable"))
+        precondition(!PictureEvidence().showsIdlePattern(for: .absent))
+        var tracker = SignalTracker(configured: .pal)
+        var r = SignalReading(present: true, locked: true, code: 4, vertical: true)
+        for t in [0.0, 0.25, 0.5] { _ = tracker.update(r, at: t) }
+        r.vertical = false
+        precondition(tracker.update(r, at: 0.75) == .unlocked)
+        r.vertical = true
+        precondition(tracker.update(r, at: 1) == .acquiring(.pal))
+        precondition(tracker.update(r, at: 1.25) == .acquiring(.pal))
+        precondition(tracker.update(r, at: 1.5) == .stable(.pal))
+        print("PASS PAL cadence, sparse delivery, vertical lock loss and reacquisition.")
+    }
+
     static func replayCadence() throws {
         let runs = [("16-hitachi-next", 36...47, 209, 2, 30),
                     ("17-hitachi-later", 104...120, 230, 0, 11)]
@@ -263,11 +297,7 @@ enum SignalTests {
             precondition(totals == (frames, bad, flat, range.count))
         }
         precondition(misleadingSync > 0)
-        var good = PictureEvidence()
-        for _ in 0..<24 { good.add(minY: 20, maxY: 225, chroma: 30) }
-        good.finish(interval: 1.01, standard: .pal)
-        precondition(good.title(for: .stable(.pal)) == "Stable PAL sync")
-        print("PASS 29 Hitachi playback intervals including PAL lock with low frame delivery and a simulated steady comparison.")
+        print("PASS 29 Hitachi playback intervals including PAL lock with low frame delivery.")
     }
 
     static func replaySocketChange() throws {
@@ -300,7 +330,6 @@ enum SignalTests {
             }
         }
         precondition((movie, complete, idle, blue) == (29, 458, 203, 5078))
-        precondition(!PictureEvidence().showsIdlePattern(for: .absent))
         print("PASS SCART comparison replay. 29 irregular intervals and 203 idle intervals. Empty and locked inputs stay distinct.")
     }
 
@@ -323,33 +352,25 @@ enum SignalTests {
             if reading.vertical == false { lostVertical += 1 } else { locked += 1 }
         }
         precondition(lostVertical > 0 && locked > 0)
-        var tracker = SignalTracker(configured: .pal)
-        var r = SignalReading(present: true, locked: true, code: 4, vertical: true)
-        for t in [0.0, 0.25, 0.5] { _ = tracker.update(r, at: t) }
-        r.vertical = false
-        precondition(tracker.update(r, at: 0.75) == .unlocked)
-        r.vertical = true
-        precondition(tracker.update(r, at: 1) == .acquiring(.pal))
-        precondition(tracker.update(r, at: 1.25) == .acquiring(.pal))
-        precondition(tracker.update(r, at: 1.5) == .stable(.pal))
-        print("PASS observed vertical lock combinations with simulated dwell, loss and reacquisition.")
+        print("PASS observed vertical lock combinations with simulated polls.")
     }
 
-    static func timedCheck() throws {
-        func bin(_ t: Int, _ change: Double, _ across: Double, _ active: Bool,
-                 _ locked: Bool, _ long: UInt64 = 0) -> MonitorSnapshot {
-            var picture = PictureEvidence()
-            for _ in 0..<25 { picture.add(minY: 1, maxY: 240, chroma: 84) }
-            picture.finish(interval: 1, standard: .pal)
-            var check = IntervalCheck()
-            for _ in 0..<4 { check.add(locked ? .stable(.pal) : .absent, vertical: locked) }
-            check.meanChange = change
-            check.across = across
-            return MonitorSnapshot(elapsed: t, interval: 1, picture: picture, incomplete: 0,
-                longestGapMS: 40, samples: 48000, audio: active ? .both : .quiet,
-                leftRMS: -24, rightRMS: -24, rails: 0, videoErrors: 0, audioErrors: 0,
-                shortRuns: 0, longRuns: long, check: check)
-        }
+    static func bin(_ t: Int, _ change: Double, _ across: Double, _ active: Bool,
+                    _ locked: Bool, _ long: UInt64 = 0) -> MonitorSnapshot {
+        var picture = PictureEvidence()
+        for _ in 0..<25 { picture.add(minY: 1, maxY: 240, chroma: 84) }
+        picture.finish(interval: 1, standard: .pal)
+        var check = IntervalCheck()
+        for _ in 0..<4 { check.add(locked ? .stable(.pal) : .absent, vertical: locked) }
+        check.meanChange = change
+        check.across = across
+        return MonitorSnapshot(elapsed: t, interval: 1, picture: picture, incomplete: 0,
+            longestGapMS: 40, samples: 48000, audio: active ? .both : .quiet,
+            leftRMS: -24, rightRMS: -24, rails: 0, videoErrors: 0, audioErrors: 0,
+            shortRuns: 0, longRuns: long, check: check)
+    }
+
+    static func timedCheck() {
         var s = PlaybackSummary()
         for t in 1...PlaybackSummary.duration {
             s.add(bin(t, 6, 8, true, true, t == 5 ? 2 : 0), menu: false)
@@ -362,6 +383,10 @@ enum SignalTests {
         partial.check.add(.unavailable, vertical: false)
         mixed.add(partial, menu: false)
         precondition(mixed.locked == 1 && mixed.audio == 2 && mixed.audioWithLock == 0 && mixed.failedReads == 1)
+        print("PASS timed windows, field exclusions and audio overlap.")
+    }
+
+    static func replayTimedCheck() throws {
         let pattern = #/(\d+)\.0s (.+?) · (.+?) \| frames=.*?meanΔY=(\S+).*?spatialY=([0-9.]+)\//#
         // The text logs give interval-end status. Simulate the polling cadence
         // for these static references only. The movie had mid-interval changes.
@@ -382,7 +407,7 @@ enum SignalTests {
             if slug == "36-stopped-check" { precondition(result.changing == 6 && result.locked == 0) }
             if slug == "39-panasonic-movie" { precondition(result.changing == 0) }
         }
-        print("PASS timed windows, field exclusions and audio overlap, including noise, menu, stopped input and Panasonic counter with synthetic timing.")
+        print("PASS noise, menu, stopped input and Panasonic counter with simulated polling.")
     }
 
     // These runs include actual per-interval poll counts. Reconstruct the

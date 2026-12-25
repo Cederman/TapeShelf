@@ -28,7 +28,7 @@ $(BUILD)/release-signer: Updates/SignedRelease.swift Publisher/ReleaseSigner.swi
 	mkdir -p $(BUILD)
 	swiftc -D UPDATE_PUBLISHER -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache $^ -o $@
 
-.PHONY: monitor test preview diagnostic-app test-preview check-app
+.PHONY: monitor test test-signal-replay preview diagnostic-app test-preview check-app
 monitor: $(BUILD)/evc-monitor
 preview: $(BUILD)/evc-preview
 
@@ -135,6 +135,10 @@ test: $(BUILD)/signal-tests $(BUILD)/parser-tests $(BUILD)/timing-tests $(BUILD)
 	$(BUILD)/timing-tests
 	$(BUILD)/clock-tests
 
+# The recorded decoder readings stay on the Mac that collected them.
+test-signal-replay: $(BUILD)/signal-tests
+	$(BUILD)/signal-tests --replay-local
+
 $(BUILD)/clock-tests: Recorder/Matroska.swift Recorder/AudioLimits.swift Recorder/Session.swift Recorder/Packets.swift Tests/ClockTests.swift
 	mkdir -p $(BUILD)
 	swiftc -O -module-cache-path $(BUILD)/module-cache $^ -o $@
@@ -152,6 +156,10 @@ $(BUILD)/signal-tests: Diagnostics/Signal.swift Tests/SignalTests.swift
 	swiftc -module-cache-path $(BUILD)/module-cache $^ -o $@
 
 .PHONY: test-log-reader test-log-duration
+# A source checkout can generate the same example with the recorder tests.
+ifeq ($(wildcard Examples/SignalLog.zip),)
+test-log-reader: test-preview
+endif
 test-log-reader:
 	python3 -B Tests/LogReaderTests.py
 
@@ -173,9 +181,12 @@ $(BUILD)/recorder-tests: $(ARCHIVE) Tests/RecorderTests.swift Tests/StorageTests
 	mkdir -p $(BUILD)
 	swiftc -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 
-.PHONY: test-airplay test-airplay-samples
-test-airplay-samples: $(BUILD)/air-samples
+.PHONY: test-airplay test-airplay-audio test-airplay-samples
+test-airplay-audio: $(BUILD)/air-samples
 	$(BUILD)/air-samples
+
+test-airplay-samples: $(BUILD)/air-samples
+	$(BUILD)/air-samples --replay-local
 
 $(BUILD)/air-samples: Tests/AirSamples.swift Diagnostics/LiveAudio.swift Library/AirMedia.swift Library/AirTiming.swift $(ARCHIVE)
 	mkdir -p $(BUILD)

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Offline comparison through the local monitor and the AirPlay encoder. Reads
-// the previously saved Fuji fixture only. No listener, USB, new media or sound
-// output. Decode the fragments in memory at the stream's own sample rate.
+// Compare the local monitor and the AirPlay encoder in memory. Only
+// --replay-local reads a saved capture. Neither path opens a speaker or TV.
 import Foundation
 import Darwin
 import AVFoundation
@@ -9,6 +8,13 @@ import AVFoundation
 @main enum AirSamples {
     struct Block {
         let video: Bool, offset: Int, bytes: Int, time: UInt64
+        init(tick: Int, video: Bool) {
+            self.video = video
+            // Reuse a single grey picture. Each audio packet holds 8 ms of stereo PCM.
+            bytes = video ? PALTransport.videoSize : 384 * 4
+            offset = video ? 0 : (tick-1) * bytes
+            time = 1_000_000_000 + UInt64(tick) * 8_000_000
+        }
         init?(_ line: Substring) {
             let f = line.split(separator:",",omittingEmptySubsequences:false)
             guard f.count == 5, let at = Int(f[1]), let count = Int(f[2]), let ns = UInt64(f[3]) else { return nil }
@@ -139,14 +145,45 @@ import AVFoundation
         }
         print("PASS offline local listening at \(rate) Hz. No hardware output.")
     }
-    static func main() throws {
-        setbuf(stdout,nil)
+    static func generated() -> (Data, Data, [Block]) {
+        // A repeating tone can match at several offsets. Filter seeded noise to
+        // give each window a distinct shape even after rate conversion and AAC.
+        var seed: UInt32 = 12345
+        var a = 0.0, b = 0.0, rows = [Block]()
+        var pcm = [Int16](repeating:0,count:12 * 48000 * 2)
+        for i in stride(from:0,to:pcm.count,by:2) {
+            seed = seed &* 1664525 &+ 1013904223
+            a += (Double(seed >> 16) - 32768 - a) * 0.25
+            b += (a - b) * 0.25
+            pcm[i] = Int16(b).littleEndian
+        }
+        for tick in 1...(12 * 125) {
+            rows.append(Block(tick:tick,video:false))
+            if tick % 5 == 0 { rows.append(Block(tick:tick,video:true)) }
+        }
+        return (Data(repeating:128,count:PALTransport.videoSize),pcm.withUnsafeBytes { Data($0) },rows)
+    }
+    static func recorded() throws -> (Data, Data, [Block]) {
         let root = URL(fileURLWithPath:"LocalMedia/Fuji-E180-01",isDirectory:true)
         let video = try Data(contentsOf:root.appendingPathComponent("frames.uyvy"),options:.mappedIfSafe)
         let sound = try Data(contentsOf:root.appendingPathComponent("sound.s16le"),options:.mappedIfSafe)
         let rows = try String(contentsOf:root.appendingPathComponent("arrivals.csv"),encoding:.utf8)
             .split(separator:"\n").dropFirst().compactMap(Block.init).sorted { $0.time < $1.time }
         guard rows.count == 1800 else { throw ArchiveError("Wrong arrival fixture.") }
+        return (video,sound,rows)
+    }
+    static func main() throws {
+        setbuf(stdout,nil)
+        let local = CommandLine.arguments.contains("--replay-local")
+        print(local ? "Checking a local sample." : "Checking generated audio on the white input.")
+        let (video,sound,rows): (Data, Data, [Block])
+        do {
+            (video,sound,rows) = try local ? recorded() : generated()
+        } catch {
+            let message = "Cannot read the local sample. \(error.localizedDescription)\nUse make test-airplay-audio for generated input.\n"
+            FileHandle.standardError.write(Data(message.utf8))
+            exit(EXIT_FAILURE)
+        }
         for rate in [48000,44100] { try monitor(sound,rate:rate) }
         for delay in [0,-300,300,-20,20] {
             try verify(video:video,sound:sound,rows:rows,delay:delay)
