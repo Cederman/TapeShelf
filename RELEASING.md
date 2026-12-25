@@ -18,7 +18,7 @@ The disk image builder downloads two Python packages, `ds_store` and `mac_alias`
 
 ## Publish the next version
 
-1. Run `make version VERSION=0.23` for the release after 0.22.1. Pick a higher number for each new release. This also increments the build number.
+1. Choose a version higher than the current one and run `make version VERSION=0.23`, replacing `0.23` with your version. The command also increments the build number.
 2. Update [the release notes](RELEASE-NOTES.md), including the version in the download and installation links. Test the changes on synthetic input or a disposable tape. Run `make test-quit` for changes to installation or quitting. It exercises the real update sheet with a temporary archive.
 3. Review the diff, including the build and publishing scripts. Keep recordings, local validation files and keys out of the commit. Commit the changes on `main` and check that `git status --short` prints nothing.
 4. Run `make release`. It checks the private repository and your key, runs the installer and update tests, then builds and signs the release. It mounts the disk image to check the app, the Applications link and the Finder layout. It then pushes the reviewed commit, uploads a draft and checks all five files against local SHA-256 checksums before publishing.

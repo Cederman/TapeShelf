@@ -2,7 +2,9 @@
 
 Check [supported capture hardware](HARDWARE.md) before connecting a player. Use [the recording guide](RECORDING.md) for the Mac controls.
 
-Viewfinder plays the white input in mono as soon as the capture device sends audio. Press **⇧⌘L** to mute it or listen again. Tape Shelf remembers your choice on this Mac. AirPlay and Archive playback pause local monitoring temporarily. The recording keeps both audio channels either way.
+Viewfinder plays the white input in mono as soon as the capture device sends audio. Press **⇧⌘L** to mute it or listen again. Tape Shelf remembers your choice on this Mac. AirPlay and Archive playback pause local monitoring. Recordings keep both audio channels either way.
+
+A camcorder in camera mode can send sound from its own microphone, even with no tape loaded. Switch it to playback mode to hear the tape.
 
 ## Check the recording tab visually
 
