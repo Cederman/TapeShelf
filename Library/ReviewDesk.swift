@@ -19,15 +19,15 @@ extension TapeRun {
     var explanation: String {
         switch kind {
         case .idle:
-            if protected { return "A marked moment is nearby. Kept out of automatic suggestions." }
+            if protected { return "A marked moment is nearby, so Tape Shelf leaves this section out of automatic suggestions." }
             if !stableAudio { return "The audio level changed. Listen for a faint soundtrack." }
-            if !before && !after { return "The log never confirmed moving video with sound. Check this by hand." }
+            if !before && !after { return "Play this back to check for movement and sound. The log couldn’t confirm both together." }
             if !suggested { return "A brief signal loss can interrupt a real scene." }
             if !before { return "Idle input before the first scene with sound." }
-            if after { return "No video lock and low, steady sound. A later scene follows." }
-            return "No video lock and low, steady sound. The log shows no later scene with motion and sound."
-        case .dark: return "A dark scene can still be a recording. Review before cutting."
-        case .camera: return "A quiet locked picture could be the lens view after Stop."
+            if after { return "The video was out of sync and the sound was low and steady. There’s another scene after this." }
+            return "The video was out of sync and the sound was low and steady. The log found no later scene with both motion and sound."
+        case .dark: return "Play the dark section before deciding whether to cut it."
+        case .camera: return "This quiet, stable picture may be the camera’s lens view after you press Stop."
         default: return "Little movement and low sound. Titles and photographs can look like this."
         }
     }

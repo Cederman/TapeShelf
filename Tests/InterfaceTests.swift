@@ -425,6 +425,7 @@ import SwiftUI
         try ConnectionTests.run()
         try cursor()
         rapidCommands()
+        try updateScreens()
         try InteractionTests.firstMenuUpdate()
         try archiveResponsiveness()
         speech()

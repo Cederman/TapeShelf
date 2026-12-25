@@ -12,7 +12,7 @@ import AppKit
     var watchSummary: String {
         if watch.longPause {
             let subject = watch.quietKind == .dark ? "dark picture" : "still picture"
-            return "Quiet, \(subject) for \(ArchiveSession.time(watch.quietMS)). Recording continues."
+            return "Quiet \(subject) for \(ArchiveSession.time(watch.quietMS)). Still recording."
         }
         let gap = ArchiveSession.time(watch.idleMS)
         return "\(gap) of idle video and low sound. More scenes may follow."
@@ -71,10 +71,10 @@ struct EndPolicyPicker: View {
                 let grace = screen.choice.shortCountdown ?? EndWatch.grace
                 let unit = limit >= 120 ? "\(limit/60) min" : "\(limit) s"
                 let extra = limit >= 120 ? "" : " Requires no VCR flag and very low sound."
-                Text("After playback, \(unit) of idle video and low sound ends Mac capture.\(extra) Cancel in the last \(grace) s. Later scenes may be missed. Stop the player separately.")
+                Text("After playback, Tape Shelf finishes recording after \(unit) of idle video and low sound.\(extra) Choose Keep Recording in the last \(grace) s if you expect more scenes. Stop the player separately.")
                     .foregroundStyle(Enamel.gold)
             } else {
-                Text("Watch for a Check badge in the Dock. Recording continues through gaps unless it reaches a time or disk limit.")
+                Text("Tape Shelf shows a Check badge in the Dock and keeps recording through gaps until it reaches a time or disk limit.")
                     .foregroundStyle(Enamel.muted)
             }
         }.fixedSize(horizontal:false,vertical:true)
@@ -134,14 +134,14 @@ struct EndPanel: View {
                 }
             }.padding(12).background(Enamel.raised,in:RoundedRectangle(cornerRadius:10))
             if screen.watch.dismissed {
-                Text("You chose Keep Recording. Watching will resume after moving video with sound returns.")
+                Text("Tape Shelf will watch for the next gap once moving video and sound return.")
                     .foregroundStyle(Enamel.gold)
             }
             EndPolicyPicker(screen:screen)
             if screen.choice.smartLimit != nil && !screen.watch.dismissed {
                 Text("Changing this setting restarts the idle timer.").font(style.note)
             }
-            Text("Dark scenes and quiet shots stay in. A long pause, a disconnected video lead or a blank section can look the same.")
+            Text("Dark scenes and quiet shots stay in. A long pause, a loose video cable or a blank section can look alike.")
                 .font(style.note).foregroundStyle(Enamel.muted)
             if screen.endRemaining != nil || screen.watch.alert {
                 Button(screen.canHold ? "Keep Recording" : "Dismiss Gap") { screen.cancelCountdown() }.buttonStyle(DeckButton(finish:screen.canHold ? .warm : .glass))

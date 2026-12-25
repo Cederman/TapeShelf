@@ -102,7 +102,7 @@ struct EvidencePair: View {
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(!valid)
             .accessibilityLabel(valid ? "Go to \(name.lowercased()), "+Spoken.time(ms,precise:true) : "Recording edge")
-            .accessibilityHint(valid && tile == nil ? "Sample unavailable. The timeline is still accessible." : "")
+            .accessibilityHint(valid && tile == nil ? "No preview image. Use the timeline to find this point." : "")
             .help(valid ? "Jump to "+Paper.clock(ms,precise:true) : "The recording ends here.")
     }
 }
@@ -168,6 +168,6 @@ struct EditFooter: View {
                 .disabled(!desk.canUndo(clip) || (model.fileBusy && !desk.fixture))
                 .help("Undo last trim or chapter change  ⌘Z")
         }
-        .help("Review export uses the full source apart from your chosen cuts. A separately saved In and Out range remains available from Tape.")
+        .help("Review export applies your cuts to the full recording. To export your saved In and Out range, use Tape.")
     }
 }

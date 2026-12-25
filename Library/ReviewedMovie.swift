@@ -20,7 +20,7 @@ struct MoviePreflight {
     static func request(_ snapshot: TakeLink, current: TakeLink?, session: ArchiveSession?) throws -> MovieSelection {
         guard let current, snapshot == current, let session, session.finished, current.key != nil,
               current.matches(session), current.duration == session.lengthMS else {
-            throw ArchiveError("This capture changed. Open it again and check the export.")
+            throw ArchiveError("This capture changed. Reopen it and check the export settings.")
         }
         let check = try MoviePreflight(current,captured:session.moments.map(\.atMS))
         return MovieSelection(current.folder,session:session,cuts:check.cuts,chapters:check.chapters.map(\.source))
@@ -108,10 +108,10 @@ struct ReviewedMovieSheet: View {
                     }
                 }
                 if !clip.edits.custom {
-                    Text("The full recording will be exported. Suggested cuts and chapters have no effect until you select them.")
+                    Text("The export includes the full recording. Apply cuts or accept chapters to include those edits.")
                         .font(style.body).fixedSize(horizontal:false,vertical:true)
                 }
-                Text(clip.trim.trimmed ? "The saved excerpt is separate. This movie uses the whole recording with only the changes above." :
+                Text(clip.trim.trimmed ? "This export applies the edits above to the whole recording. Use Export a Range for your saved excerpt." :
                      "The original stays intact. The MP4 and its timing notes are saved together.")
                     .font(style.label).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }.padding(.trailing,7)
@@ -149,7 +149,7 @@ struct ReviewedMovieSheet: View {
                     Picker("Sound",selection:$options.audio) {
                         ForEach(ReviewOptions.Audio.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }
-                    Text("Black frames or silence fill missing input to keep the picture and sound together.")
+                    Text("The export uses black frames for missing picture and silence for missing sound to keep both tracks in sync.")
                         .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
                 }.padding(.top,6)
             } label: {

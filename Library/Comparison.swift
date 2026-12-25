@@ -60,7 +60,7 @@ struct ComparisonStage: View {
                 Divider()
                 HStack(spacing:8) {
                     if !tight {
-                        Text("Use a full viewing copy to play the transitions with sound.")
+                        Text("Make a full viewing copy to hear both sides of the transition.")
                             .foregroundStyle(Enamel.muted).font(style.label).fixedSize(horizontal:false,vertical:true)
                             .frame(maxWidth:.infinity,alignment:.leading)
                     }
@@ -68,7 +68,7 @@ struct ComparisonStage: View {
                         Label("Make Viewing Copy…",systemImage:"play.fill")
                     }
                     .buttonStyle(DeckButton(compact:true)).disabled(model.fileBusy || desk.fixture)
-                    .help("Create a full MP4 to play, scrub or compare these edits with sound.")
+                    .help("Make a full MP4 to play or scrub through these edits with sound.")
                 }
             }
             .padding(.horizontal,inset)

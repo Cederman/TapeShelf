@@ -372,7 +372,7 @@ private struct InputGlance: View {
         if let p = screen.capture, !p.done { return screen.captureHeading(p.phase) }
         if screen.automaticFinish { return "Stop the player" }
         if screen.presentation.waiting { return screen.presentation.shortLabel }
-        if screen.lastFrameAge != nil { return "Stale picture" }
+        if screen.lastFrameAge != nil { return "Last live frame" }
         if screen.snapshot == nil { return "Connecting" }
         if let headline = screen.visibleHint?.headline { return headline }
         if screen.airExternal { return "Live AirPlay" }
@@ -380,7 +380,7 @@ private struct InputGlance: View {
     }
     private var subtitle: String {
         if let p = screen.capture, !p.done {
-            if p.phase == .paused { return "Player runs separately" }
+            if p.phase == .paused { return "Pause the player separately" }
             if p.phase == .interrupted {
                 if screen.readyToResume { return "Picture restored" }
                 return screen.presentation.waitingForDevice ? "Stop the player" : "Recording paused"
@@ -389,7 +389,7 @@ private struct InputGlance: View {
             if p.phase == .writing && screen.presentation.waitingForVideo { return "No video signal" }
             if screen.watch.alert { return "Recording · " + ArchiveSession.time(p.receivedMS) }
             if screen.savingQuietView { return "Check playback" }
-            if screen.lastFrameAge != nil { return "Stale picture" }
+            if screen.lastFrameAge != nil { return "Last live frame" }
             return ArchiveSession.time(p.receivedMS)
         }
         if let model = screen.hardware { return compact ? model.compactName : model.name }

@@ -76,7 +76,7 @@ struct WaitingScene: View {
         case .deviceLeft: return "Reconnect your device"
         case .starting: return "Checking USB"
         case .switching: return "Switching input"
-        case .acquiring: return "Finding the picture"
+        case .acquiring: return "Waiting for a picture"
         case .videoLeft: return "Waiting for video to return"
         default: return "Ready for your tape"
         }
@@ -86,12 +86,12 @@ struct WaitingScene: View {
         if stage == .restart { return "Stop the player, finish any capture, then quit and reopen Tape Shelf." }
         if screen.releasingInput {
             return interrupted ? "Recording paused. Releasing the USB connection before retrying." :
-                "Releasing the USB connection. Tape Shelf will check again automatically."
+                "Tape Shelf is releasing the USB connection and will check again."
         }
         if interrupted {
             if stage.waitingForDevice { return "Recording paused. Reconnect the device and check the picture before resuming." }
-            return screen.choice.resumeOnPlayback ? "Check the player and cable. Recording will resume on moving video with sound." :
-                "USB is connected. Check the player and cable before choosing Resume."
+            return screen.choice.resumeOnPlayback ? "Check the player and cable. Recording resumes when moving video and sound return." :
+                "The capture device is connected. Check the player and video cable before choosing Resume."
         }
         if stage.waitingForDevice && screen.probe == .waiting {
             return short ? "Check the USB plug and close other capture apps." :
@@ -102,13 +102,13 @@ struct WaitingScene: View {
             return short ? "Plug the capture device into this Mac." :
                 "Plug the capture device into this Mac. If it’s already connected, close any other app using it."
         case .deviceLeft:
-            return "The USB connection ended. Stop the player and plug the device back in to continue."
+            return "Stop the player and plug the capture device back in."
         case .starting: return "Connect the capture device to this Mac."
         case .switching: return "Checking the selected video connection."
-        case .acquiring: return "USB is connected. Waiting for the first picture."
+        case .acquiring: return "The capture device is connected. Waiting for video."
         case .videoLeft:
-            if screen.capture?.phase == .writing { return "The video signal stopped. Your Mac is still recording." }
-            return "USB is connected. Check the player and the video cable."
+            if screen.capture?.phase == .writing { return "Video dropped out. Your Mac is still recording." }
+            return "The capture device is connected. Check the player and video cable."
         default:
             if screen.capture?.phase == .writing { return "Your Mac is recording. Check the player and the video cable." }
             let plug = screen.connector == .composite ? "yellow video plug" : "S-Video cable"
@@ -127,14 +127,14 @@ struct WaitingScene: View {
                         .symbolEffect(.bounce,value:reduced ? 0 : checks)
                 }.buttonStyle(DeckButton(finish:.primary,compact:tight))
                 .disabled(screen.probe == .checking)
-                .accessibilityLabel("Check for a capture device now")
+                .accessibilityLabel("Check for a capture device")
                 .accessibilityValue(screen.probe == .checking ? "Checking" : screen.probe == .waiting ? "Still waiting for USB" : "")
-                .help("Check the USB connection now. Tape Shelf also checks automatically.")
+                .help("Check the USB connection now.")
             } else if stage.waitingForVideo {
                 Button(action:inspect) {
                     Label("Show input",systemImage:"eye")
                 }.buttonStyle(DeckButton(compact:tight))
-                    .help("See the actual decoder output while you wait for a signal.")
+                    .help("See what the capture device is sending.")
             }
             if !tight && !interrupted && (stage.waitingForDevice || stage.waitingForVideo) && screen.showGuide != nil {
                 Button {

@@ -43,7 +43,7 @@ struct ChapterReview: View {
                     .buttonStyle(DeckButton(compact:true)).accessibilityLabel("Cancel scene scan")
             }
             ProgressView(value:progress).tint(Enamel.mint).accessibilityLabel("Finding scenes")
-            Text("Checking original pictures on this Mac. You can cancel without losing saved chapters.")
+            Text("The Mac is checking the original pictures. Cancelling the scan keeps your saved chapters.")
                 .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
         } else {
             if !desk.analyzed {
@@ -53,7 +53,7 @@ struct ChapterReview: View {
                     Label(desk.loadingFilm ? "Loading Pictures…" : "Find Scenes",systemImage:"viewfinder")
                 }.buttonStyle(DeckButton(finish:.primary,compact:true))
                  .disabled(!enabled || desk.loadingFilm || desk.readingLog || desk.fixture)
-                 .help("Compare a picture per second from the original parts on this Mac. Long recordings take several minutes.")
+                 .help("Checks one picture per second in the original recording. Long recordings take several minutes.")
             }
             if let error = desk.scanIssue {
                 Text(error).font(style.label).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
@@ -95,7 +95,7 @@ struct ChapterReview: View {
         if player.available {
             Button { player.previewChange(atMS:row.atMS) } label: { Label("Play Transition",systemImage:"play.fill") }
                 .buttonStyle(DeckButton(compact:true)).disabled(model.transferring)
-                .help("Play both sides of this point, then return to the original position.")
+                .help("Play a short section before and after the chapter, then return to the previous position.")
         }
         HStack(spacing:6) {
             Button(saved ? "Edit…" : "Accept…") { newChapter(row) }
@@ -114,8 +114,8 @@ struct ChapterReview: View {
             if list.isEmpty && !desk.findingScenes {
                 Text(desk.analyzed ? "No suggestions left to review" : "Find chapter breaks")
                     .font(style.title).tapeHeading()
-                Text(desk.analyzed ? "Add a chapter at the playhead for any scene you want to find again." :
-                    "Compare colour and framing across nearby shots. A return after an idle gap is marked separately. Suggestions stay out of the movie until you accept them.")
+                Text(desk.analyzed ? "Add a chapter at the playhead to find a scene again." :
+                    "Look for changes in colour and framing. The scan marks returns after idle gaps separately. Accept a suggestion to include it in the movie.")
                     .fixedSize(horizontal:false,vertical:true).font(style.label)
             }
             scanControls
@@ -159,7 +159,7 @@ struct ChapterReview: View {
                 Button("Restore Dismissed Suggestions") { desk.edit(model) { $0.dismissed.removeAll() } }
                     .disabled(!enabled).buttonStyle(DeckButton(compact:true))
             }
-            Text("Scene times are approximate. Check each start and give it a name. The scan runs locally. Only your decisions are saved.")
+            Text("The scan runs on this Mac. Check the suggested times and name the chapters you want to save.")
                 .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
         }
         .sheet(item:$changing) { value in ChapterEditor(desk:desk,model:model,clip:clip,chapter:value,playhead:point) }
@@ -215,7 +215,7 @@ struct ChapterEditor: View {
                 }
             }.padding(13).background(Enamel.night,in:RoundedRectangle(cornerRadius:10))
             if let issue = desk.issue { DecisionNotice(desk:desk,text:issue) }
-            Text("This adds a searchable chapter to the tape and the exported movie. Your footage stays intact.")
+            Text("The chapter is searchable in Archive and appears in the exported movie. It leaves the footage intact.")
                 .font(style.label).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             Divider()
             HStack {

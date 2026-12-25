@@ -59,8 +59,8 @@ struct DeskHeader: View {
                         .help("Stored separately from the recording files.")
                 }
                 Text(total.bytes == nil ? "Refresh Archive when the recording drive is available." :
-                    total.complete ? "File sizes include indexed recording parts and their logs. Viewing movies are separate. Actual disk use can differ." :
-                    "Only available recording files are counted. Refresh Archive after reconnecting a drive or finishing a recording.")
+                    total.complete ? "This total covers the recording parts and their logs. Viewing movies are listed separately. The drive may report different disk usage." :
+                    "This total covers the files Archive could read. Refresh after reconnecting a drive or finishing a recording.")
                     .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }
             .font(style.label).monospacedDigit().foregroundStyle(Enamel.type)

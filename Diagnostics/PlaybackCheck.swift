@@ -51,7 +51,7 @@ final class CheckModel: ObservableObject, MonitorDisplay, @unchecked Sendable {
         if running {
             if cancelling { return "Stopping the check…" }
             if menu { return "Checking the stopped input" }
-            if elapsed < PlaybackSummary.prep { return "Get ready · leave the tape stopped" }
+            if elapsed < PlaybackSummary.prep { return "Get ready. Leave the tape stopped." }
             if elapsed < PlaybackSummary.prep + 3 { return "Press ▶ Play once" }
             if elapsed < PlaybackSummary.stopAt { return "Stop in \(PlaybackSummary.stopAt - elapsed) seconds" }
             return "Press ■ Stop on the Hitachi"
@@ -68,28 +68,28 @@ final class CheckModel: ObservableObject, MonitorDisplay, @unchecked Sendable {
             if menu { return "Keep the Hitachi stopped for this six-second check." }
             if elapsed < PlaybackSummary.prep { return "Wait for the Play prompt. Keep the remote handy." }
             if elapsed < PlaybackSummary.stopAt {
-                return "Play for up to 12 seconds total. If already playing, do not press Play again. Stop immediately for unusual noise."
+                return "Let the tape play for up to 12 seconds. If it’s already playing, leave it running. Stop immediately if you hear an unusual noise."
             }
             return "Keep the cassette stopped while the test finishes."
         }
         if let result {
             if result == 1 { return "Leave the tape stopped. Check that the capture device is connected and that the preview is closed." }
-            if result == 3 { return "Stop the tape. Normal decoder settings could not be verified. Reopen the regular monitor before another test." }
+            if result == 3 { return "Stop the tape. The check couldn’t confirm that the original decoder settings were restored. Reopen the regular monitor before another test." }
             if result != 0 || cancelling { return "Stop the tape. Any measurements shown are partial." }
             if menu {
                 if summary.audio > 0 {
-                    return "The meters registered audio during the stopped check. Activity alone cannot confirm tape sound."
+                    return "The meters picked up sound during the stopped check. Play the tape and listen for its soundtrack."
                 }
-                return "Reference only. A clear menu cannot verify tape playback."
+                return "Use this as a reference. Play the tape to check its picture."
             }
             if summary.windows < 12 { return "Leave the tape stopped. There were too few readings for a full comparison." }
-            if summary.locked == 0 { return "Leave the tape stopped. No full second held stable PAL at every check. Frames and audio can include noise." }
+            if summary.locked == 0 { return "Leave the tape stopped. No one-second reading showed stable PAL at every check. The picture or sound may contain noise." }
             if summary.audio > 0 && summary.audioWithLock == 0 {
-                return "Leave the tape stopped. The audio meters were active only in intervals without steady PAL sync."
+                return "Leave the tape stopped. The meters picked up sound only in intervals without steady PAL sync."
             }
-            return "Leave the tape stopped. Only the 12-second Play window is counted. Signal changes alone cannot confirm a watchable picture."
+            return "Leave the tape stopped. These results cover the 12-second Play window. Watch the picture to check playback quality."
         }
-        return "Use the original SCART socket. Leave the movie stopped, close the Hitachi menu and keep the remote handy. The Mac will show when to press Play and Stop."
+        return "Use the original SCART socket and close the Hitachi menu. Keep the tape stopped until the Mac tells you to press Play. Have the remote ready for Stop."
     }
 }
 
@@ -122,7 +122,7 @@ struct CheckView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding()
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-                Text("This check measures the signal with the decoder’s blue screen temporarily off. It cannot operate the player.")
+                Text("Tape Shelf turns off the decoder’s blue screen during this check. Use the remote to operate the player.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 let s = model.summary
@@ -153,11 +153,11 @@ struct CheckView: View {
             Divider()
             HStack {
                 if model.running {
-                    Text("The Mac cannot stop the tape.").foregroundStyle(.secondary)
+                    Text("Stop the tape on the player.").foregroundStyle(.secondary)
                     Spacer()
                     Button("End check") { model.cancel() }.disabled(model.cancelling)
                 } else if model.result != nil {
-                    Text("Results stay here until you close.").foregroundStyle(.secondary)
+                    Text("The results stay here until you close this window.").foregroundStyle(.secondary)
                     Spacer()
                     Button("Close", action: close).keyboardShortcut(.cancelAction)
                 } else {

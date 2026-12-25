@@ -36,6 +36,12 @@ import Combine
     private var pending = [(URL,URL?,Bool)]()
     private var locations = [URL]()
     private var afterShelfWrites: (() -> Void)?
+    private var saveFailed = false
+    // An idle interface alone doesn't mean the last recording is filed.
+    var archiveSaved: Bool {
+        booted && !saveFailed && !busy && pending.isEmpty && locations.isEmpty &&
+            afterShelfWrites == nil && previousIndex == nil
+    }
     private let store: CatalogStore
     let screen: Screen
     let movies: URL
@@ -95,7 +101,7 @@ import Combine
                 book.tapes[index].label.name = title.trimmingCharacters(in:.whitespacesAndNewlines)
                 try book.tapes[index].label.validate()
             }
-            return success ? nil : self.notice ?? "The label could not be saved."
+            return success ? nil : self.notice ?? "Couldn’t save the tape label."
         }
         screen.$capture.map { $0?.done == false }.removeDuplicates()
             .sink { [weak self] value in
@@ -142,7 +148,9 @@ import Combine
                 loading = false
                 switch result {
                 case .success(let committed): index = committed
-                case .failure(let issue): notice = issue.localizedDescription
+                case .failure(let issue):
+                    saveFailed = true
+                    notice = issue.localizedDescription
                 }
                 // A just-finished take can arrive while the final layout
                 // is being saved. Let it merge before replying to Quit.
@@ -183,6 +191,7 @@ import Combine
                     merged.revision = committed.revision
                     self.index = merged
                 case .failure(let error):
+                    self.saveFailed = true
                     self.notice = error.localizedDescription
                 }
             }
@@ -247,6 +256,7 @@ import Combine
                 self.loading = false
                 switch result {
                 case let .failure(error):
+                    self.saveFailed = true
                     self.notice = error.localizedDescription
                     if readIndex {
                         self.booted = false
@@ -338,7 +348,7 @@ import Combine
 
     func importFolder(collection: Bool) {
         guard !fileBusy else { return }
-        if let folder = screen.chooseFolder(collection ? "Scan for VHS recording folders directly inside this folder" : "Choose the folder containing Capture.json",
+        if let folder = screen.chooseFolder(collection ? "Choose the folder that holds your recording folders. Tape Shelf checks one level down." : "Choose the folder containing Capture.json",
                                             prompt:collection ? "Add Location" : "Add Recording",initial:movies) {
             if collection { refresh(addRoot:folder) }
             else { receive(folder,open:true) }
@@ -347,7 +357,7 @@ import Combine
 
     func locate(_ item: TakeLink) {
         guard !fileBusy else { return }
-        guard let folder = screen.chooseFolder("Select this recording’s folder. Files will be checked against the saved index.",
+        guard let folder = screen.chooseFolder("Choose the recording folder. Tape Shelf will check that the files match this entry.",
                                                prompt:"Check Folder",initial:movies) else { return }
         check(item,at:folder)
     }
@@ -412,7 +422,7 @@ import Combine
     }
     func makeMovie(_ requests: [MovieSelection], options: ReviewOptions) {
         guard !fileBusy, !screen.archiveWindow, !requests.isEmpty else {
-            notice = "Finish any active file operation or recording setup first."
+            notice = "Finish setting up the recording or wait for the current file task to finish."
             return
         }
         player.pause()

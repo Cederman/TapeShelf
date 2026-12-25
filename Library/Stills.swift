@@ -175,7 +175,7 @@ enum StillSource: @unchecked Sendable {
                     panel.canCreateDirectories = true
                     panel.nameFieldStringValue = name
                     panel.directoryURL = folder ?? FileManager.default.urls(for:.picturesDirectory,in:.userDomainMask).first
-                    let check = NSButton(checkboxWithTitle:"Save more stills here without asking until I quit",target:nil,action:nil)
+                    let check = NSButton(checkboxWithTitle:"Save more stills in this folder until I quit",target:nil,action:nil)
                     check.state = folder == nil ? .off : .on
                     let thumb = NSImageView()
                     thumb.image = NSImage(cgImage:picture,size:.zero)
@@ -203,7 +203,7 @@ enum StillSource: @unchecked Sendable {
                 savedCount += 1
                 let receipt = savedCount
                 if NSWorkspace.shared.isVoiceOverEnabled && NSApp.isActive {
-                    AccessibilityNotification.Announcement("Still saved. Show in Finder is available.").post()
+                    AccessibilityNotification.Announcement("Still saved. Use Show in Finder to locate the file.").post()
                 }
                 DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in
                     if self?.savedCount == receipt { self?.recent = nil }

@@ -99,8 +99,8 @@ struct MomentKey: View {
         .keyboardShortcut("m",modifiers:[.command,.shift])
         .accessibilityLabel("Mark moment")
         .accessibilityValue(Spoken.count(count,"moment") + " saved" + (uncertain ? ". Check the last mark’s timing." : ""))
-        .help(receipt != nil && uncertain ? "Moment saved. Check its time in review because the picture was unstable." :
-              "Mark the picture currently in the viewfinder  ⇧⌘M")
+        .help(receipt != nil && uncertain ? "Moment saved during unstable video. Check its time in review." :
+              "Mark the picture in the viewfinder  ⇧⌘M")
         .onChange(of:count) { before,after in
             if after > before { receipt = after }
         }

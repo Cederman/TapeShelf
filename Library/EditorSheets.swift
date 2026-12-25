@@ -33,7 +33,7 @@ struct LabelSheet: View {
             Text("Filmed").font(.headline)
             TextField("Year, YYYY-MM or YYYY-MM-DD",text:$label.filmed).textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Date filmed").accessibilityHint("Enter the year, year and month, or full date. Leave blank if unknown.")
-            Text("Leave this empty if the date is unknown. The capture date stays with each clip.").foregroundStyle(Sleeve.muted).font(.callout)
+            Text("Leave the filming date blank if you don’t know it. Each clip keeps its capture date.").foregroundStyle(Sleeve.muted).font(.callout)
             Text("Description").font(.headline)
             TextField("Places, people, events…",text:$label.about,axis:.vertical).lineLimit(1...3).textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Tape description")
@@ -66,7 +66,7 @@ struct LocationSheet: View {
     var body: some View {
         VStack(alignment:.leading,spacing:13) {
             Text("Recording locations").font(Paper.title(22))
-            Text("The archive looks for recording folders beginning with “VHS ” directly inside these locations. Removing a location stops future scans. Existing clips stay on the shelf.").fixedSize(horizontal:false,vertical:true)
+            Text("Archive checks these locations for folders whose names start with “VHS ”. It checks one level deep. Stop Scanning skips the location in future scans and keeps its clips on the shelf.").fixedSize(horizontal:false,vertical:true)
             ScrollView {
                 VStack(alignment:.leading,spacing:9) {
                     Label(model.movies.path,systemImage:"film").font(.headline)
@@ -152,7 +152,7 @@ struct MovieSheet: View {
                 Text("MP4  ·  50p").font(.headline).foregroundStyle(Sleeve.teal)
             }
             if ranks.count > 1 {
-                Text("Play in this order with no pause between clips. Their physical spacing on tape is unknown.")
+                Text("The movie joins the clips in this order without pauses. Tape Shelf has no record of the gaps between them on the tape.")
                     .fixedSize(horizontal:false,vertical:true)
                 ScrollView {
                     VStack(alignment:.leading,spacing:5) {
@@ -178,7 +178,7 @@ struct MovieSheet: View {
             } else if let one = ranks.first {
                 Text(one.title).font(.headline).lineLimit(1).help(one.title)
                 if choice.forReview {
-                    Text("Make a complete viewing copy for playback, scrubbing and bookmarks. The movie and its timing notes stay together.")
+                    Text("Use a full viewing copy to play, scrub or mark moments. Keep the movie and its timing notes in the same folder.")
                         .fixedSize(horizontal:false,vertical:true)
                 } else {
                     RangeEditor(duration:one.duration,trim:$selection)
@@ -206,7 +206,7 @@ struct MovieSheet: View {
                     ForEach(ReviewOptions.Gaps.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }
             }
-            Text(options.gaps == .maintain ? "Missing picture or sound is filled with black or silence. The other track keeps playing." : "Each 40 ms interval missing either track is removed. This can cut valid sound or picture too.")
+            Text(options.gaps == .maintain ? "Black replaces missing picture and silence replaces missing sound. The other track keeps playing." : "The export skips any 40 ms interval missing picture or sound, including the other track for that interval.")
                 .fixedSize(horizontal:false,vertical:true).foregroundStyle(options.gaps == .maintain ? Sleeve.muted : Sleeve.red)
             Divider()
             HStack {
@@ -218,7 +218,7 @@ struct MovieSheet: View {
                     }
                 }
             }
-            Text("A new file is made from the masters. No original is changed.").font(.callout).foregroundStyle(Sleeve.muted)
+            Text("The export creates a new file and keeps the masters intact.").font(.callout).foregroundStyle(Sleeve.muted)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

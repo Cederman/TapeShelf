@@ -149,7 +149,7 @@ struct AirPlaybackProgress: Equatable {
                     Task { @MainActor in
                         guard let self, self.identity == id else { return }
                         guard let url else {
-                            self.stop(message:"AirPlay can’t use this local network. Check Local Network access and Wi-Fi.")
+                            self.stop(message:"AirPlay can’t reach this network. Check Wi-Fi and allow Local Network access for Tape Shelf.")
                             return
                         }
                         self.link = url
@@ -162,7 +162,7 @@ struct AirPlaybackProgress: Equatable {
                 }
             } catch {
                 if let self, self.identity == id {
-                    self.stop(message:"Couldn’t start the live stream. Check the home network and try again.")
+                    self.stop(message:"Couldn’t start AirPlay. Check your home network and try again.")
                 }
             }
         }
@@ -177,7 +177,7 @@ struct AirPlaybackProgress: Equatable {
         // up. The stream has its own encoder and clock. Real input loss
         // still stops it immediately in handleDisconnect.
         if status.age > 6 || screen.awaitingTransport || screen.interruption != nil {
-            stop(message:"AirPlay stopped because the live input stalled. Check the capture device and prepare a new stream.")
+            stop(message:"The live stream stopped updating. Check the capture device, then prepare AirPlay again.")
             return
         }
         let count = min(status.segments,AirWindow.minimum)
@@ -198,11 +198,11 @@ struct AirPlaybackProgress: Equatable {
             player = video
         }
         if player?.status == .failed || player?.currentItem?.status == .failed {
-            stop(message:"The AirPlay stream could not play. Check that the TV and Mac are on the same home network.")
+            stop(message:"Couldn’t play the stream. Connect the TV and Mac to the same home network.")
             return
         }
         if phase == .preparing {
-            if now-started > 22 { stop(message:"AirPlay took too long to open. Check network access and try again."); return }
+            if now-started > 22 { stop(message:"AirPlay timed out. Check network access and try again."); return }
             if player?.currentItem?.status == .readyToPlay { phase = .choose; started = now }
         }
         guard let player else { return }
@@ -245,7 +245,7 @@ struct AirPlaybackProgress: Equatable {
         } else if phase == .choose {
             let left = max(0,90-Int(now-started))
             if left != remaining { remaining = left }
-            if left == 0 { stop(message:"No AirPlay TV selected. The temporary stream closed.") }
+            if left == 0 { stop(message:"The stream closed because no TV was selected.") }
         }
     }
 
@@ -373,8 +373,8 @@ struct AirPanel: View {
             }
             switch air.phase {
             case .off:
-                Text("Send the live picture and sound to a TV on your home network. TV playback follows the live Mac view with a delay.")
-                Text("Use a trusted network. Preparing opens a temporary, unencrypted stream of the live input, including the camera lens and microphone when active.")
+                Text("Watch and listen on a TV on your home network. The TV plays a little behind the Mac.")
+                Text("Use a trusted network. Tape Shelf opens a temporary, unencrypted stream that can carry the camera’s live picture and microphone sound.")
                     .foregroundStyle(Sleeve.muted).font(.callout)
                 if networks.count > 1 {
                     Picker("Network IP",selection:$selected) {
@@ -398,7 +398,7 @@ struct AirPanel: View {
                 Text("Preparing the live stream…").font(.headline)
                 ProgressView(value:Double(air.seconds),total:Double(AirWindow.minimum)).tint(Sleeve.teal)
                     .accessibilityLabel("Live stream preparation")
-                Text("Keep the input connected. The TV picker will appear here.")
+                Text("Keep the capture device connected until the TV picker appears.")
             case .choose,.sending:
                 HStack(spacing:10) {
                     if let player = air.player {
@@ -408,7 +408,7 @@ struct AirPanel: View {
                     if air.phase == .choose {
                         VStack(alignment:.leading,spacing:3) {
                             Text("Choose an AirPlay TV").font(.headline)
-                            Text("Use the button on the left. \(air.remaining) s left.").monospacedDigit().font(.callout)
+                            Text("Open the picker within \(air.remaining) s.").monospacedDigit().font(.callout)
                         }
                     } else {
                         Text(air.playback.status.title ?? "Connecting to TV…").font(.headline)
@@ -420,8 +420,8 @@ struct AirPanel: View {
                     Text("Stop AirPlay before returning to the camera lens.")
                         .font(.callout).foregroundStyle(Sleeve.muted)
                 } else {
-                    Text("Select the TV’s checkbox. If a code appears on the TV, enter it on this Mac.")
-                    Text("Use the Mac’s live view for tape controls. Stop AirPlay before switching back to the camera lens.")
+                    Text("Select your TV in the picker. If the TV shows a code, enter it on the Mac.")
+                    Text("Watch the Mac while you use the tape controls. Stop AirPlay before switching back to the camera lens.")
                         .font(.callout).foregroundStyle(Sleeve.muted)
                 }
             }
@@ -465,7 +465,7 @@ struct AirControls: View {
                 Spacer()
                 Text(timing?.rateLabel ?? "—").accessibilityLabel("Player speed \(timing?.rateLabel ?? "unknown")")
             }.font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Sleeve.teal)
-                .help("Estimate from the player’s reported position. The TV can add more delay.")
+                .help("Tape Shelf estimates the delay from the AirPlay player’s position. The TV may add more delay.")
             Divider()
             HStack {
                 Text("TV sound").font(.headline)
@@ -482,16 +482,16 @@ struct AirControls: View {
                 Spacer()
                 Button("Reset") { adjust(0) }.disabled(delay == 0)
             }
-            Text("Each step moves sound by 20 ms. Wait for the TV to catch up. Recordings stay unchanged.")
+            Text("Each step moves the TV sound by 20 ms. Wait for the change to reach the TV before adjusting again.")
                 .fixedSize(horizontal:false,vertical:true)
                 .font(.callout).foregroundStyle(Sleeve.muted)
             Button(action:compare) {
                 Label(listening > 0 ? "Stop Mac sound · \(listening) s" : "Compare on Mac for 10 s",
                       systemImage:listening > 0 ? "speaker.slash" : "hifispeaker")
                     .monospacedDigit()
-            }.help("Listen to the live white input on the Mac while the AirPlay stream continues.")
+            }.help("Listen to the live white input on the Mac while the TV keeps playing.")
             if failed {
-                Text("Couldn’t open Mac audio. Check the Mac’s sound output.").font(.callout).foregroundStyle(Sleeve.red)
+                Text("Couldn’t play sound on the Mac. Check the selected sound output.").font(.callout).foregroundStyle(Sleeve.red)
             }
         }
         .padding(12)

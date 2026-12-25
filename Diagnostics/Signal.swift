@@ -429,18 +429,18 @@ struct DeliveryHistory {
         if rows.isEmpty { return "Waiting for the first reading." }
         if summary.usbErrors > 0 { return "The Mac reported USB errors. Finish any recording before checking the connection." }
         if idleFrames > 0 {
-            return "The input shows the decoder’s idle pattern. A regular frame rate can include blue frames. Check the picture before saving."
+            return "The decoder sent its blue idle pattern. It can send blue frames at the normal frame rate. Check the picture before recording."
         }
         if summary.incomplete > 0 || lowRate > 0 || summary.gap >= 70 {
-            return "Some frames were incomplete or arrived irregularly. Check the saved report for timing changes."
+            return "Some frames arrived late or incomplete. Check the recording report for timing changes."
         }
-        if silentInput > 0 { return "Some readings had no audio packets. Check the audio input before a long transfer." }
-        if summary.failedReads > 0 || polls == 0 { return "Some signal checks were unavailable. Use the picture and meters as well." }
+        if silentInput > 0 { return "Some readings had no audio packets. Check the audio input before a long recording." }
+        if summary.failedReads > 0 || polls == 0 { return "Tape Shelf couldn’t read the signal in some intervals. Check the picture and audio meters." }
         if summary.locked < rows.count {
-            return "PAL sync varied while frames kept arriving. Check the picture for distortion. A sync warning alone cannot establish loss."
+            return "PAL sync varied while frames kept arriving. Check the picture for distortion."
         }
-        if summary.audio == 0 { return "PAL sync held. Audio packets arrived at quiet levels. Check the scene and the white plug." }
-        return "PAL sync held and audio was active. Confirm that you see the tape playing."
+        if summary.audio == 0 { return "PAL sync held. The audio came in at quiet levels. Check the scene and the white plug." }
+        return "PAL sync held and the audio meters moved. Check that the tape is playing."
     }
 }
 

@@ -26,12 +26,12 @@ struct ReviewRoom: View {
         }
     }
     private var detail: String {
-        if job != nil { return "Follow the three stages above. You can browse while the Mac works." }
+        if job != nil { return "You can browse Archive while the movie exports." }
         switch state {
         case .missing: return "Connect the drive and choose Refresh. If you moved the recording, choose Locate Folder."
         case .changed: return "Choose the original folder containing Capture.json."
-        case .unfinished,.incomplete: return "Open the recovery tools or locate a complete recording."
-        case .busy: return "Refresh the archive when the file checks finish."
+        case .unfinished,.incomplete: return "Open the recovery tools or locate a complete recording folder."
+        case .busy: return "Refresh Archive once the file checks finish."
         case .review,.ready: return message ?? (compact ? "Create a viewing copy to play, scrub and save stills." : "Make a full viewing copy to play, scrub and save stills. Your original stays intact.")
         }
     }

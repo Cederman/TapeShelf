@@ -50,12 +50,12 @@ struct PALScan {
         case .wait: break
         case .found:
             scan = nil
-            notice = "PAL picture on \(connector.rawValue). Confirm the tape is playing before recording."
+            notice = "Found a PAL picture on \(connector.rawValue). Check that the tape is playing before recording."
         case .checkOther:
             route(to:connector.other)
         case .restore:
             scan = nil
-            notice = "No steady PAL picture on either socket. Returning to \(current.origin.rawValue)."
+            notice = "Neither socket has a steady PAL picture. Switching back to \(current.origin.rawValue)."
             if connector != current.origin { route(to:current.origin) }
         }
     }
@@ -87,7 +87,7 @@ struct PALScan {
                 if routing, connector == .separate { pendingRestore = RestoreOptions(listen:pendingRestore?.listen ?? false,adjusted:false,levels:nil) }
                 routing = false
                 scan = nil
-                notice = "Input change interrupted. Check the capture device before recording."
+                notice = "Couldn’t switch inputs. Check the capture device before recording."
             }
             return false
         }
@@ -98,7 +98,7 @@ struct PALScan {
 
     func usePanasonic() {
         guard canChangeInput, connector == .composite, decoder.values != nil, levels != nil else { return }
-        notice = "Panasonic comparison · check motion and highlights on this tape."
+        notice = "Panasonic comparison is on. Check motion and bright areas on this tape."
         pendingRestore = RestoreOptions(listen:listening,adjusted:true,levels:PictureValues(contrast:112))
         restoreMonitoring()
     }
@@ -151,7 +151,7 @@ struct InputMenu: View {
             }
             Divider()
             Button("Find PAL Input") { screen.beginScan() }
-                .help("Check this socket first. Try the other socket if there is no steady PAL picture. Returns to the original if neither is clear.")
+                .help("Check both sockets for a steady PAL picture, starting with this one. If neither works, switch back to the original.")
             if screen.connector == .composite {
                 Button("Use Panasonic Comparison") { screen.usePanasonic() }
                     .disabled(screen.decoder.values == nil || screen.levels == nil)

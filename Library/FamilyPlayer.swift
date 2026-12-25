@@ -247,12 +247,12 @@ struct AtPlayhead<Content: View>: View {
     private func fail(_ reason: String? = nil) {
         if auditioning {
             pause()
-            auditionIssue = "Couldn’t preview this change. The original recording is still available."
+            auditionIssue = "Couldn’t preview this change. You can still play the viewing copy."
             return
         }
         pause()
         available = false
-        message = reason ?? "The viewing copy could not be played or its duration changed. Export a fresh copy."
+        message = reason ?? "The viewing copy wouldn’t play or has changed length. Export a new viewing copy."
     }
     private func detach() {
         binding = UUID()

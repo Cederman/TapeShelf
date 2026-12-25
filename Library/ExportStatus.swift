@@ -137,7 +137,7 @@ struct ExportMeter: View {
             }
         }
         .reading(heading,reading,live:true)
-        .help("\(label) · \(reading) Percentage is for the current step.")
+        .help("\(label) · \(reading) The percentage shows progress for this step.")
     }
 }
 
@@ -173,7 +173,7 @@ struct MovieReceipt: View {
     @State private var handoffNotice: String?
 
     private var dropInstruction: String {
-        "Drag the MP4 into your editor. Keep the file here so the editor can find it."
+        "Drag the MP4 into your editor and keep it in this folder so the editor can find it later."
     }
 
     private func openConcat() {
@@ -208,7 +208,7 @@ struct MovieReceipt: View {
                                 handoffNotice = nil
                                 return provider
                             }
-                            handoffNotice = "The exported MP4 is unavailable at its saved location."
+                            handoffNotice = "Couldn’t find the MP4 at its saved location."
                             return NSItemProvider()
                         }
                         .accessibilityLabel("Exported MP4, \(file.lastPathComponent)")

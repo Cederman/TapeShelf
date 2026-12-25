@@ -34,7 +34,7 @@ struct StopRequest: Identifiable, Equatable {
         resetEndWatch()
         choice.resumeOnPlayback = false
         activeWriter?.suspend(forSleep:true)
-        notice = "Mac sleep interrupted the input. Check playback before resuming."
+        notice = "The Mac went to sleep and interrupted recording. Check playback before resuming."
         resetBlankReading()
     }
 
@@ -57,9 +57,9 @@ struct StopConfirmation: View {
         return paused ? "Keep Paused" : "Keep Recording"
     }
     private var explanation: String {
-        if request.disarm { return "Disarming clears any lead-in held in memory. No recording has started." }
-        if paused { return "The Mac is paused. Finish to check the saved parts and close this recording. Stop the player separately." }
-        return "Recording continues while you decide. Finish to save and check the files, then stop the player separately."
+        if request.disarm { return "Disarming clears the lead-in from memory. Nothing has been saved yet." }
+        if paused { return "Recording is paused. Choose Finish Recording to check the saved parts and close the recording. Stop the player separately." }
+        return "Tape Shelf keeps recording while this window is open. Choose Finish Recording to save and check the files. Stop the player separately."
     }
 
     var body: some View {
@@ -78,7 +78,7 @@ struct StopConfirmation: View {
             Text(explanation).font(style.body).foregroundStyle(Enamel.muted)
                 .lineSpacing(2).fixedSize(horizontal:false,vertical:true)
             if let p = screen.capture, p.lowSpace && p.phase == .writing {
-                Text("Disk protection stays on while this window is open.").font(style.label)
+                Text("Tape Shelf can still stop when disk space is low.").font(style.label)
                     .foregroundStyle(Enamel.gold)
             }
             if let remaining = screen.endRemaining {

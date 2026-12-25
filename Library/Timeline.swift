@@ -113,7 +113,7 @@ struct RibbonNote: Identifiable, Equatable {
         guard let source else { return ordered(items) }
         for (i,ms) in (source.manualJoinsMS ?? []).enumerated() {
             items.append(Self(id:"join-\(i)",time:ms,name:"Resumed after pause",kind:.join,
-                              detail:"The Mac joined the two sections here. Paused time is omitted."))
+                              detail:"The recording resumes here. The movie skips the time spent paused."))
         }
         for mark in source.moments {
             let frame = mark.part.flatMap { p in mark.frame.map { f in "Part \(p) · frame \(f)" } }
@@ -156,7 +156,7 @@ struct PreservationStamp: View {
                 .overlay(RoundedRectangle(cornerRadius:4).inset(by:3).stroke(Sleeve.teal.opacity(0.7),lineWidth:0.6))
                 .rotationEffect(.degrees(-2))
                 .reading("Files verified",date.formatted(date:.long,time:.omitted))
-                .help("The saved files were checked against the incoming samples. This does not certify playback quality or the rest of the physical tape.")
+                .help("Tape Shelf checked these files against the incoming samples. Play the viewing copy to check the captured picture and sound.")
         }
     }
 }

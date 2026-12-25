@@ -9,8 +9,8 @@ struct ProtectDetail: View {
     private var cover: Bool { tape == .video8 }
     private var explanation: String {
         switch tape {
-        case .vhs: return "An empty notch where the safety tab used to be protects the tape. A tab or tape covering that notch allows recording."
-        case .compact: return "Look for an open notch or a slider leaving the hole open. Both designs exist. Check the markings on your cassette."
+        case .vhs: return "An open notch protects the tape. If the safety tab or tape covers the notch, the cassette can be recorded over."
+        case .compact: return "Check the markings on your cassette. An open notch or an uncovered slider hole protects the tape."
         case .video8: return "On the Canon’s 8 mm cassette the red slider covers the hole at SAVE or ERASE OFF. An open hole allows recording."
         }
     }

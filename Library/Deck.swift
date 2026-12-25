@@ -191,7 +191,7 @@ struct DeckTelemetry: View {
             }.buttonStyle(DeckButton(finish:.glass,compact:true))
                 .keyboardShortcut("h",modifiers:[.command,.shift])
                 .accessibilityLabel("Signal history")
-                .help("Recent frame rate and sync. Open the last minute of signal history  ⇧⌘H")
+                .help("See frame rate and sync for the last minute  ⇧⌘H")
                 .popover(isPresented:$showingRecent) { SignalHistoryPanel(screen:screen) }
         }.foregroundStyle(Enamel.type)
     }

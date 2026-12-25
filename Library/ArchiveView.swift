@@ -356,7 +356,7 @@ struct ArchiveView: View {
                     SleeveArrival()
                     VStack(alignment:.leading,spacing:12) {
                         Text("A place for your tapes").font(Paper.title(width < 790 ? 25 : 30)).tapeHeading()
-                        Text("Record on this Mac or add a recording folder. Keep several captures together under one tape label.")
+                        Text("Start a recording or add an existing folder. You can group several captures under one tape label.")
                             .foregroundStyle(Sleeve.muted).frame(maxWidth:355,alignment:.leading).fixedSize(horizontal:false,vertical:true)
                         HStack(spacing:10) {
                             Button("Add Recording…") { model.importFolder(collection:false) }.buttonStyle(PaperKey())
@@ -517,7 +517,7 @@ struct ArchiveView: View {
                             Button { model.select(tape) } label: {
                                 HStack(spacing:6) { Text("Review"); Image(systemName:"return").imageScale(.small) }
                             }.buttonStyle(PaperKey(compact:true,emphasized:true)).disabled(model.busy)
-                                .help("Review this tape. Return opens a focused tape.")
+                                .help("Open this tape. Press Return to open the focused tape.")
                         }
                     } else {
                         Text(model.visible.count == 1 ? "1 tape" : "\(model.visible.count) tapes")
@@ -537,7 +537,7 @@ struct ArchiveView: View {
                 Button("Cancel",role:.cancel) {}
                 Button("Restore Index") { model.restoreIndex() }
             } message: {
-                Text("The last few label or trim changes may be missing. The unreadable index will be kept beside the restored one. All recordings stay untouched.")
+                Text("The previous index may be missing recent label or trim changes. Tape Shelf keeps both index files. Your recordings stay intact.")
             }
     }
 }

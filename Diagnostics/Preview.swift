@@ -500,7 +500,7 @@ private struct PictureControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Input picture").font(Paper.title(20)).tapeHeading()
-            Text("Changes affect the incoming video. Compare the same scene before recording.")
+            Text("These settings change what you record. Compare the same scene before you start.")
                 .font(.callout).foregroundStyle(Sleeve.muted).fixedSize(horizontal: false, vertical: true)
             control("Brightness", \.brightness, 96...160)
             control("Contrast", \.contrast, 80...160)
@@ -587,7 +587,7 @@ struct MonitorView: View {
                 DeckTelemetry(screen:screen,sample:sample,compact:compact,showingRecent:$showingRecent)
                     .fixedSize(horizontal:false,vertical:true)
             } else {
-                Label(screen.unsafeRetry ? "The USB device didn’t release. Automatic retries are paused." :
+                Label(screen.unsafeRetry ? "The capture device is still in use. Tape Shelf has paused reconnection." :
                         screen.presentation.waitingForDevice ? "Tape Shelf checks for a capture device automatically." :
                         screen.routing ? "Preparing the selected input…" : "Opening the capture device…",
                       systemImage:screen.unsafeRetry ? "exclamationmark.triangle" : "cable.connector")
@@ -710,7 +710,7 @@ struct MonitorView: View {
                     screen.requestTiming()
                 }
                 .disabled(screen.switching || screen.changingLevels || screen.decoder.values == nil || screen.decoder.identical || screen.settingsLocked || screen.scan != nil)
-                .help("Temporarily compare horizontal sync. The original values are restored on normal exit.")
+                .help("Try this if the picture leans sideways. Tape Shelf restores the original timing when you quit normally.")
             }.padding(.top, 6)
             } else {
                 Text("S-Video · use both audio plugs for stereo or white for mono.").font(.callout)
@@ -742,7 +742,7 @@ struct MonitorView: View {
                               systemImage:"info.circle")
                             .font(style.label.weight(.medium)).lineLimit(2).fixedSize(horizontal:false,vertical:true)
                             .frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(Enamel.gold)
-                            .help("The video input cannot tell whether a tape is loaded. A stopped player, ejection or lost signal can look like blank tape. Automatic finish requires an explicit timer.")
+                            .help("A stopped player or a lost signal can look like blank tape. This warning won’t stop the recording. Set a timer if you want it to stop on its own.")
                     }
                     if screen.interruption == nil, let sample = screen.snapshot {
                         let extra = screen.notice != nil || screen.latestCopy != nil || screen.capture?.warning != nil || screen.visibleHint != nil || screen.endRemaining != nil
@@ -769,6 +769,7 @@ struct MonitorView: View {
 // AppKit has received terminateLater. Never block the main thread on either.
 @MainActor final class StudioQuit {
     private let pending = DispatchGroup()
+    var afterDrain: (() -> Void)?
     private(set) var closing = false
     private var waitingForInput = false
 
@@ -784,9 +785,13 @@ struct MonitorView: View {
         pending.notify(queue:.main) {
             // A transfer can still register its last folder while the input
             // worker drains. Snapshot it too if it started after our save.
-            if library.busy {
-                library.finishForQuit { NSApp.reply(toApplicationShouldTerminate:true) }
-            } else { NSApp.reply(toApplicationShouldTerminate:true) }
+            let finish = { [self] in
+                afterDrain?()
+                afterDrain = nil
+                NSApp.reply(toApplicationShouldTerminate:true)
+            }
+            if library.busy { library.finishForQuit(finish) }
+            else { finish() }
         }
         return .terminateLater
     }
@@ -805,6 +810,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let screen = Screen()
     private lazy var library = ShelfModel(screen:screen)
     private lazy var studio = StudioState(library:library)
+    private lazy var updates = TapeUpdates(studio:studio)
     private var preparation: Task<Void,Never>?
     private var window: NSWindow?
     private let readingMenu = ReadingMenu()
@@ -819,6 +825,8 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var deviceArrival: CaptureDeviceArrival?
 
     static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args.first == "--finish-update" { exit(UpdateInstall.finish(args)) }
         if CommandLine.arguments.dropFirst().first == "--verify-bundle" {
             do {
                 let apps = try MediaTools.locate()
@@ -827,6 +835,10 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     throw ArchiveError("Missing embedded media helpers.")
                 }
                 try apps.ready()
+                let distribution = try UpdateInstall(app:Bundle.main.bundleURL)
+                guard FileManager.default.isExecutableFile(atPath:distribution.helper.path) else {
+                    throw ArchiveError("Missing GitHub download helper.")
+                }
                 for scene in ArchivePainting.allCases {
                     guard let image = scene.image, image.isValid, image.size.width >= 880 else {
                         throw ArchiveError("Missing or unusable Tape Shelf artwork.")
@@ -836,9 +848,22 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             } catch { print(error.localizedDescription); exit(1) }
         }
+        // A running app holds a shared lock. Failure to create the lock
+        // disables installation, never normal capture on a read-only Mac.
+        let installLock: Int32?
+        do { installLock = try UpdateInstall.acquire(exclusive:false) }
+        catch UpdateInstall.LockState.installing {
+            let alert = NSAlert()
+            alert.messageText = "Tape Shelf is updating"
+            alert.informativeText = "Give it a moment, then open Tape Shelf again."
+            alert.runModal()
+            return
+        } catch { installLock = nil }
+        defer { if let installLock { close(installLock) } }
         let app = NSApplication.shared
         app.appearance = NSAppearance(named:.darkAqua)
         let owner = Preview()
+        owner.updates.holdsLock = installLock != nil
         app.setActivationPolicy(.regular)
         app.delegate = owner
         withExtendedLifetime(owner) { app.run() }
@@ -873,6 +898,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let bar = NSMenu()
         let menu = NSMenu()
         menu.addItem(withTitle: "About Tape Shelf", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        updates.attach(to:panel,menu:menu)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         menu.addItem(withTitle: "Quit Tape Shelf", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -1074,7 +1100,12 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        quit.request(library,inputActive:working) {
+        if !quit.closing {
+            let eligible = updates.mayInstallOnQuit
+            quit.afterDrain = { [weak self] in self?.updates.finishQuit(eligible:eligible) }
+        }
+        return quit.request(library,inputActive:working) {
+            updates.closing()
             preparation?.cancel()
             screen.air.stop(restoreSound:false)
             library.player.clear()

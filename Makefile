@@ -6,6 +6,23 @@ ARCHIVE := $(sort $(wildcard Recorder/*.swift))
 PANEL := Diagnostics/CapturePanel.swift $(sort $(wildcard Library/*.swift))
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
+.PHONY: test-updates test-publisher release version
+test-updates: $(BUILD)/update-tests
+	$(BUILD)/update-tests
+
+$(BUILD)/update-tests: Updates/SignedRelease.swift Updates/GitHub.swift Updates/UpdateInstall.swift Tests/UpdateTests.swift
+	mkdir -p $(BUILD)
+	swiftc -D UPDATE_TESTS -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache $^ -o $@
+
+test-publisher:
+	python3 -B Tests/PublisherTests.py
+
+version:
+	python3 -B Packaging/publish.py version "$(VERSION)"
+
+release: test-publisher
+	python3 -B Packaging/publish.py release
+
 $(BUILD)/release-signer: Updates/SignedRelease.swift Publisher/ReleaseSigner.swift
 	mkdir -p $(BUILD)
 	swiftc -D UPDATE_PUBLISHER -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache $^ -o $@
@@ -56,8 +73,8 @@ $(BUILD)/evc-monitor: Diagnostics/Monitor.swift Diagnostics/Signal.swift $(BUILD
 	swiftc -O -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
-$(BUILD)/evc-preview: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
-	swiftc -O -D PREVIEW -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
+$(BUILD)/evc-preview: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift $(PANEL) $(ARCHIVE) $(UPDATES) $(BUILD)/evc.o
+	swiftc -j 4 -O -D PREVIEW -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
 test-preview: $(BUILD)/preview-tests
@@ -86,6 +103,7 @@ interface-lab: $(BUILD)/interface-tests
 
 INTERFACE_SRC := Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift Tests/InterfaceTests.swift Tests/InteractionTests.swift Tests/QuitTests.swift Tests/ConnectionTests.swift Tests/MotionProof.swift Tests/ScreenProof.swift Tests/EditorHandoffTests.swift Tests/ReviewDeskTests.swift Tests/InterfaceLab.swift Tests/FixtureShelf.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 
+INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift
 .PHONY: test-navigation test-responsiveness test-long-review
 test-long-review: $(BUILD)/navigation-tests
 	$(BUILD)/navigation-tests --navigation --long-review
@@ -98,11 +116,11 @@ test-navigation: $(BUILD)/navigation-tests
 	$(BUILD)/navigation-tests --navigation --prepare
 
 $(BUILD)/navigation-tests: $(INTERFACE_SRC)
-	swiftc -j 4 -O -D PREVIEW -D PREVIEW_TEST -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
+	swiftc -j 4 -O -D PREVIEW -D PREVIEW_TEST -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
 $(BUILD)/interface-tests: $(INTERFACE_SRC)
-	swiftc -j 4 -D PREVIEW -D PREVIEW_TEST -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
+	swiftc -j 4 -D PREVIEW -D PREVIEW_TEST -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
 $(BUILD)/preview-tests: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift Diagnostics/PlaybackCheck.swift Tests/PreviewTests.swift Tests/ScreenProof.swift Tests/ArchiveTests.swift Tests/LogTests.swift Tests/JoinPreviewTests.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o

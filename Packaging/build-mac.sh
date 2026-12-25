@@ -41,7 +41,7 @@ codesign --force --sign - "$bundle"
 codesign --verify --deep --strict "$bundle"
 minimum=$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")
 for path in "$tool" "$library" "$contents/Helpers/"*; do
-    lipo -verify_arch arm64 "$path"
+    lipo "$path" -verify_arch arm64
     required=$(otool -arch arm64 -l "$path" | awk '$1 == "minos" {print $2; exit}')
     python3 -c 'import sys; v=lambda s:tuple(map(int,(s+".0.0").split(".")[:3])); sys.exit(0 if v(sys.argv[1]) <= v(sys.argv[2]) else "A helper needs a newer macOS than the app declares.")' "$required" "$minimum"
     if otool -L "$path" | grep -Eq '^[[:space:]]+/(opt|usr/local|Applications|Users)/'; then

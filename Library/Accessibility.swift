@@ -68,7 +68,7 @@ struct CaptureSpeech: Equatable {
     }
 
     func change(from prior: Self) -> String? {
-        if stoppedForSpace && !prior.stoppedForSpace { return "Stopped to keep free disk space. Stop the player separately. Checking files." }
+        if stoppedForSpace && !prior.stoppedForSpace { return "Recording stopped to save disk space. Stop the player while the Mac checks the files." }
         if prior.phase != phase {
             switch phase {
             case .armed: return "Armed. Waiting for tape playback with sound."
@@ -86,10 +86,10 @@ struct CaptureSpeech: Equatable {
         if restart && !prior.restart { return "Stop the player. Finish any recording, then quit and reopen Tape Shelf." }
         if offline && !prior.offline && phase != .interrupted { return "Connect your capture device to this Mac." }
         if countdown && !prior.countdown { return "Quiet input. Countdown started. Choose Keep Recording to continue." }
-        if watchAlert && !prior.watchAlert { return "Check playback. Long quiet interval. More scenes may follow." }
+        if watchAlert && !prior.watchAlert { return "Check playback. The input has been quiet for a while, and more scenes may follow." }
         if lowSpace && !prior.lowSpace { return "Disk space is low. Recording will stop automatically to keep free space." }
-        if soundFailed && !prior.soundFailed { return "Mac listening failed. Check sound." }
-        if stale && !prior.stale && !offline { return "The displayed picture has stopped updating." }
+        if soundFailed && !prior.soundFailed { return "The Mac could not play the monitor audio. Check the sound." }
+        if stale && !prior.stale && !offline { return "The picture has stopped updating." }
         if readyToResume && !prior.readyToResume { return "Picture restored. Choose Resume to continue recording." }
         if awaitingVideo && !prior.awaitingVideo {
             if phase == .writing { return "No video signal. Your Mac is still recording." }

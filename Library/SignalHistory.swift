@@ -60,7 +60,7 @@ struct HistoryCard: View {
             lane("Audio level","\(s.audio) active","Activity above minus 55 dBFS in \(s.audio) of \(s.windows) readings") {
                 $0.samples == 0 ? nil : MonitorSnapshot.levelFraction(max($0.leftRMS,$0.rightRMS))
             }
-            Text("Each column covers about a second. Shorter bars show fewer stable checks, fewer frames or samples, or lower volume. A dash means no reading.")
+            Text("Each column covers about a second. Shorter bars show less stable sync, fewer frames or samples, or quieter sound. A dash means no reading.")
                 .font(.callout).foregroundStyle(Sleeve.muted).fixedSize(horizontal:false,vertical:true)
             Divider()
             HStack {
@@ -72,7 +72,7 @@ struct HistoryCard: View {
             }.font(.callout.weight(.semibold)).monospacedDigit()
             Text(blank.flatMap { reading in reading.headline.map { $0 + ". " + reading.detail } } ?? history.message).fixedSize(horizontal:false,vertical:true)
                 .frame(maxWidth:.infinity,minHeight:52,alignment:.topLeading)
-            Text("Picture and input adjustments restart these readings.").font(.caption).foregroundStyle(Sleeve.muted)
+            Text("Changing the input or picture settings clears this history.").font(.caption).foregroundStyle(Sleeve.muted)
         }
         .padding(18).frame(width:454).foregroundStyle(Sleeve.ink).background(Sleeve.paper)
         .environment(\.colorScheme,.dark)

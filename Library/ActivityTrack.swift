@@ -154,7 +154,7 @@ struct ActivityTrack: View {
         .onReceive(player.position.$ms.dropFirst()) { point in
             if desk.zoomed && (point < span.lowerBound || (point >= span.upperBound && point < player.length)) { desk.centerMS = point }
         }
-        .help("Drag to seek. Stars mark moments. Gold marks gaps to check, coral hatching marks cuts and flags mark chapters. Motion and peak audio come from the signal log. Grey stripes indicate missing readings.")
+        .help("Drag to seek. Stars show moments and flags show chapters. Gold marks gaps to check, coral stripes show cuts and grey stripes show missing readings. The signal log supplies the motion and peak audio readings.")
         .animation(reduced ? nil : TapeMotion.settle,value:desk.zoomed)
     }
     private func step(_ delta: Int) { player.pause(); player.seek(player.point+delta) }

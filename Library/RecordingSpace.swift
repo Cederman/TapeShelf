@@ -73,14 +73,14 @@ struct StoragePlanner: View {
                     ForEach([5,10,15,20,30,45,60,90,120,150,180,210,240,300,360,480,720],id:\.self) { m in
                         Text(StorageText.duration(m*60)).tag(m)
                     }
-                }.fixedSize().help("Estimate space only. Use Limit below to set a timer.")
+                }.fixedSize().help("Estimate disk space. Choose Limit to set a timer.")
             } else {
                 Label("Limit · " + StorageText.duration(seconds),systemImage:"timer").font(style.label.bold()).fixedSize()
             }
             Spacer(minLength:0)
             Picker("Keep free",selection:$screen.storageReserveGB) {
                 ForEach(StorageBudget.reserveGB,id:\.self) { value in Text("\(value) GB").tag(value) }
-            }.fixedSize().help("Saved for future recordings, including Record Now. The app always keeps a safety margin.")
+            }.fixedSize().help("Applies to future recordings, including Record Now. Tape Shelf sets aside extra space to finish checking files.")
         }
     }
 
@@ -90,7 +90,7 @@ struct StoragePlanner: View {
         let fraction = min(1,Double(need)/Double(max(1,b.available)))
         let message = !b.mayRecord ? b.refusal : fits ?
             "Fits with " + StorageText.size(b.available-need) + " to spare." :
-            "Allow " + StorageText.size(b.requirement(seconds:seconds)-b.free) + " more or try a shorter recording."
+            "Free up " + StorageText.size(b.requirement(seconds:seconds)-b.free) + " more or plan a shorter recording."
         return VStack(alignment:.leading,spacing:9) {
             HStack(alignment:.firstTextBaseline,spacing:8) {
                 Text("≈ " + expected).font(Paper.title(20))
@@ -141,7 +141,7 @@ struct StoragePlanner: View {
                 Text("≈ \(expected) for \(StorageText.duration(seconds)). Choose a local folder to check free space.")
                     .foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
             }
-            Text((screen.choice.seconds == 0 ? "This estimate does not set a timer. Choose Limit below to set one. " : "Estimate uses the selected time limit. ") + "Compression varies. Recording stops early to keep \(screen.storageReserveGB) GB free plus at least 1 GB for file checks. This reserve also applies to Record Now.")
+            Text((screen.choice.seconds == 0 ? "Choose Limit to set a timer. " : "This estimate uses your selected time limit. ") + "File sizes vary with the footage. Tape Shelf stops recording early to leave \(screen.storageReserveGB) GB free plus at least 1 GB for file checks. This also applies to Record Now.")
                 .font(style.note).foregroundStyle(Enamel.muted).lineSpacing(1.5)
                 .fixedSize(horizontal:false,vertical:true)
         }.padding(14).background(Enamel.light,in:RoundedRectangle(cornerRadius:12))
@@ -210,7 +210,7 @@ struct SpaceReadout: View {
                             }
                         }
                     }
-                    Text("Average uses checked video, audio and part indexes. Recent estimates allow 25% extra. Other apps can change the free space. Tape Shelf stops early to leave room for file checks.")
+                    Text("The average includes checked video, audio and part indexes. Recent estimates add 25% for larger files. Free space can change as other apps write to the disk.")
                         .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
                 }.monospacedDigit().frame(width:330).padding(18).background(Enamel.face)
                     .foregroundStyle(Enamel.type).environment(\.colorScheme,.dark)

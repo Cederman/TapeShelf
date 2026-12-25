@@ -97,7 +97,7 @@ struct TheaterView: View {
                         Image(systemName:pinned ? "pin.fill" : "pin").font(.title3)
                     }
                     .accessibilityLabel(pinned ? "Allow controls to hide" : "Keep controls visible")
-                    .help("Toggle persistent controls  ⇧⌘P")
+                    .help("Pin or unpin full-screen controls  ⇧⌘P")
                     .buttonStyle(InstrumentButton()).keyboardShortcut("p",modifiers:[.command,.shift])
                     PictureActions(screen:screen)
                 }

@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Publisher checks use mock commands and disposable fixtures only."""
+import importlib.util
+import json
+from pathlib import Path
+import plistlib
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'Packaging'))
+spec = importlib.util.spec_from_file_location('publisher', ROOT / 'Packaging/publish.py')
+publisher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(publisher)
+
+
+class PublisherTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.plist = self.root / 'Info.plist'
+        self.data = {'CFBundleShortVersionString': '0.21', 'CFBundleVersion': '22',
+                     'CFBundleIdentifier': 'local.vhscapture.signalmonitor', 'TapeShelfUpdatePublicKey': 'public'}
+        self.plist.write_bytes(plistlib.dumps(self.data))
+
+    def test_version_updates_only_version_and_build(self):
+        publisher.version('0.22', self.plist)
+        value = plistlib.loads(self.plist.read_bytes())
+        self.assertEqual(value, {**self.data, 'CFBundleShortVersionString': '0.22', 'CFBundleVersion': '23'})
+        for value in ('0.22', '0.20', 'v0.23', '0.23;bad', '0.23.1.1'):
+            with self.assertRaises(SystemExit):
+                publisher.version(value, self.plist)
+
+    def test_repo_must_be_private_and_owned(self):
+        good = {'private': True, 'full_name': publisher.REPO, 'owner': {'login': 'Cederman'}}
+        with patch.object(publisher, 'gh_api', side_effect=[{'login':'Cederman'}, good]):
+            publisher.private_repo()
+        for repo in ({**good, 'private': False}, {**good, 'owner': {'login': 'other'}},
+                     {**good, 'full_name': 'other/repo'}):
+            with patch.object(publisher, 'gh_api', side_effect=[{'login':'Cederman'}, repo]), self.assertRaises(SystemExit):
+                publisher.private_repo()
+        with patch.object(publisher, 'gh_api', side_effect=[{'login':'other'}, good]), self.assertRaises(SystemExit):
+            publisher.private_repo()
+
+    def test_preflight_fails_closed(self):
+        base = {('git','branch','--show-current'): 'main',
+                ('git','status','--porcelain=v1','--untracked-files=all'): '',
+                ('git','remote','get-url','origin'): publisher.REMOTE,
+                ('git','remote','get-url','--push','origin'): publisher.REMOTE,
+                ('git','rev-parse','HEAD'): 'a'*40}
+        def execute(*args, **kwargs):
+            if args[0] == 'gh':
+                return json.dumps([[]])
+            return base[args]
+        with patch.object(publisher, 'run', side_effect=execute), patch.object(publisher, 'private_repo'), patch.object(publisher, 'info', return_value=self.data):
+            self.assertEqual(publisher.preflight()[:2], ('a'*40, 'v0.21'))
+            for key, bad in [(('git','branch','--show-current'), 'work'),
+                             (('git','status','--porcelain=v1','--untracked-files=all'), '?? file'),
+                             (('git','remote','get-url','origin'), 'https://other.invalid/repo')]:
+                old = base[key]; base[key] = bad
+                with self.assertRaises(SystemExit): publisher.preflight()
+                base[key] = old
+        def collision(*args, **kwargs):
+            if args[0] == 'gh':
+                return json.dumps([[{'name':'v0.21'}]])
+            return base[args]
+        with patch.object(publisher, 'run', side_effect=collision), patch.object(publisher, 'private_repo'), patch.object(publisher, 'info', return_value=self.data), self.assertRaises(SystemExit):
+            publisher.preflight()
+
+    def test_source_bundle_checks_pinned_bytes(self):
+        deps = self.root / 'update-deps'; deps.mkdir()
+        raw_file = self.root / 'source.txt'; raw_file.write_text('reviewed')
+        import hashlib
+        data = b'upstream source'
+        (deps / 'source.tar.gz').write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        def archive(args, **kwargs):
+            with tarfile.open(fileobj=kwargs['stdout'], mode='w|') as tar:
+                tar.add(raw_file, arcname='source.txt')
+        with patch.object(publisher, 'BUILD', self.root), patch.object(publisher, 'SOURCE_FILES', {'source.tar.gz': digest}), patch.object(publisher.subprocess, 'run', side_effect=archive):
+            publisher.source_bundle(self.root / 'result.tar.gz', 'a'*40, self.root)
+            with tarfile.open(self.root / 'result.tar.gz') as tar:
+                self.assertEqual(set(tar.getnames()), {'source.txt', 'third-party-sources/source.tar.gz'})
+            (deps / 'source.tar.gz').write_bytes(b'tampered')
+            with self.assertRaises(SystemExit):
+                publisher.source_bundle(self.root / 'bad.tar.gz', 'a'*40, self.root)
+
+    def test_release_checks_before_promotion(self):
+        build = self.root / '.build'; build.mkdir()
+        stage = build / 'prepared' / 'Tape Shelf.app'
+        (stage / 'Contents').mkdir(parents=True)
+        (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps(self.data))
+        (build / 'prepared-path').write_text(str(stage))
+        notes = 'https://github.com/Cederman/TapeShelf/releases/download/v0.21/TapeShelf-macOS-arm64.zip'
+        (self.root / 'RELEASE-NOTES.md').write_text(notes)
+        calls = []
+        uploaded = {}
+        broken = [False]
+        commit = 'a' * 40
+        def execute(*args, **kwargs):
+            args = tuple(map(str, args)); calls.append(args)
+            if args[0].endswith('release-signer'):
+                if args[1] == 'public': return 'public'
+                Path(args[-1]).write_bytes(b'signed')
+            elif args[:3] == ('/usr/bin/ditto', '-c', '-k'):
+                Path(args[-1]).write_bytes(b'archive')
+            elif args[:3] == ('/usr/bin/ditto', '-x', '-k'):
+                pass
+            elif args[:3] == ('gh', 'release', 'create'):
+                for name in (publisher.ARCHIVE, publisher.METADATA, publisher.SOURCES, publisher.CHECKSUM):
+                    path = next(Path(a) for a in args if Path(a).name == name)
+                    uploaded[name] = 'sha256:' + publisher.backup.digest(path)
+            elif args[:2] == ('git', 'show'):
+                return notes
+            elif args[:3] == ('git', 'rev-parse', 'HEAD'):
+                return commit
+            return ''
+        def api(path):
+            if '/releases?' in path:
+                return [{'id':10, 'draft': True, 'tag_name': 'v0.21', 'target_commitish': commit,
+                        'assets': [{'name': name, 'state': 'uploaded',
+                                    'digest': ('sha256:wrong' if broken[0] and name == publisher.ARCHIVE else digest)}
+                                   for name, digest in uploaded.items()]}]
+            if '/git/matching-refs/' in path: return []
+            if '/releases/latest' in path: return {'id':10, 'draft':False,'tag_name':'v0.21'}
+            if '/git/ref/tags/' in path: return {'object': {'type': 'commit', 'sha': commit}}
+            if '/git/ref/heads/' in path: return {'object': {'sha': commit}}
+            raise AssertionError(path)
+        def sources(target, unused_commit, work): target.write_bytes(b'sources')
+        with patch('builtins.print'), patch.multiple(publisher, ROOT=self.root, BUILD=build), \
+             patch.object(publisher, 'preflight', return_value=(commit, 'v0.21', self.data)), \
+             patch.object(publisher, 'private_repo'), patch.object(publisher, 'run', side_effect=execute), \
+             patch.object(publisher, 'gh_api', side_effect=api), patch.object(publisher, 'source_bundle', side_effect=sources), \
+             patch.object(publisher.backup, 'verify'), patch.object(publisher.backup, 'inventory', return_value={}), \
+             patch.object(publisher.backup, 'checked_zip'):
+            publisher.release()
+            self.assertTrue(any(c[:3] == ('gh', 'release', 'edit') for c in calls))
+            self.assertTrue(any(c[-1] == commit + ':refs/heads/main' for c in calls if c[0] == 'git'))
+            calls.clear(); broken[0] = True
+            with self.assertRaisesRegex(SystemExit, 'checksum'):
+                publisher.release()
+            self.assertFalse(any(c[:3] == ('gh', 'release', 'edit') for c in calls))
+
+
+if __name__ == '__main__':
+    unittest.main()

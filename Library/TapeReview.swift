@@ -292,7 +292,7 @@ struct TapeReview: View {
                     }
                 }
             }
-            Text("Save endpoints for a separate excerpt. Smart Trim uses the whole recording.")
+            Text("Save In and Out points for a separate excerpt. Smart Trim uses the whole recording.")
                 .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
         }.buttonStyle(PaperKey(compact:true)).padding(10).background(Paper.sheet,in:RoundedRectangle(cornerRadius:8))
             .disabled(!canShow || clip.duration == 0)
@@ -374,11 +374,11 @@ struct TapeReview: View {
                             player.pause()
                             player.seek(cue.leadIn)
                         }.controlSize(.small)
-                         .help("Cue up to two seconds before this point. Press Space to review it.")
+                         .help("Jump up to two seconds before this point. Press Space to play.")
                     } else {
                         Text("Check near "+Paper.time(cue.atMS)).font(.callout.monospacedDigit())
                     }
-                    Text("The files verified. Review the input in the viewing copy.")
+                    Text("The files passed their checks. Use the viewing copy to review the input.")
                         .font(.caption).foregroundStyle(Sleeve.muted).fixedSize(horizontal:false,vertical:true)
                 }.padding(9).frame(maxWidth:.infinity,alignment:.leading)
                     .background(Paper.sheet,in:RoundedRectangle(cornerRadius:7))
@@ -449,7 +449,7 @@ struct TapeReview: View {
                     if let id = n.savedID {
                         Button("Remove") {
                             model.change { book in try book.edit(clip.id) { $0.moments.removeAll { $0.id == id } } }
-                        }.disabled(model.busy).help("Remove the shelf bookmark. The capture is unchanged.")
+                        }.disabled(model.busy).help("Remove the bookmark from Archive.")
                     }
                 }.controlSize(.small)
             }

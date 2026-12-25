@@ -10,9 +10,9 @@ private final class Stage: ObservableObject, @unchecked Sendable {
     var label: String {
         switch value {
         case -2: return "Opening capture device…"
-        case -1: return "Ready · Press PLAY on the Panasonic"
+        case -1: return "Ready. Press PLAY on the Panasonic."
         case 0: return "Press STOP on the Panasonic"
-        case -3: return "No sample captured · Stop the Panasonic"
+        case -3: return "No sample captured. Stop the Panasonic."
         default: return "Recording · \(value) s left"
         }
     }
@@ -44,7 +44,7 @@ private struct LiveView: View {
                 LivePicture(frames:screen.frames)
             }.clipShape(RoundedRectangle(cornerRadius:8))
             HStack {
-                Label("Live sound · Mono", systemImage:"speaker.wave.2")
+                Label("Live mono sound", systemImage:"speaker.wave.2")
                 Spacer()
                 Text("Fuji E-180  ·  12-second sample").foregroundStyle(.secondary)
             }

@@ -48,7 +48,7 @@ struct GapReview: View {
             }
             .buttonStyle(PaperKey(compact:true,emphasized:kept))
             .disabled(kept)
-            .help("Keep this section and exclude it from Select Likely Blanks.")
+            .help("Keep this section when you use Select Likely Blanks.")
             Button {
                 if let item { player.pause(); desk.edit(model) { $0.include(item) } }
             } label: {
@@ -97,9 +97,9 @@ struct GapReview: View {
         if let cut, player.available {
             HStack(spacing:7) {
                 Button("Original") { player.preview(cut:cut,skip:false) }
-                    .help("Play a short section around the start, without skipping.")
+                    .help("Play a short section around the start of the cut as it was recorded.")
                 Button("Preview Join") { player.preview(cut:cut,skip:true) }
-                    .help("Play the retained picture and sound just before and after this cut.")
+                    .help("Play the picture and sound on both sides of the cut as they’ll appear in the export.")
             }.buttonStyle(DeckButton(compact:true)).disabled(model.transferring)
         }
         if let check = gap.playbackCheck {
@@ -156,7 +156,7 @@ struct GapReview: View {
                         edits.removals.sort { $0.cut.startMS < $1.cut.startMS }
                     }
                 }.buttonStyle(PaperKey(compact:true,emphasized:true)).disabled(!enabled)
-                Text("Only steady idle video with low sound. Leaves a second at each inside edge. You can review each cut.")
+                Text("Selects steady idle video with low sound. Cuts leave one second at each edge inside the recording. You can review each cut.")
                     .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }
             Button {
@@ -190,7 +190,7 @@ struct GapReview: View {
                 }
             }
             if let log = desk.activity, log.coveredMS < log.durationMS {
-                Text("Grey stripes mark unverified intervals. These stay in the movie unless you make a manual cut.")
+                Text("Grey stripes show unverified intervals. Use a manual cut to leave one out of the movie.")
                     .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }
         }
@@ -236,11 +236,11 @@ private struct CutEdges: View {
     var body: some View {
         VStack(alignment:.leading,spacing:15) {
             Text("Adjust cut").font(style.pageTitle).tapeHeading()
-            Text("Remove "+Paper.clock(max(0,end-range.start),precise:true)+" from the exported copy. Both picture and sound move together.")
+            Text("Remove "+Paper.clock(max(0,end-range.start),precise:true)+" from the exported copy. The cut applies to both picture and sound.")
                 .fixedSize(horizontal:false,vertical:true)
             RangeEditor(duration:clip.duration,trim:$range)
             HStack { coarse(true); Spacer(); coarse(false) }.buttonStyle(DeckButton(compact:true))
-            Text("In is the first frame to remove. Out is the first frame to keep. Use the steppers for one frame at a time.")
+            Text("In is the first frame to remove. Out is the first frame to keep. Use the steppers to adjust either point one frame at a time.")
                 .font(style.label).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             if player.available {
                 HStack(spacing:7) {
