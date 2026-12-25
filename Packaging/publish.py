@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 
+import installer_image
 import personal_backup as backup
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,7 @@ BUILD = ROOT / '.build'
 PLIST = ROOT / 'Diagnostics/Info.plist'
 REPO = 'Cederman/TapeShelf'
 REMOTE = 'https://github.com/Cederman/TapeShelf.git'
+INSTALLER = 'TapeShelf.dmg'
 ARCHIVE = 'TapeShelf-macOS-arm64.zip'
 METADATA = 'TapeShelf-update.json'
 SOURCES = 'TapeShelf-sources.tar.gz'
@@ -74,14 +76,15 @@ def private_repo():
     require(gh_api('user').get('login') == 'Cederman', 'Sign in to GitHub CLI as the owner of the release key.')
     repo = gh_api('repos/' + REPO)
     require(repo.get('private') is True and repo.get('full_name') == REPO and
+            repo.get('node_id') == 'R_kgDOWhMXjw' and repo.get('permissions', {}).get('admin') is True and
             repo.get('owner', {}).get('login') == 'Cederman', 'Repository identity or privacy does not match.')
 
 
 def preflight():
     require(run('git', 'branch', '--show-current') == 'main', 'Release requires main.')
     require(not run('git', 'status', '--porcelain=v1', '--untracked-files=all'), 'Commit or remove all changes before releasing.')
-    require(run('git', 'remote', 'get-url', 'origin') == REMOTE, 'Origin must be ' + REMOTE)
-    require(run('git', 'remote', 'get-url', '--push', 'origin') == REMOTE, 'Push URL must match origin.')
+    require(run('git', 'remote', 'get-url', '--all', 'origin') == REMOTE, 'Origin must be ' + REMOTE)
+    require(run('git', 'remote', 'get-url', '--push', '--all', 'origin') == REMOTE, 'Push URL must match origin.')
     commit = run('git', 'rev-parse', 'HEAD')
     require(bool(re.fullmatch('[0-9a-f]{40}', commit)), 'Invalid commit.')
     app = info()
@@ -129,13 +132,23 @@ def draft(tag, commit):
     return found[0]
 
 
+def check_assets(release, files):
+    assets = release.get('assets', [])
+    expected = {p.name: (p.stat().st_size, 'sha256:' + backup.digest(p)) for p in files}
+    require(len(files) == len(assets) == len(expected) and {a['name'] for a in assets} == set(expected),
+            'Check the release filenames.')
+    require(all(a.get('state') == 'uploaded' and (a.get('size'), a.get('digest')) == expected[a['name']]
+                for a in assets), 'An uploaded file failed its size or checksum check.')
+
+
 def release():
     commit, tag, app_info = preflight()
     notes = ROOT / 'RELEASE-NOTES.md'
     require(notes.is_file() and not notes.is_symlink() and notes.stat().st_size > 0, 'Add RELEASE-NOTES.md before publishing.')
     content = notes.read_text().strip()
     require(run('git', 'show', commit + ':RELEASE-NOTES.md') == content, 'Release notes must match the reviewed commit.')
-    require('https://github.com/' + REPO + '/releases/download/' + tag + '/' + ARCHIVE in content,
+    require('https://github.com/' + REPO + '/releases/download/' + tag + '/' + INSTALLER in content and
+            'https://github.com/' + REPO + '/blob/' + tag + '/README.md#install-on-a-mac' in content,
             'Update the download link in RELEASE-NOTES.md for ' + tag + '.')
     run('make', 'test-updates', 'test-install', capture=False)
     run('make', '-B', 'personal-app', '.build/release-signer', capture=False)
@@ -162,13 +175,14 @@ def release():
         run(signer, 'sign', stage / 'Contents/Info.plist', archive, commit, meta, capture=False)
         source = work / SOURCES
         source_bundle(source, commit, work)
-        files = [archive, meta, source]
+        installer = work / INSTALLER
+        installer_image.create(stage, installer)
+        files = [installer, archive, meta, source]
         sums = work / CHECKSUM
         sums.write_text(''.join(backup.digest(p) + '  ' + p.name + '\n' for p in files))
         files.append(sums)
-        # Recheck clean tree and private ownership just before any remote change.
-        require(not run('git', 'status', '--porcelain=v1', '--untracked-files=all') and run('git', 'rev-parse', 'HEAD') == commit, 'Source changed during build.')
-        private_repo()
+        # Recheck the worktree, push URLs, release names and privacy after the build.
+        require(preflight() == (commit, tag, app_info), 'Source changed during build.')
         run('git', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
             'push', 'origin', commit + ':refs/heads/main', capture=False)
         require(gh_api('repos/' + REPO + '/git/ref/heads/main').get('object', {}).get('sha') == commit,
@@ -176,10 +190,7 @@ def release():
         run('gh', 'release', 'create', tag, '--repo', 'github.com/' + REPO, '--target', commit,
             '--draft', '--title', 'Tape Shelf ' + tag[1:], '--notes-file', notes, *files, capture=False)
         release_info = draft(tag, commit)
-        assets = release_info.get('assets', [])
-        require(len(assets) == len(files) and {x.get('name') for x in assets} == {p.name for p in files}, 'Draft asset names differ.')
-        expected = {p.name: 'sha256:' + backup.digest(p) for p in files}
-        require(all(a.get('state') == 'uploaded' and a.get('digest') == expected.get(a.get('name')) for a in assets), 'Draft asset checksum failed.')
+        check_assets(release_info, files)
         private_repo()
         require(gh_api('repos/' + REPO + '/git/ref/heads/main').get('object', {}).get('sha') == commit, 'Remote main changed before publication.')
         require(run('git', 'rev-parse', 'HEAD') == commit and not run('git', 'status', '--porcelain=v1', '--untracked-files=all'), 'Source changed before publication.')
@@ -195,7 +206,10 @@ def release():
         require(ref.get('type') == 'commit' and ref.get('sha') == commit and live.get('tag_name') == tag
                 and live.get('id') == release_info.get('id') and live.get('draft') is False,
                 'Check the published release and tag on GitHub.')
-        print('Published', tag, '·', ARCHIVE, expected[ARCHIVE])
+        check_assets(live, files)
+        print('Published', tag, 'to', REPO)
+        for file in (installer, archive):
+            print(backup.digest(file), ' ', file.name)
 
 
 def main():

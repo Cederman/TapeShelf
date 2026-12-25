@@ -53,6 +53,13 @@ enum UpdateTests {
         throw Failure(message)
     }
 
+    private static func expectAccessDenied(_ block: () throws -> Void) throws {
+        do {
+            try block()
+            throw Failure("A repository failed the identity check but was still queried")
+        } catch GitHubIssue.access {}
+    }
+
     private static func command(_ executable: String,_ arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath:executable)
@@ -160,10 +167,16 @@ enum UpdateTests {
         print("PASS signed payload, exact repository and assets, minimum macOS and build ordering")
     }
 
+    private static func repository(_ root: URL,name: String = "Cederman/TapeShelf",
+                                   node: String? = "R_kgDOWhMXjw",isPrivate: Bool = true) throws {
+        var fields: [String:Any] = ["full_name":name,"private":isPrivate]
+        if let node { fields["node_id"] = node }
+        try JSONSerialization.data(withJSONObject:fields).write(to:root.appendingPathComponent("repository.json"))
+    }
+
     private static func mockGitHub(_ root: URL,item: SignedRelease,metadata: Data,zip: URL) throws -> URL {
-        let repo = SignedRelease.repository
-        let repoJSON = try JSONSerialization.data(withJSONObject:["full_name":repo,"private":true])
-        try repoJSON.write(to:root.appendingPathComponent("repository.json"))
+        let repo = "Cederman/TapeShelf"
+        try repository(root)
         let assets = [asset(SignedRelease.metadata,id:101,size:metadata.count),asset(SignedRelease.archive,id:102,size:item.bytes)]
         try releaseData(item.tag,assets:assets).write(to:root.appendingPathComponent("latest.json"))
         try metadata.write(to:root.appendingPathComponent("manifest.json"))
@@ -172,8 +185,7 @@ enum UpdateTests {
         let script = """
         #!/bin/sh
         here=${0%/*}
-        [ "$#" -eq 8 ] || exit 2
-        if [ "$1 $2 $3 $4 $5 $6 $7 $8" = "auth login --hostname github.com --web --skip-ssh-key --git-protocol https" ]; then
+        if [ "$#" -eq 9 ] && [ "$1 $2 $3 $4 $5 $6 $7 $8 $9" = "auth login --hostname github.com --web --skip-ssh-key --git-protocol https --clipboard=false" ]; then
             printf 'Copy your one-time code: DEMO-' >&2
             /bin/sleep 0.1
             printf '1234\\n' >&2
@@ -183,11 +195,16 @@ enum UpdateTests {
             done
             exit 3
         fi
+        [ "$#" -eq 8 ] || exit 2
         [ "$1 $2 $3 $4 $5" = "api --hostname github.com --method GET" ] || exit 4
         case "$6|$7|$8" in
           "repos/\(repo)|-H|Accept: application/vnd.github+json") exec /bin/cat "$here/repository.json";;
-          "repos/\(repo)/releases/latest|-H|Accept: application/vnd.github+json") exec /bin/cat "$here/latest.json";;
-          "repos/\(repo)/releases/assets/101|-H|Accept: application/octet-stream") exec /bin/cat "$here/manifest.json";;
+          "repos/\(repo)/releases/latest|-H|Accept: application/vnd.github+json")
+            : > "$here/release-requested"
+            exec /bin/cat "$here/latest.json";;
+          "repos/\(repo)/releases/assets/101|-H|Accept: application/octet-stream")
+            : > "$here/manifest-requested"
+            exec /bin/cat "$here/manifest.json";;
           "repos/\(repo)/releases/assets/102|-H|Accept: application/octet-stream")
             : > "$here/archive-requested"
             exec /bin/cat "$here/archive.zip";;
@@ -212,6 +229,28 @@ enum UpdateTests {
         let prior = root.appendingPathComponent("prior/Tape Shelf.app",isDirectory:true)
         try mockApp(prior,build:item.build-1,version:"0.1",minimum:item.minimum,key:key)
         let updater = try UpdateInstall(app:prior)
+        let fetchedRelease = root.appendingPathComponent("release-requested")
+        for (name,node,privateRepo) in [
+            ("Cederman/TapeShelf","R_replaced",true),
+            ("other/TapeShelf","R_kgDOWhMXjw",true),
+            ("Cederman/TapeShelf","R_kgDOWhMXjw",false),
+            ("Cederman/TapeShelf",nil,true)
+        ] {
+            try repository(root,name:name,node:node,isPrivate:privateRepo)
+            try expectAccessDenied { _ = try client.latest() }
+            try expect(!fm.fileExists(atPath:fetchedRelease.path),"Repository identity failure still queried releases")
+        }
+        try repository(root)
+        let latestURL = root.appendingPathComponent("latest.json")
+        let visibleRelease = try Data(contentsOf:latestURL)
+        let manifestRequest = root.appendingPathComponent("manifest-requested")
+        for (draft,prerelease) in [(true,false),(false,true)] {
+            let assets = [asset(SignedRelease.metadata,id:101,size:metadata.count),asset(SignedRelease.archive,id:102,size:item.bytes)]
+            try releaseData(item.tag,assets:assets,draft:draft,prerelease:prerelease).write(to:latestURL)
+            try reject("A draft or prerelease was offered") { _ = try updater.offer(client) }
+            try expect(!fm.fileExists(atPath:manifestRequest.path),"Checking a draft or prerelease requested its manifest")
+        }
+        try visibleRelease.write(to:latestURL)
         guard let offer = try updater.offer(client) else { throw Failure("No release from the offline GitHub fixture") }
         let fetchedArchive = root.appendingPathComponent("archive-requested")
         try expect(offer.metadata == metadata && offer.item.build == item.build && offer.asset.id == 102,
@@ -223,6 +262,11 @@ enum UpdateTests {
         try expect(!fm.fileExists(atPath:fetchedArchive.path),"An unsupported app location started a download")
         let asset = offer.asset
         let downloaded = root.appendingPathComponent("downloaded.zip")
+        try repository(root,node:"R_replaced")
+        try expectAccessDenied { try client.download(asset,to:downloaded) { _ in } }
+        try expect(!fm.fileExists(atPath:fetchedArchive.path) && !fm.fileExists(atPath:downloaded.path),
+                   "Repository replacement after release selection started a download")
+        try repository(root)
         var progress = [Double]()
         try client.download(asset,to:downloaded) { progress.append($0) }
         try offer.item.checkArchive(downloaded)
@@ -247,7 +291,7 @@ enum UpdateTests {
             _ = try client.latest()
             throw Failure("Cancelled client executed a request")
         } catch GitHubIssue.cancelled {}
-        print("PASS offline sign-in prompt, authenticated request shape, progress, size caps, digest and cancellation")
+        print("PASS offline sign-in, private repository and node ID checks, download limits and cancellation")
     }
 
     private static func stage(_ item: SignedRelease,metadata: Data,_ fill: (URL) throws -> Void) throws -> UpdateInstall.Pending {

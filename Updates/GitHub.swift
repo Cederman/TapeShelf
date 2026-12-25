@@ -110,7 +110,7 @@ final class PrivateGitHub: @unchecked Sendable {
     }
     func signIn(show: (String) -> Void) throws {
         var prefix = Data(), displayed = false
-        try run(["auth","login","--hostname","github.com","--web","--skip-ssh-key","--git-protocol","https"],
+        try run(["auth","login","--hostname","github.com","--web","--skip-ssh-key","--git-protocol","https","--clipboard=false"],
                 limit:16384,timeout:930,login:true) { block,_ in
             guard !displayed else { return }
             prefix.append(block)
@@ -132,13 +132,22 @@ final class PrivateGitHub: @unchecked Sendable {
         try run(api(path,binary:binary),limit:limit) { block,_ in data.append(block) }
         return data
     }
-    private struct Repository: Decodable { let full_name: String; let isPrivate: Bool
-        enum CodingKeys: String, CodingKey { case full_name; case isPrivate = "private" }
+    private struct Repository: Decodable {
+        let full_name: String
+        let node_id: String?
+        let isPrivate: Bool
+        enum CodingKeys: String, CodingKey { case full_name, node_id; case isPrivate = "private" }
+    }
+    private func checkRepository() throws {
+        let data = try read("",limit:131072)
+        guard let repo = try? JSONDecoder().decode(Repository.self,from:data),
+              repo.isPrivate, repo.full_name == SignedRelease.repository,
+              repo.node_id == "R_kgDOWhMXjw"
+        else { throw GitHubIssue.access }
     }
     func latest() throws -> GitHubRelease {
         do {
-            let repo = try JSONDecoder().decode(Repository.self,from:read("",limit:131072))
-            guard repo.isPrivate, repo.full_name == SignedRelease.repository else { throw GitHubIssue.access }
+            try checkRepository()
         } catch GitHubIssue.offline {
             // Distinguish a missing login from a captive network. No stdout
             // from auth status ever leaves this child.
@@ -151,16 +160,20 @@ final class PrivateGitHub: @unchecked Sendable {
             throw GitHubIssue.access
         }
         do {
-            return try JSONDecoder().decode(GitHubRelease.self,from:read("/releases/latest",limit:1048576))
+            let release = try JSONDecoder().decode(GitHubRelease.self,from:read("/releases/latest",limit:1048576))
+            guard !release.draft, !release.prerelease else { throw SignedRelease.invalid }
+            return release
         } catch GitHubIssue.offline {
             throw UpdateIssue("GitHub couldn’t find the latest release. Check the releases page or try again later.")
         }
     }
     func metadata(_ release: GitHubRelease) throws -> Data {
         let manifest = try release.asset(SignedRelease.metadata,maximum:SignedRelease.maxEnvelope)
+        try checkRepository()
         return try read("/releases/assets/\(manifest.id)",binary:true,limit:manifest.size)
     }
     func download(_ asset: GitHubRelease.Asset, to url: URL, notify: (Double) -> Void) throws {
+        try checkRepository()
         guard FileManager.default.createFile(atPath:url.path,contents:nil,attributes:[.posixPermissions:0o600])
         else { throw UpdateIssue("Tape Shelf couldn’t save the update. Check your free space.") }
         let file = try FileHandle(forWritingTo:url)

@@ -37,11 +37,13 @@ class PublisherTests(unittest.TestCase):
                 publisher.version(value, self.plist)
 
     def test_repo_must_be_private_and_owned(self):
-        good = {'private': True, 'full_name': publisher.REPO, 'owner': {'login': 'Cederman'}}
+        good = {'private': True, 'full_name': publisher.REPO, 'owner': {'login': 'Cederman'},
+                'node_id': 'R_kgDOWhMXjw', 'permissions': {'admin': True}}
         with patch.object(publisher, 'gh_api', side_effect=[{'login':'Cederman'}, good]):
             publisher.private_repo()
         for repo in ({**good, 'private': False}, {**good, 'owner': {'login': 'other'}},
-                     {**good, 'full_name': 'other/repo'}):
+                     {**good, 'full_name': 'other/repo'}, {**good, 'permissions': {'admin': False}},
+                     {**good, 'node_id': 'another'}):
             with patch.object(publisher, 'gh_api', side_effect=[{'login':'Cederman'}, repo]), self.assertRaises(SystemExit):
                 publisher.private_repo()
         with patch.object(publisher, 'gh_api', side_effect=[{'login':'other'}, good]), self.assertRaises(SystemExit):
@@ -50,8 +52,8 @@ class PublisherTests(unittest.TestCase):
     def test_preflight_fails_closed(self):
         base = {('git','branch','--show-current'): 'main',
                 ('git','status','--porcelain=v1','--untracked-files=all'): '',
-                ('git','remote','get-url','origin'): publisher.REMOTE,
-                ('git','remote','get-url','--push','origin'): publisher.REMOTE,
+                ('git','remote','get-url','--all','origin'): publisher.REMOTE,
+                ('git','remote','get-url','--push','--all','origin'): publisher.REMOTE,
                 ('git','rev-parse','HEAD'): 'a'*40}
         def execute(*args, **kwargs):
             if args[0] == 'gh':
@@ -61,7 +63,8 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(publisher.preflight()[:2], ('a'*40, 'v0.21'))
             for key, bad in [(('git','branch','--show-current'), 'work'),
                              (('git','status','--porcelain=v1','--untracked-files=all'), '?? file'),
-                             (('git','remote','get-url','origin'), 'https://other.invalid/repo')]:
+                             (('git','remote','get-url','--all','origin'), 'https://other.invalid/repo'),
+                             (('git','remote','get-url','--push','--all','origin'), publisher.REMOTE + '\nhttps://second.invalid/repo')]:
                 old = base[key]; base[key] = bad
                 with self.assertRaises(SystemExit): publisher.preflight()
                 base[key] = old
@@ -96,7 +99,8 @@ class PublisherTests(unittest.TestCase):
         (stage / 'Contents').mkdir(parents=True)
         (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps(self.data))
         (build / 'prepared-path').write_text(str(stage))
-        notes = 'https://github.com/Cederman/TapeShelf/releases/download/v0.21/TapeShelf-macOS-arm64.zip'
+        notes = ('https://github.com/Cederman/TapeShelf/releases/download/v0.21/TapeShelf.dmg\n'
+                 'https://github.com/Cederman/TapeShelf/blob/v0.21/README.md#install-on-a-mac')
         (self.root / 'RELEASE-NOTES.md').write_text(notes)
         calls = []
         uploaded = {}
@@ -112,22 +116,24 @@ class PublisherTests(unittest.TestCase):
             elif args[:3] == ('/usr/bin/ditto', '-x', '-k'):
                 pass
             elif args[:3] == ('gh', 'release', 'create'):
-                for name in (publisher.ARCHIVE, publisher.METADATA, publisher.SOURCES, publisher.CHECKSUM):
+                self.assertEqual(args[args.index('--repo')+1], 'github.com/Cederman/TapeShelf')
+                for name in (publisher.INSTALLER, publisher.ARCHIVE, publisher.METADATA, publisher.SOURCES, publisher.CHECKSUM):
                     path = next(Path(a) for a in args if Path(a).name == name)
-                    uploaded[name] = 'sha256:' + publisher.backup.digest(path)
+                    uploaded[name] = (path.stat().st_size, 'sha256:' + publisher.backup.digest(path))
             elif args[:2] == ('git', 'show'):
                 return notes
             elif args[:3] == ('git', 'rev-parse', 'HEAD'):
                 return commit
             return ''
         def api(path):
+            assets = [{'name': name, 'state': 'uploaded', 'size': size,
+                       'digest': ('sha256:wrong' if broken[0] and name == publisher.INSTALLER else digest)}
+                      for name, (size, digest) in uploaded.items()]
             if '/releases?' in path:
                 return [{'id':10, 'draft': True, 'tag_name': 'v0.21', 'target_commitish': commit,
-                        'assets': [{'name': name, 'state': 'uploaded',
-                                    'digest': ('sha256:wrong' if broken[0] and name == publisher.ARCHIVE else digest)}
-                                   for name, digest in uploaded.items()]}]
+                        'assets': assets}]
             if '/git/matching-refs/' in path: return []
-            if '/releases/latest' in path: return {'id':10, 'draft':False,'tag_name':'v0.21'}
+            if '/releases/latest' in path: return {'id':10, 'draft':False,'tag_name':'v0.21', 'assets': assets}
             if '/git/ref/tags/' in path: return {'object': {'type': 'commit', 'sha': commit}}
             if '/git/ref/heads/' in path: return {'object': {'sha': commit}}
             raise AssertionError(path)
@@ -137,6 +143,7 @@ class PublisherTests(unittest.TestCase):
              patch.object(publisher, 'private_repo'), patch.object(publisher, 'run', side_effect=execute), \
              patch.object(publisher, 'gh_api', side_effect=api), patch.object(publisher, 'source_bundle', side_effect=sources), \
              patch.object(publisher.backup, 'verify'), patch.object(publisher.backup, 'inventory', return_value={}), \
+             patch.object(publisher.installer_image, 'create', side_effect=lambda app, dest: dest.write_bytes(b'dmg')), \
              patch.object(publisher.backup, 'checked_zip'):
             publisher.release()
             self.assertTrue(any(c[:3] == ('gh', 'release', 'edit') for c in calls))

@@ -4,27 +4,36 @@
 
 Tape Shelf records VHS and 8 mm tapes on your Mac. Watch the tape as it plays, then skim the recording to find the scene you remember. Add chapters and trim gaps for a smaller MP4. The full lossless recording stays on your Mac.
 
-[**Download the Mac app**](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf-macOS-arm64.zip)  ·  [Install](#install-on-a-mac)  ·  [Hardware](#what-to-plug-in)  ·  [First recording](#your-first-recording)  ·  [Updates](#updates-on-both-macs)
+[**Download TapeShelf.dmg**](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg)  ·  [Install](#install-on-a-mac)  ·  [Hardware](#what-to-plug-in)  ·  [First recording](#your-first-recording)  ·  [Updates](#automatic-updates)  ·  [Contribute](#contribute)
 
 ## Install on a Mac
 
-1. Accept the invitation to this private repository. Sign in to the same GitHub account in your browser.
-2. Download the ZIP above. If you still see a ZIP in Downloads, double-click it.
-3. In Finder, press **⇧⌘H** to open your home folder. Drag `Tape Shelf.app` into the Applications folder there. If you don’t have one, create it.
-4. Open Tape Shelf from that folder. The USB driver, video tools and GitHub helper are included. You can browse the archive with nothing plugged in.
+You need an **Apple silicon Mac running macOS 26 or later**. The app includes the capture driver and video tools. You can explore Archive before you plug in a player.
+
+1. [Accept your GitHub invitation](https://github.com/Cederman/TapeShelf/invitations). Stay signed in to that account in your browser.
+2. [Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg). It’s the only file you need. Check the download as described below, then double-click it.
+3. Drag the striped **Tape Shelf** icon onto the **Applications** folder. When the copy finishes, eject the disk and open Tape Shelf from Applications.
+4. Choose **Enable Automatic Updates** to have Tape Shelf install updates when you quit. You can also choose **Not Now** and [set it up later](#automatic-updates).
 
 <details>
-<summary>Mac says it can’t verify the developer?</summary>
+<summary><strong>Check your download and open Tape Shelf the first time</strong></summary>
 
-Apple hasn’t notarized this locally signed app. Ask the publisher for the ZIP’s SHA-256 checksum. If Safari opened the ZIP automatically, keep a copy of the ZIP for this check. In Terminal, run the following command and compare the first string of characters with the checksum you received.
+Apple hasn’t notarized this locally signed app. Ask the person who sent you the invitation for the DMG’s SHA-256 checksum. In Terminal, run this command and compare the result with the checksum they sent you.
 
 ```sh
-shasum -a 256 ~/Downloads/TapeShelf-macOS-arm64.zip
+shasum -a 256 ~/Downloads/TapeShelf.dmg
 ```
 
-If the checksums match and you trust this copy, try opening it once, then go to **System Settings → Privacy & Security → Open Anyway**. That exception applies to this app alone.
+If they differ, stop. If they match and you trust the publisher, open the disk image and install the app. If macOS can’t verify the developer, try opening the installed app once, then choose **System Settings → Privacy & Security → Open Anyway** for Tape Shelf.
 
-If macOS reports damage or malware, stop. [Apple’s guide](https://support.apple.com/en-us/102445)
+If macOS reports damage or malware, stop. [Apple’s guide to opening apps](https://support.apple.com/en-us/102445)
+
+</details>
+
+<details>
+<summary><strong>Can’t save changes in Applications?</strong></summary>
+
+In Finder, press **⇧⌘H** to open your home folder. Create an **Applications** folder there if you need one. Drag Tape Shelf from the disk image into that folder and open it from there. Keep the name **Tape Shelf.app** so it can update itself.
 
 </details>
 
@@ -50,24 +59,40 @@ A different USB adapter needs a driver. The [driver checklist](HARDWARE.md#addin
 
 [Player controls](PLAYBACK.md) · [Recording and storage](RECORDING.md) · [Archive and AirPlay](ARCHIVE.md) · [Smart Trim](SMART-TRIM.md)
 
-## Updates on both Macs
+## Automatic updates
 
-On each Mac, choose **Tape Shelf → Check for Updates…**. Sign in with the GitHub account that accepted the invitation. Under **On this Mac**, pick how you want to get updates.
+On each Mac, choose **Enable Automatic Updates** the first time you open Tape Shelf. If you see **Sign In with GitHub**, click it, then choose **Copy Code & Open GitHub**. Paste the code with **⌘V** and approve GitHub CLI using the account that accepted the invitation. Return to Tape Shelf to see the result.
+
+To change your choice later, open **Tape Shelf → Check for Updates…** and look under **On this Mac**. If the menu shows an update or asks you to connect GitHub, choose that item instead.
 
 | Setting | What happens |
 | --- | --- |
-| Check manually | The default. Choose **Check for Updates…** when you want to check. |
-| Notify me | **Update available** appears in the title bar. Click it to see the version and download size. |
 | Update when I quit | Tape Shelf downloads the update and shows **Update ready**. Keep working or choose **Update & Reopen**. |
+| Notify me | **Update available** appears in the title bar. Click it to see the version and download size. |
+| Check manually | Choose **Check for Updates…** whenever you want to check. |
 
-Automatic checks run twice a day while the app is open and idle. Tape Shelf verifies the publisher’s signature and waits for your work to finish before installing. Each Mac keeps its own recordings and archive.
+With either automatic option, Tape Shelf checks twice a day while the app is open and idle. It verifies the publisher’s signature and waits for your work to finish before installing. Each Mac keeps its own recordings and archive.
 
-The included GitHub CLI asks for access to private repositories, organisation membership and gists. If you’d rather skip that, use [Releases](https://github.com/Cederman/TapeShelf/releases/latest) in your browser and replace the app after quitting.
+GitHub CLI asks for access to private repositories, organisation membership and gists. To skip that step, choose **Check manually**, quit the app and use the latest [disk image](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg) to replace your copy.
+
+## Contribute
+
+Start with an issue or a small pull request. For a playback problem, include the player model, capture adapter and macOS version. Please keep personal footage and logs with private filenames off GitHub.
+
+To build from a checkout on an Apple silicon Mac, install the Xcode command line tools, Python 3.11 or later and libusb. With Homebrew installed, run these commands from the project folder.
+
+```sh
+brew install libusb python
+make test test-updates test-publisher test-interface
+make personal-app
+```
+
+The tests use synthetic input. You can run them without a capture adapter or a release key. The build writes the path to your copy into `.build/prepared-path` and leaves your installed app alone. See [Adding a capture adapter](HARDWARE.md#adding-a-capture-adapter) to help with hardware support.
 
 <details>
 <summary><strong>Invite someone or publish a release</strong></summary>
 
-To invite someone, open [Settings → Collaborators](https://github.com/Cederman/TapeShelf/settings/access) and click **Add people**. They’ll need to accept the invitation before the download link works. [Collaborators can also change the code](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/repository-access-and-collaboration/permission-levels-for-a-personal-repository). Keep the release signing key on the publisher’s Mac.
+Open [Settings → Collaborators](https://github.com/Cederman/TapeShelf/settings/access) and click **Add people**. The download link works once the recipient accepts the invitation. [GitHub gives collaborators write access](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/repository-access-and-collaboration/permission-levels-for-a-personal-account-repository), including the ability to change code and releases. Keep the release signing key on the publisher’s Mac.
 
 The [release checklist](RELEASING.md) covers version numbers, signing and publishing. Only published releases reach the app. A push to `main` leaves installed copies alone.
 

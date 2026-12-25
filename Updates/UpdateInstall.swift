@@ -35,7 +35,7 @@ struct UpdateInstall {
 
     var helper: URL { app.appendingPathComponent("Contents/Helpers/gh") }
     static let fm = FileManager.default
-    static let locationIssue = UpdateIssue("Move Tape Shelf.app into the Applications folder in your home folder, then open it there to update.")
+    static let locationIssue = UpdateIssue("Drag Tape Shelf into Applications, eject the installer and open the copy you just installed. If you can’t write to Applications, use the Applications folder in your home folder.")
     func checkLocation() throws {
         let home = Self.fm.homeDirectoryForCurrentUser
         let owner = app.deletingLastPathComponent()

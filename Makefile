@@ -16,6 +16,7 @@ $(BUILD)/update-tests: Updates/SignedRelease.swift Updates/GitHub.swift Updates/
 
 test-publisher:
 	python3 -B Tests/PublisherTests.py
+	python3 -B -m unittest Tests.InstallerImageTests
 
 version:
 	python3 -B Packaging/publish.py version "$(VERSION)"

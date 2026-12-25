@@ -15,7 +15,7 @@ struct UpdateNotice: View {
     var body: some View {
         Button(action:show) {
             HStack(spacing:5) {
-                Image(systemName:ready ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                Image(systemName:version.isEmpty ? "person.crop.circle" : ready ? "checkmark.circle.fill" : "arrow.down.circle.fill")
                     .accessibilityHidden(true)
                 Text(label)
             }
@@ -30,9 +30,9 @@ struct UpdateNotice: View {
         .focusable(true).focused($focused).tapeFocus(focused,radius:12)
         .onHover { hovered = $0 }
         .animation(reduced ? nil : .easeOut(duration:0.12),value:hovered)
-        .accessibilityLabel(label + ", Tape Shelf " + version)
+        .accessibilityLabel(version.isEmpty ? label : label + ", Tape Shelf " + version)
         .accessibilityHint("Show update options")
-        .help("Tape Shelf " + version + " · Show update options")
+        .help(version.isEmpty ? label : "Tape Shelf " + version + " · Show update options")
         .fixedSize().padding(.horizontal,9).frame(height:28)
     }
 }
@@ -57,26 +57,32 @@ struct UpdateSheet: View {
     }
     @ViewBuilder private var status: some View {
         switch model.phase {
+        case .installGuide:
+            title("Finish installing Tape Shelf", "folder")
+            explanation("Quit this copy, then drag the striped app icon onto Applications in the installer. Eject the disk and open Tape Shelf from Applications.")
+            explanation("If you can’t save changes there, use the Applications folder in your home folder.")
+        case .setup:
+            title("Keep Tape Shelf up to date?", "arrow.triangle.2.circlepath")
+            explanation("Tape Shelf can download signed updates in the background and install them when you quit. Your recordings stay on this Mac.")
+            explanation("Use the GitHub account that accepted the invitation to TapeShelf.")
         case .idle,.checking:
             title("Checking GitHub…","arrow.triangle.2.circlepath")
-            explanation("Looking for a newer version in the private repository.")
+            explanation("Looking for a new version of Tape Shelf.")
         case .current:
             title("Tape Shelf is up to date","checkmark.circle.fill")
             explanation(model.checked)
         case .signIn:
             title("Sign in to get private updates","person.crop.circle")
-            explanation("Use the account that accepted your invitation. GitHub CLI requests access to private repositories, organisation membership and gists. Prefer to skip this? Download the app from Releases.")
+            explanation("Use the account that accepted your invitation. GitHub CLI asks for access to private repositories, organisation membership and gists. You can also download updates from Releases in your browser.")
         case .authorizing(let code):
             if let code {
-                title("Enter this code on GitHub","key")
-                HStack(spacing:18) {
-                    Text(code).font(.system(size:22,weight:.semibold,design:.monospaced)).textSelection(.enabled)
-                    Link("Open GitHub",destination:TapeUpdates.authorize).font(style.label)
-                }
-                explanation("Confirm the code at github.com/login/device. This window updates when you finish.")
+                title("Connect your GitHub account","key")
+                Text(code).font(.system(size:style.large ? 26 : 23,weight:.semibold,design:.monospaced))
+                    .tracking(2).foregroundStyle(Enamel.mint).textSelection(.enabled)
+                explanation("Paste this code at github.com/login/device with ⌘V. Once you approve GitHub CLI, you can return here.")
             } else {
                 title("Getting your sign-in code…","key")
-                explanation("GitHub will open in your browser.")
+                explanation("You’ll use the code in your browser.")
             }
         case .available(let version,let bytes):
             title("Tape Shelf \(version) is available","arrow.down.circle.fill")
@@ -113,11 +119,19 @@ struct UpdateSheet: View {
     }
     @ViewBuilder private var actions: some View {
         HStack(spacing:9) {
-            Button("Releases",action:model.openReleases)
-                .help("Open the private releases page on GitHub")
+            if !simplified {
+                Button("Releases",action:model.openReleases)
+                    .help("Open the private releases page on GitHub")
+            }
             Spacer()
             Button(cancelTitle,action:model.dismiss).keyboardShortcut(.cancelAction)
             switch model.phase {
+            case .installGuide:
+                Button("Show in Finder",action:model.showInFinder).buttonStyle(PaperKey(emphasized:true))
+            case .setup:
+                Button("Enable Automatic Updates",action:model.enableAutomaticUpdates).buttonStyle(PaperKey(emphasized:true))
+            case .authorizing(.some):
+                Button("Copy Code & Open GitHub",action:model.openAuthorization).buttonStyle(PaperKey(emphasized:true))
             case .signIn:
                 Button("Sign In with GitHub") { model.check(signIn:true) }.buttonStyle(PaperKey(emphasized:true))
             case .available:
@@ -125,7 +139,7 @@ struct UpdateSheet: View {
             case .ready:
                 Button("Update & Reopen",action:model.installAndReopen).buttonStyle(PaperKey(emphasized:true)).disabled(model.blocked)
             case .reconnect:
-                Button("Sign In") { model.check(signIn:true) }
+                Button("Sign In",action:model.requestSignIn)
                 Button("Try Again") { model.check() }.buttonStyle(PaperKey(emphasized:true))
             case .help:
                 Button("Try Again") { model.check() }.buttonStyle(PaperKey(emphasized:true))
@@ -133,8 +147,15 @@ struct UpdateSheet: View {
             }
         }.buttonStyle(PaperKey())
     }
+    private var simplified: Bool {
+        switch model.phase {
+        case .setup, .installGuide, .authorizing: return true
+        default: return false
+        }
+    }
     private var cancelTitle: String {
         switch model.phase {
+        case .setup: return "Not Now"
         case .authorizing: return "Cancel"
         case .ready,.available: return "Later"
         case .downloading, .checking: return "Hide"
@@ -157,18 +178,20 @@ struct UpdateSheet: View {
                 VStack(alignment:.leading,spacing:9) { status }
                     .frame(maxWidth:.infinity,minHeight:style.large ? 134 : 116,alignment:.leading)
                 Divider()
-                HStack {
-                    Text("On this Mac").font(style.body.weight(.medium))
-                    Spacer()
-                    Picker("Updates on this Mac",selection:$model.preference) {
-                        ForEach(TapeUpdates.Preference.allCases,id:\.self) { option in
-                            Text(option.rawValue).tag(option)
-                        }
-                    }.labelsHidden().pickerStyle(.menu).fixedSize()
-                        .accessibilityHint(preferenceHelp)
+                if !simplified {
+                    HStack {
+                        Text("On this Mac").font(style.body.weight(.medium))
+                        Spacer()
+                        Picker("Updates on this Mac",selection:$model.preference) {
+                            ForEach(TapeUpdates.Preference.allCases,id:\.self) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }.labelsHidden().pickerStyle(.menu).fixedSize()
+                            .accessibilityHint(preferenceHelp)
+                    }
+                    explanation(preferenceHelp)
+                        .frame(maxWidth:.infinity,minHeight:style.large ? 52 : 42,alignment:.topLeading)
                 }
-                explanation(preferenceHelp)
-                    .frame(maxWidth:.infinity,minHeight:style.large ? 52 : 42,alignment:.topLeading)
                 actions.padding(.top,7)
             }.padding(.horizontal,24).padding(.top,5).padding(.bottom,22)
         }

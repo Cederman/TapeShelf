@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor final class TapeUpdates: NSObject, ObservableObject {
     enum Phase: Equatable {
-        case idle, checking, signIn, authorizing(String?), available(String,Int), downloading(Double), current, ready(String), help(String), reconnect(String)
+        case idle, setup, installGuide, checking, signIn, authorizing(String?), available(String,Int), downloading(Double), current, ready(String), help(String), reconnect(String)
     }
     enum Preference: String, CaseIterable {
         case manual = "Check manually"
@@ -13,7 +13,7 @@ import SwiftUI
     }
     static let preferenceKey = "TapeShelf.updatePreference"
     static let checkedKey = "TapeShelf.lastReleaseCheck"
-    static let releases = URL(string:"https://github.com/Cederman/TapeShelf/releases/latest")!
+    static let releases = URL(string:"https://github.com/" + SignedRelease.repository + "/releases/latest")!
     static let authorize = URL(string:"https://github.com/login/device")!
     private let studio: StudioState
     private let distribution: UpdateInstall?
@@ -24,18 +24,25 @@ import SwiftUI
     private var offer: UpdateInstall.Offer?
     private var client: PrivateGitHub?
     private var timer: Timer?
+    private var codeClipboard: Int?
     private var pending: UpdateInstall.Pending?
     private var requestedRestart = false
     private var quitting = false
     var holdsLock = false
     @Published private(set) var phase: Phase = .idle {
-        didSet { if phase != oldValue { reflectStatus() } }
+        didSet {
+            if phase != oldValue {
+                if case .authorizing = oldValue { forgetCode() }
+                reflectStatus()
+            }
+        }
     }
     @Published private(set) var blocked = false
     @Published var preference: Preference {
         didSet {
             guard preference != oldValue else { return }
             defaults.set(preference.rawValue,forKey:Self.preferenceKey)
+            if phase == .signIn || phase == .idle { reflectStatus() }
             if preference == .install, case .available = phase { download() }
             else if preference != .manual, phase == .idle { check() }
         }
@@ -52,7 +59,7 @@ import SwiftUI
     var version: String {
         if let distribution { return "Version \(distribution.version)  ·  Build \(distribution.installed)" }
         #if PREVIEW_TEST
-        return "Version 0.21  ·  Build 22"
+        return "Version 0.22  ·  Build 23"
         #else
         return "Local build"
         #endif
@@ -96,20 +103,74 @@ import SwiftUI
         event.tolerance = 8
         RunLoop.main.add(event,forMode:.default)
         timer = event
+        // Give the shelf and USB startup a moment. Never present a late
+        // welcome sheet over a transfer, recording or other work.
+        if distribution != nil, needsSetup {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.85) { [weak self] in
+                self?.welcome()
+            }
+        }
+    }
+
+    var needsSetup: Bool {
+        phase == .idle && defaults.object(forKey:Self.preferenceKey) == nil &&
+        defaults.object(forKey:Self.checkedKey) == nil
+    }
+    private func welcome() {
+        guard !quitting, needsSetup, holdsLock, let panel else { return }
+        guard panel.isKeyWindow, panel.attachedSheet == nil, sheet == nil, Self.canUpdate(studio) else {
+            reflectStatus()
+            return
+        }
+        show()
+    }
+    func enableAutomaticUpdates() {
+        guard phase == .setup else { return }
+        preference = .install
+        check()
+    }
+    func requestSignIn() {
+        guard client == nil, pending == nil else { return }
+        phase = .signIn
+    }
+    func openAuthorization() {
+        guard case .authorizing(let code?) = phase else { return }
+        let board = NSPasteboard.general
+        board.prepareForNewContents(with:.currentHostOnly)
+        let item = NSPasteboardItem()
+        item.setString(code,forType:.string)
+        item.setData(Data(),forType:.init("org.nspasteboard.ConcealedType"))
+        item.setData(Data(),forType:.init("org.nspasteboard.TransientType"))
+        if board.writeObjects([item]) {
+            let change = board.changeCount
+            codeClipboard = change
+            DispatchQueue.main.asyncAfter(deadline:.now()+90) { [weak self] in
+                if self?.codeClipboard == change { self?.forgetCode() }
+            }
+        }
+        NSWorkspace.shared.open(Self.authorize)
+    }
+    private func forgetCode() {
+        guard let change = codeClipboard else { return }
+        codeClipboard = nil
+        if NSPasteboard.general.changeCount == change { NSPasteboard.general.clearContents() }
     }
     // A titlebar accessory leaves the preview, navigation and record controls
     // in the same place. It never replaces the recording status or takes focus.
     private func reflectStatus() {
-        let version: String, ready: Bool
+        let version: String, ready: Bool, label: String
         switch phase {
-        case .available(let v,_): version = v; ready = false
-        case .ready(let v): version = v; ready = true
+        case .available(let v,_): version = v; ready = false; label = "Update available"
+        case .ready(let v): version = v; ready = true; label = "Update ready"
+        case .signIn where preference != .manual:
+            version = ""; ready = false; label = "Connect GitHub"
+        case .idle where needsSetup && distribution != nil:
+            version = ""; ready = false; label = "Set up updates"
         default:
             if let notice { notice.removeFromParent(); self.notice = nil }
             menuItem?.title = "Check for Updates…"
             return
         }
-        let label = ready ? "Update ready" : "Update available"
         menuItem?.title = label + "…"
         guard let panel else { return }
         let view = NSHostingView(rootView:UpdateNotice(label:label,version:version,ready:ready) { [weak self] in
@@ -133,8 +194,12 @@ import SwiftUI
         else { check() }
     }
     @objc func show() {
-        guard let panel, !quitting, panel.attachedSheet == nil else { return }
+        guard let panel, !quitting, sheet == nil, panel.attachedSheet == nil else { return }
         blocked = !Self.canUpdate(studio)
+        if needsSetup, let distribution {
+            do { try distribution.checkLocation(); phase = .setup }
+            catch { phase = .installGuide }
+        }
         let controller = NSHostingController(rootView:UpdateSheet(model:self).tapeAppearance())
         let window = NSWindow(contentViewController:controller)
         window.title = "Tape Shelf Updates"
@@ -158,10 +223,18 @@ import SwiftUI
         }
     }
     func dismiss() {
+        if phase == .setup {
+            defaults.set(Preference.manual.rawValue,forKey:Self.preferenceKey)
+            phase = .idle
+        }
         if case .authorizing = phase { client?.cancel(); client = nil; phase = .signIn }
         if let sheet { panel?.endSheet(sheet) }
     }
     func openReleases() { NSWorkspace.shared.open(Self.releases) }
+    func showInFinder() {
+        guard phase == .installGuide, let distribution else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([distribution.app])
+    }
     func check(signIn: Bool = false) {
         start(signIn:signIn,download:nil)
     }
@@ -179,6 +252,8 @@ import SwiftUI
             phase = .help("This copy can’t update itself. Download Tape Shelf from GitHub and open it from your Applications folder.")
             return
         }
+        do { try distribution.checkLocation() }
+        catch { phase = .installGuide; return }
         blocked = !Self.canUpdate(studio)
         guard !blocked else {
             if offer == nil { phase = .help("Finish recording or exporting and close any open review before you check again.") }
@@ -194,7 +269,6 @@ import SwiftUI
                         DispatchQueue.main.async { [weak self] in
                             guard let self, self.client === job, self.sheet != nil, !self.quitting else { return }
                             self.phase = .authorizing(code)
-                            NSWorkspace.shared.open(TapeUpdates.authorize)
                         }
                     }
                     DispatchQueue.main.async { [weak self] in
@@ -232,10 +306,12 @@ import SwiftUI
                     self.phase = .ready(ready.release.version)
                 case .failure(GitHubIssue.signIn): self.phase = .signIn
                 case .failure(GitHubIssue.access):
-                    self.phase = .reconnect("This account can’t open TapeShelf. Accept the invitation on GitHub or sign in with the account that received it.")
+                    self.phase = .reconnect("Accept the invitation to TapeShelf on GitHub, then try again. Sign in with the account that received it.")
                 case .failure(GitHubIssue.offline):
                     self.phase = .reconnect("Check your internet connection and try again. If your GitHub session expired, sign in again.")
                 case .failure(GitHubIssue.login), .failure(GitHubIssue.cancelled): self.phase = .signIn
+                case .failure(GitHubIssue.timeout) where signIn:
+                    self.phase = .reconnect("The code expired. Sign in again to get a new code.")
                 case .failure(let issue as UpdateIssue): self.phase = .help(issue.reason)
                 case .failure: self.phase = .help("Tape Shelf couldn’t finish the download. Check your connection and available space, then try again.")
                 }
@@ -258,6 +334,7 @@ import SwiftUI
     }
     func closing() {
         quitting = true
+        forgetCode()
         timer?.invalidate()
         client?.cancel()
         client = nil

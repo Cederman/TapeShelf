@@ -23,6 +23,17 @@ extension InterfaceTests {
         let menu = NSMenu()
         updates.attach(to:window,menu:menu)
         precondition(updates.preference == .manual && !TapeUpdates.canUpdate(studio))
+        precondition(updates.needsSetup && TapeUpdates.releases.path == "/Cederman/TapeShelf/releases/latest")
+        updates.fixture(.setup)
+        updates.dismiss()
+        precondition(updates.phase == .idle && !TapeUpdates(studio:studio,defaults:defaults).needsSetup)
+        defaults.removeObject(forKey:TapeUpdates.preferenceKey)
+        updates.fixture(.setup)
+        updates.enableAutomaticUpdates()
+        let nextLaunch = TapeUpdates(studio:studio,defaults:defaults)
+        precondition(nextLaunch.automatic && !nextLaunch.needsSetup)
+        updates.fixture(.idle)
+        updates.preference = .manual
         try LocalStore.directory(shelf.movies)
         shelf.boot()
         let limit = Date().addingTimeInterval(6)
@@ -48,23 +59,31 @@ extension InterfaceTests {
         updates.fixture(.current)
         updates.preference = .notify
         precondition(TapeUpdates(studio:studio,defaults:defaults).preference == .notify)
+        updates.fixture(.signIn)
+        precondition(window.titlebarAccessoryViewControllers.count == 1)
+        updates.preference = .manual
+        precondition(window.titlebarAccessoryViewControllers.isEmpty)
+        updates.preference = .notify
+        precondition(window.titlebarAccessoryViewControllers.count == 1)
+        updates.fixture(.current)
         let before = window.contentView!.frame
         let states: [(String,TapeUpdates.Phase)] = [
-            ("current",.current),("sign-in",.signIn),("code",.authorizing("DEMO-CODE")),
-            ("updates",.available("0.22",78_390_000)), ("downloading",.downloading(0.54)),
-            ("ready",.ready("0.22")), ("update-help",.help(UpdateInstall.locationIssue.reason)),
+            ("install-guide",.installGuide),
+            ("setup",.setup), ("current",.current),("sign-in",.signIn),("code",.authorizing("DEMO-CODE")),
+            ("updates",.available("0.23",78_390_000)), ("downloading",.downloading(0.54)),
+            ("ready",.ready("0.23")), ("update-help",.help(UpdateInstall.locationIssue.reason)),
             ("reconnect",.reconnect("Check your internet connection and try again. If your GitHub session expired, sign in again."))]
         for (name,phase) in states {
             updates.fixture(phase)
             if name == "ready" { updates.preference = .install }
             window.layoutIfNeeded()
-            let visible = ["ready","updates"].contains(name)
+            let visible = ["ready","updates","sign-in"].contains(name)
             precondition(window.titlebarAccessoryViewControllers.count == (visible ? 1 : 0))
             precondition(window.contentView!.frame == before && window.attachedSheet == nil)
             if let accessory = window.titlebarAccessoryViewControllers.first {
                 let box = accessory.view.frame
                 precondition(box.width > 100 && box.height > 15 && box.width < 230)
-                precondition(menu.items.first?.title == (name == "ready" ? "Update ready…" : "Update available…"))
+                precondition(menu.items.first?.title == (name == "ready" ? "Update ready…" : name == "sign-in" ? "Connect GitHub…" : "Update available…"))
             }
             for large in [false,true] {
                 let style = ReadingStyle(large:large,strong:large)
@@ -75,7 +94,7 @@ extension InterfaceTests {
                 try render(sheet,as:name + (large ? "-large" : ""),width:size.width,height:size.height,enhanced:large)
             }
         }
-        try render(UpdateNotice(label:"Update available",version:"0.22",ready:false,show:{}).background(Enamel.night),
+        try render(UpdateNotice(label:"Update available",version:"0.23",ready:false,show:{}).background(Enamel.night),
                    as:"notice",width:184,height:28)
         // A window that has never been ordered on screen queues its sheets.
         // Verify the live sheet separately in the installed application.
