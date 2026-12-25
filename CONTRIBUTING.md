@@ -10,16 +10,23 @@ A good pull request lets someone reproduce the problem and check the fix in a fe
 
 ## Build on a Mac
 
-Use Apple silicon, macOS 26 or later, the Xcode command line tools, Python 3.11 or later and libusb. With Homebrew installed, run these commands from the checkout.
+Use an Apple silicon Mac with macOS 26 or later, the Xcode command line tools, Python 3.11 or later and libusb. The media tests also need FFmpeg and FFprobe. With Homebrew installed, start here.
 
 ```sh
-brew install libusb python
+brew install libusb python ffmpeg
 make test
+```
+
+`make test` checks signal detection, parsing and timing with generated data. It works without a capture device, saved recordings or a release key. See [the engineering guide](DEVELOPMENT.md) for a map of the code and a way to try the interface with a sample archive.
+
+To build the full app, run these commands separately.
+
+```sh
 make personal-app
 cat .build/prepared-path
 ```
 
-The build downloads verified tools and stages a separate copy. It leaves your installed app alone. You can run the tests below without a capture adapter, a release key or access to anyone’s archive.
+This build needs network access the first time. It downloads verified tools and stages a copy without replacing the installed app. Launching the full app can claim a USB adapter and open your archive. Use Interface Lab for UI work.
 
 ## Choose a check that can fail
 
@@ -28,12 +35,18 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | Changed area | Start with | What to check |
 | --- | --- | --- |
 | Signal or timing | `make test` | Include the input pattern and expected timing. |
+| Live sound or input changes | `make test-interface` | Check first audio, mute, output failure and reconnect. Verify audible output separately. |
 | Layout or motion | `make test-interface test-motion` | Compare the affected screen at regular and large text sizes. Check keyboard focus and Reduce Motion where relevant. |
 | Capture or reconnection | `make test-recorder test-reconnect test-capture-navigation` | Compare frame and audio counts. Check the log and what happens after a dropout. |
+| Capture logs | `make test-preview test-log-reader test-log-duration` | Check the generated recording log, frame references and three hours of simulated readings. |
+| Sound timing | `make test-airplay-audio` | Compare generated audio at 44.1 and 48 kHz and check five encoded delays. |
+| AirPlay | `make test-airplay test-airplay-player test-combined` | Check local playback, delay changes and recording counts. Measure TV latency separately. |
 | Review or export | `make test-preview test-review-export test-long-review` | Check cut boundaries and confirm the original stays intact. |
 | Performance | `make test-responsiveness` | Use the same Mac, window size and fixture. Report median and p95 before and after. |
 | Installation or updates | `make test-updates test-install test-publisher test-quit` | Exercise rejection, recovery and a clean quit. The last test needs a logged-in Mac session. |
 | Documentation | Check links, commands and control names against the app. | Say which instructions you followed. |
+
+Use a logged-in Mac for AppKit and media tests. Run related targets in one `make` invocation without `-j` so they can share generated files. For longer reconnect tests, `make test-reconnect-soak` needs more than 15 GB free. See [local fixtures](DEVELOPMENT.md#local-fixtures) before using any tests that read past captures.
 
 ### Show the same scene twice
 
@@ -45,7 +58,7 @@ For example, run this once on the base revision and once on your branch in separ
 TAPESHELF_SNAPSHOTS=ui-review-regular,ui-review-large make test-interface
 ```
 
-Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then compare `ui-review-large.png`, which uses larger text and increased contrast. For other screens, find the relevant `as:` name in [the interface tests](Tests/InterfaceTests.swift) and add the `ui-` prefix. Attach the images to the PR and leave them out of Git.
+Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then compare `ui-review-large.png`, which uses larger text and increased contrast. For other screens, find the relevant `as:` name in [the interface tests](Tests/InterfaceTests.swift) and add the `ui-` prefix. Check modification times. Older renders may still be in the folder. The motion test writes `.build/Viewfinder-Motion.mp4`. Attach the relevant synthetic evidence to the PR and leave it out of Git.
 
 ### Say what you tested
 

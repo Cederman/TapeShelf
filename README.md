@@ -85,6 +85,8 @@ Found a bug? [Open an issue](https://github.com/Cederman/TapeShelf/issues/new) w
 
 For a pull request, pick **one change a reviewer can verify**. Show matching before-and-after screenshots for UI changes. For a bug fix, include a failing example, the command you ran and the result after the fix. Say what still needs a real device.
 
+You can try the interface without a player. [Interface Lab](DEVELOPMENT.md#rehearse-in-interface-lab) gives you 125 sample tapes and shortcuts to simulate a missing adapter, a returning picture and an interrupted recording.
+
 [Build and test locally](CONTRIBUTING.md) · [PR template](.github/pull_request_template.md) · [Agent instructions](AGENTS.md) · [Add a capture adapter](HARDWARE.md#adding-a-capture-adapter)
 
 <details>

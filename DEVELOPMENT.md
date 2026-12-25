@@ -1,0 +1,61 @@
+# Working on Tape Shelf
+
+Start with [the build and test matrix](CONTRIBUTING.md#build-on-a-mac). The [Makefile](Makefile) builds each Swift executable directly with `swiftc`. Plain `make` builds the command-line monitor. Run `make test` for the first checks or `make preview` to compile the app executable without opening the USB device.
+
+## Where to start
+
+| Symptom | Start here | Check the result |
+| --- | --- | --- |
+| The adapter appears but there’s no picture | [USB arrival](Library/CaptureDeviceArrival.swift), [driver and callbacks](Diagnostics/Monitor.swift), [signal state](Library/ViewfinderSignal.swift) | [Hardware](HARDWARE.md) and [playback](PLAYBACK.md) |
+| The meters move but the Mac is silent | [Screen](Diagnostics/Preview.swift), [monitor output](Diagnostics/LiveAudio.swift), [connection tests](Tests/ConnectionTests.swift) | [Interface Lab](#rehearse-in-interface-lab) |
+| A tab lags or a shortcut fires twice | [Page hosts](Library/Studio.swift), [focus and menus](Library/ReadingStyle.swift), [interaction tests](Tests/InteractionTests.swift) | `make test-interface test-responsiveness` |
+| A control or announcement is hard to follow | [Accessibility](Library/Accessibility.swift), [motion](Library/Motion.swift), [record button](Library/RecordKey.swift) | [UI comparisons](CONTRIBUTING.md#show-the-same-scene-twice) |
+| A recording pauses, drops frames or runs low on disk | [Intake](Recorder/Writer.swift), [clock](Recorder/Packets.swift), [space](Recorder/Storage.swift), [recovery](Recorder/Recovery.swift) | [Recording](RECORDING.md) and [log format](CAPTURE-LOG.md) |
+| A blank warning, cut or chapter looks wrong | [Detector](Diagnostics/Signal.swift), [end watch](Recorder/EndWatch.swift), [activity](Recorder/TapeActivity.swift), [scenes](Recorder/TapeScenes.swift), [edit decisions](Recorder/TapeEdits.swift) | [Smart Trim and chapters](SMART-TRIM.md) |
+| A take is missing or a label won’t stick | [Catalog](Recorder/CatalogStore.swift), [shelf state](Library/ShelfModel.swift) | [Archive and backups](ARCHIVE.md) |
+| An export or handoff to Concat fails | [Movie export](Recorder/Review.swift), [editor handoff](Library/EditorHandoff.swift) | [Export checks](SMART-TRIM.md#check-the-exported-movie) |
+| The TV sounds late | [Playback route](Library/AirPlayback.swift), [timing](Library/AirTiming.swift), [media](Library/AirMedia.swift) | [TV playback](ARCHIVE.md#watch-on-an-airplay-tv) |
+| Update or quit hangs | [Update checks](Updates/TapeUpdates.swift), [installer](Updates/UpdateInstall.swift), `StudioQuit` in [Preview](Diagnostics/Preview.swift), [quit tests](Tests/QuitTests.swift) | `make test-updates test-install test-quit` |
+
+## Rehearse in Interface Lab
+
+Run these commands on a logged-in Mac. Quit an older **Interface Lab** before rebuilding it.
+
+```sh
+make interface-lab
+open ".build/Interface Lab.app"
+```
+
+Look for **Interface Lab · Studio** in the window title. This separate test app uses a temporary shelf, 125 sample tapes and silent audio output. It leaves the installed app, USB device and personal archive alone. Some actions are disabled. The shortcuts below simulate hardware only inside the lab.
+
+| Check | Try this | Expected result |
+| --- | --- | --- |
+| Input | Press ⌘1, then ⌘5, ⌘6 and ⌘7 in turn. | Look for **Waiting for USB**, **Ready for your tape** and finally **Stable PAL sync** above the test card. |
+| Mute | With a simulated picture and **Mute** showing, press ⇧⌘L, then ⌘5 and ⌘7. | **Listen · Mono** returns. Press ⇧⌘L again to resume listening. The lab stays silent. |
+| Focus | Visit Archive (⌘2), Guide (⌘3) and Viewfinder (⌘1). Use Tab and Shift-Tab to reach the input menu. Open it with Space and dismiss it with Escape. | Focus stays on the menu button. A gold outline follows keyboard focus. A click hides it unless VoiceOver is on. |
+| Recording | From idle with a picture, press ⌘4, then ⌘8. Press ⌘4 twice more. | The lab simulates a recording, then shows **Recording paused**, **Verified** and **Preview only**. No movie is written. |
+
+The [lab](Tests/InterfaceLab.swift) keeps mute in memory for one session. `make test-interface` uses isolated preferences to check that a new session remembers mute. For repeatable screenshots follow [the comparison steps](CONTRIBUTING.md#show-the-same-scene-twice). A motion proof checks the picture area during a transition. It can’t verify a real display, audible output or a spoken accessibility announcement.
+
+## What the tests need to protect
+
+**Picture and sound.** USB arrival, an open stream, a stable signal and a recording on tape are separate observations. The tested decoder can send 25 blue frames per second with no recording visible. A menu or live lens view can be stable PAL. A stopped player can send black. A real colour picture can arrive while a colour flag is unset. Look for an identifiable scene and check both audio meters. Rewind found content on one cassette. Neither a sleeve nor a relative counter establishes the position or recording speed.
+
+The Mac starts listening to the white input when audio arrives unless the user muted it. The button names the next action. Review and external playback can temporarily take over sound. Keep that separate from the saved mute choice and the stereo master. Test delayed output startup as well as a clean reconnect. An old callback must never re-enable a stale route.
+
+For a pitch or drift report, run `make test-airplay-audio`. It compares ten windows of generated audio through the monitor at 44.1 and 48 kHz and checks the encoded sound at 0, ±20 and ±300 ms. A constant offset points to a delay. A changing offset suggests a rate mismatch. The test can’t measure the player’s speed or a TV’s latency. Adjusting delay won’t correct pitch.
+
+**Capture.** Keep driver callbacks short. Copy temporary buffers into bounded queues. Preserve both fields of the 720 × 576 PAL picture, the original 48 kHz stereo PCM and their shared monotonic timestamps. The [hardware contract](HARDWARE.md#adding-a-capture-adapter) covers field layout, clock and device limits. A verified file can still contain a bad incoming picture.
+
+An app pause closes the gap on the saved timeline and marks the join. A paused or searching player may send repeats or noise. USB loss interrupts the take. Resume is manual by default. Automatic resume requires opt-in, a matching input and qualifying playback. Keep confirmation for a user stop and protect the disk reserve. During quit or update, wait for both input shutdown and the pending archive save.
+
+**Review.** After moving playback with sound, idle blue can prompt a hint at 15 seconds and a Dock alert at 45 seconds. The default is **Alert only**. Never infer the physical end of a tape from silence. Protect a quiet still scene and a return to playback after a long gap in regression tests. Keep proposed cuts and chapter candidates reversible. Export to a new file. Recovery also writes a separate copy.
+
+**Interaction.** Keep a single dark window. Use the existing page hosts and disable hidden shortcuts before switching. Reuse `TapeMenu` and `tapeFocus` for keyboard access. Distinguish the selected page from the focused control. Keep signal animations off the picture and check Reduce Motion. The menu fill test uses an sRGB window because display profiles change sampled colours. The navigation budget measures layout, so check the live interaction as well.
+
+## Local fixtures
+
+- A clean checkout generates its own signal and log data. `make test-log-reader` uses the preview tests to generate `.build/test-log07` when the optional standalone example is absent. If `Examples/SignalLog.zip` exists, the reader also checks the packaged guide, schema, script and outputs.
+- `make test-signal-replay` needs measurements under `Validation/`. Use it only where those logs are available. `make test-arrivals` and `make test-airplay-samples` read local captures. Use them only with permission for that material. The standard checks in [Contributing](CONTRIBUTING.md#choose-a-check-that-can-fail) need none of those files.
+- If a media test can’t find FFmpeg, check both executables in the same folder. [MediaTools.locate()](Recorder/Media.swift) checks specific locations including `/opt/homebrew/bin` and `/usr/local/bin`. Shell `PATH` alone won’t select a helper.
+- For a reproducible failure, record the commit, OS, command, input and first failing assertion. List what a real device still needs to confirm. Keep private media, paths, device logs and screenshots of personal footage on the original Mac.

@@ -1,11 +1,19 @@
 # Working on Tape Shelf
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for the test matrix and [the PR template](.github/pull_request_template.md) before preparing a change.
+## Pick up a task
 
-- State the user-visible outcome and how to verify it. Reproduce a bug before editing. Check for an existing implementation or test fixture first.
-- Keep one purpose per PR. Remove incidental formatting, unused helpers and speculative options. Explain any dependency or storage format change.
-- The Mac preview and input live in `Diagnostics/`, the interface in `Library/`, capture and review in `Recorder/`, and updates in `Updates/`. Check the `Makefile` for the relevant test targets.
-- Preserve original media, recording continuity and the user’s archive. Use synthetic fixtures or a temporary catalog. Keep recordings, screenshots, logs, local paths and credentials out of commits.
-- Run the smallest checks that exercise the change. Review the full diff. For visual changes, compare matched before-and-after renders. Report measured results, failures, skipped checks and any hardware still needed.
-- For a PR, fill in the template even when using a CLI. Link evidence and state what a human reviewer needs to verify. Never claim a test, visual review or device check you didn’t perform.
+1. Run `git status --short --branch` and `git log -3 --oneline`. Keep other people's edits intact. Check the linked issue and any work already in progress.
+2. Read the relevant section of [the engineering guide](DEVELOPMENT.md). Find the owning code and a test that can reproduce the problem. State what the user should see when the fix works.
+3. Use [the test matrix](CONTRIBUTING.md#choose-a-check-that-can-fail). On a new Mac, start with `make test`. It uses generated input. For hands-on UI checks, use [Interface Lab](DEVELOPMENT.md#rehearse-in-interface-lab).
+
+## Protect the recording
+
+- Use synthetic media and a temporary catalog. Keep recordings, screenshots, logs, local paths and credentials out of commits. Never assume a cassette's identity, position or remaining content.
+- Never quit or restart Tape Shelf during an active or paused take, verification, recovery or export. Avoid starting a second USB client. Use a disposable fixture to test interruption, quit or recovery.
 - Leave version changes, publishing, live installations and repository access to explicitly requested release or administration tasks.
+
+## Hand off the work
+
+- Keep one purpose per change. Review the full diff. Remove incidental formatting and unused helpers. Explain any new dependency or storage format.
+- Record what changed, the commands you ran, observed results and the next check. Separate synthetic results, physical observations and untested assumptions. For UI changes compare fresh, matched before-and-after renders.
+- Update the relevant guide if behaviour or a test command changed. Put task-specific results in [the PR template](.github/pull_request_template.md) or your handoff. Link evidence and identify anything a human still needs to verify.
