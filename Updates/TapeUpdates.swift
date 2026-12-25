@@ -54,12 +54,15 @@ import SwiftUI
     }
     private let defaults: UserDefaults
     #if PREVIEW_TEST
-    func fixture(_ state: Phase) { phase = state }
+    func fixture(_ state: Phase, pending: UpdateInstall.Pending? = nil) {
+        self.pending = pending
+        phase = state
+    }
     #endif
     var version: String {
         if let distribution { return "Version \(distribution.version)  ·  Build \(distribution.installed)" }
         #if PREVIEW_TEST
-        return "Version 0.22  ·  Build 23"
+        return "Version 0.22.1  ·  Build 24"
         #else
         return "Local build"
         #endif
@@ -194,7 +197,7 @@ import SwiftUI
         else { check() }
     }
     @objc func show() {
-        guard let panel, !quitting, sheet == nil, panel.attachedSheet == nil else { return }
+        guard let panel, !quitting, !requestedRestart, sheet == nil, panel.attachedSheet == nil else { return }
         blocked = !Self.canUpdate(studio)
         if needsSetup, let distribution {
             do { try distribution.checkLocation(); phase = .setup }
@@ -211,7 +214,10 @@ import SwiftUI
         window.setContentSize(controller.view.fittingSize)
         controller.sizingOptions = [.preferredContentSize, .intrinsicContentSize]
         self.sheet = window
-        panel.beginSheet(window) { [weak self] _ in self?.sheet = nil }
+        panel.beginSheet(window) { [weak self] _ in
+            self?.sheet = nil
+            self?.restartAfterSheet()
+        }
         switch phase {
         case .idle, .current: check()
         case .help:
@@ -319,17 +325,25 @@ import SwiftUI
         }
     }
     func installAndReopen() {
-        guard pending != nil, holdsLock, !quitting else { return }
-        guard Self.canUpdate(studio), let panel, panel.attachedSheet === sheet else {
+        guard pending != nil, holdsLock, !quitting, !requestedRestart else { return }
+        guard Self.canUpdate(studio), let panel, let sheet, panel.attachedSheet === sheet else {
             blocked = true
             return
         }
         requestedRestart = true
         dismiss()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.requestedRestart else { return }
-            if self.mayInstallOnQuit { NSApp.terminate(self) }
-            else { self.requestedRestart = false }
+    }
+    // AppKit runs a nested event loop during terminateLater. Calling terminate
+    // inside DispatchQueue.main would block the catalog and USB callbacks on
+    // that same queue. Start on a fresh run-loop turn and recheck the guards.
+    private func restartAfterSheet() {
+        guard requestedRestart, !quitting else { return }
+        Timer.scheduledTimer(withTimeInterval:0, repeats:false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.requestedRestart, !self.quitting else { return }
+                if self.panel != nil, self.mayInstallOnQuit { NSApp.terminate(self) }
+                else { self.requestedRestart = false }
+            }
         }
     }
     func closing() {

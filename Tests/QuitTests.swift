@@ -12,11 +12,15 @@ import AppKit
     private let mode = CommandLine.arguments.last!
     private var released = false
     private var requests = 0
+    private var restartDrained = false
+    private var testWindow: NSWindow?
+    private lazy var updates = TapeUpdates(studio:StudioState(library:model),
+        defaults:UserDefaults(suiteName:root.lastPathComponent)!)
 
     static func run(_ app: NSApplication) throws {
         let trial = QuitTests()
-        precondition(["idle","input-first","shelf-first"].contains(trial.mode))
-        app.setActivationPolicy(.prohibited)
+        precondition(["idle","input-first","shelf-first","restart"].contains(trial.mode))
+        app.setActivationPolicy(trial.mode == "restart" ? .accessory : .prohibited)
         app.delegate = trial
         setbuf(stdout,nil)
         try LocalStore.directory(trial.root)
@@ -36,7 +40,36 @@ import AppKit
         preconditionFailure("AppKit returned without terminating.")
     }
 
+    // Exercise the real sheet completion. A timer that calls terminate
+    // directly in this test would miss a deadlock in the restart button.
+    private func testRestart() {
+        FixtureShelf.populate(model,root:root)
+        let panel = NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:600),styleMask:[.titled],backing:.buffered,defer:false)
+        panel.alphaValue = 0
+        panel.orderBack(nil)
+        testWindow = panel
+        updates.attach(to:panel,menu:NSMenu())
+        updates.holdsLock = true
+        let item = SignedRelease(format:1,repository:SignedRelease.repository,bundle:SignedRelease.identifier,
+            version:"1.0",build:101,minimum:"26.0",bytes:1,sha256:"",commit:"")
+        updates.fixture(.ready(item.version),pending:.init(id:UUID(),release:item))
+        quit.afterDrain = { [self] in
+            precondition(model.archiveSaved && requests == 1)
+            restartDrained = true
+        }
+        updates.show()
+        DispatchQueue.main.async { [self] in
+            precondition(panel.attachedSheet != nil && !updates.mayInstallOnQuit)
+            model.screen.backgroundWork = "Fixture export"
+            updates.installAndReopen()
+            precondition(updates.blocked && panel.attachedSheet != nil)
+            model.screen.backgroundWork = nil
+            updates.installAndReopen()
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if mode == "restart" { testRestart(); return }
         if mode != "idle" {
             FixtureShelf.populate(model,root:root)
             model.remember(root.appendingPathComponent("First")) { [gate] db,snapshot in
@@ -53,7 +86,11 @@ import AppKit
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let answer = quit.request(model,inputActive:mode != "idle") { requests += 1 }
+        if mode == "restart" {
+            precondition(testWindow?.attachedSheet == nil && updates.mayInstallOnQuit)
+            updates.closing()
+        }
+        let answer = quit.request(model,inputActive:mode == "input-first" || mode == "shelf-first") { requests += 1 }
         precondition(answer == .terminateLater && quit.closing && !model.screen.canQuickRecord)
         precondition(quit.request(model,inputActive:true) { preconditionFailure() } == .terminateLater)
         if mode == "input-first" {
@@ -81,7 +118,10 @@ import AppKit
     }
     func applicationWillTerminate(_ notification: Notification) {
         precondition(requests == 1 && !model.busy && model.notice == nil)
-        if mode != "idle" {
+        if mode == "restart" {
+            let saved = try! db.load()
+            precondition(restartDrained && saved == model.index && saved.tapes.count == 125)
+        } else if mode != "idle" {
             precondition(released)
             let saved = try! db.load()
             let names = saved.roots.map { URL(fileURLWithPath:$0).lastPathComponent }

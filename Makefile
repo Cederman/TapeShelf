@@ -21,7 +21,7 @@ test-publisher:
 version:
 	python3 -B Packaging/publish.py version "$(VERSION)"
 
-release: test-publisher
+release: test-publisher test-quit
 	python3 -B Packaging/publish.py release
 
 $(BUILD)/release-signer: Updates/SignedRelease.swift Publisher/ReleaseSigner.swift
@@ -86,6 +86,7 @@ test-quit: $(BUILD)/interface-tests
 	$(BUILD)/interface-tests --test-quit idle
 	$(BUILD)/interface-tests --test-quit input-first
 	$(BUILD)/interface-tests --test-quit shelf-first
+	$(BUILD)/interface-tests --test-quit restart
 
 test-motion: $(BUILD)/interface-tests
 	$(BUILD)/interface-tests --motion-proof

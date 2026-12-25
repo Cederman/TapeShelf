@@ -61,6 +61,8 @@ A different USB adapter needs a driver. The [driver checklist](HARDWARE.md#addin
 
 ## Automatic updates
 
+**Coming from 0.21 or 0.22?** Choose **Update when I quit**. Once you see **Update ready**, close the sheet with **Later**, quit with **⌘Q** and reopen Tape Shelf from Applications. Those two versions can stall if you click **Update & Reopen**. Version 0.22.1 fixes that button for future updates.
+
 On each Mac, choose **Enable Automatic Updates** the first time you open Tape Shelf. If you see **Sign In with GitHub**, click it, then choose **Copy Code & Open GitHub**. Paste the code with **⌘V** and approve GitHub CLI using the account that accepted the invitation. Return to Tape Shelf to see the result.
 
 To change your choice later, open **Tape Shelf → Check for Updates…** and look under **On this Mac**. If the menu shows an update or asks you to connect GitHub, choose that item instead.
@@ -71,7 +73,7 @@ To change your choice later, open **Tape Shelf → Check for Updates…** and lo
 | Notify me | **Update available** appears in the title bar. Click it to see the version and download size. |
 | Check manually | Choose **Check for Updates…** whenever you want to check. |
 
-With either automatic option, Tape Shelf checks twice a day while the app is open and idle. It verifies the publisher’s signature and waits for your work to finish before installing. Each Mac keeps its own recordings and archive.
+With either automatic option, the next check is due 12 hours after the last successful one. Tape Shelf checks whether it’s due about 20 seconds after opening, then every 15 minutes. Checks wait while you record, export or review. To check now, use the app menu. Tape Shelf verifies the publisher’s signature before installing. Each Mac keeps its own recordings and archive.
 
 GitHub CLI asks for access to private repositories, organisation membership and gists. To skip that step, choose **Check manually**, quit the app and use the latest [disk image](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg) to replace your copy.
 
