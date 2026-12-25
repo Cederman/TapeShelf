@@ -109,10 +109,12 @@ struct TapeReview: View {
     @ViewBuilder private func matte(_ clip: TakeLink, height: CGFloat) -> some View {
         ZStack {
             Color.black
-            if fromFile, player.url != nil, player.message == nil {
+            if fromFile, player.auditioning || (player.url != nil && player.message == nil) {
                 MovieCanvas(source:player.player)
                     .accessibilityLabel("Viewing copy of \(clip.title)")
-                if !player.available {
+                if player.auditioning && !player.running {
+                    ProgressView("Preparing preview…").foregroundStyle(.white).tint(.white)
+                } else if !player.available && !player.auditioning {
                     ProgressView(player.checkingCopy ? "Checking viewing copy…" : "Opening viewing copy…")
                         .foregroundStyle(.white).tint(.white)
                 } else if let message = player.tvMessage {
@@ -130,7 +132,8 @@ struct TapeReview: View {
                     draft.movie = MovieChoices(sources:[clip],full:true,forReview:true)
                 }
             } else {
-                ReviewRoom(model:model,clip:clip,message:player.message,height:height) {
+                ReviewRoom(model:model,clip:clip,message:player.message,height:height,
+                           job:model.exportClips.contains(clip.id) ? model.screen.exportJob : nil) {
                     draft.movie = MovieChoices(sources:[clip],full:true,forReview:true)
                 }
             }
@@ -256,7 +259,7 @@ struct TapeReview: View {
                     StillButton(saver:model.screen.stills,enabled:!player.auditioning) { ask in
                         if let (picture,ms) = player.still() {
                             let name = StillSource.filename(title:self.tape.label.name,ms:ms)
-                            model.screen.stills.save(picture,name:name,ask:ask)
+                            model.screen.stills.save(picture,name:name,ask:ask,initial:tape.portable ? tape.exports : nil)
                         }
                     }
                 }
@@ -298,7 +301,7 @@ struct TapeReview: View {
                     Spacer(minLength:0)
                     Button("Cancel") { draft.changing = false }
                     Button("Save Range") {
-                        if model.change({ book in try book.edit(clip.id) { $0.trim = draft.trim } }) { draft.changing = false }
+                        if model.changeRecording(clip.id,{ $0.trim = draft.trim }) { draft.changing = false }
                     }.buttonStyle(DeckButton(finish:.primary,compact:true))
                 }
             } else {
@@ -323,7 +326,7 @@ struct TapeReview: View {
     }
     private func clipRow(_ take: TakeLink, number: Int) -> some View {
         let selected = take.id == clip?.id
-        let state = model.entries[take.id]?.state ?? .missing
+        let state = model.entry(for:take)?.state ?? .missing
         return HStack(spacing:7) {
             if tape.takes.count > 1 {
                 Toggle(isOn:Binding(get:{model.picks.contains(take.id)},set:{ pick in
@@ -344,14 +347,14 @@ struct TapeReview: View {
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
              .accessibilityLabel("Clip \(number), \(take.title), \(take.created.formatted()), \(state.rawValue)")
-             .disabled(model.busy || draft.changing)
+             .disabled(model.busy || draft.changing || model.alternate != nil)
             Menu {
                 Button("Move Earlier") { model.change { $0.reorder(take.id,by:-1) } }.disabled(number==1)
                 Button("Move Later") { model.change { $0.reorder(take.id,by:1) } }.disabled(number==tape.takes.count)
                 if tape.takes.count > 1 {
                     Button("Make Separate Tape") { model.associate(take.id,with:nil) }
                 }
-                if model.index.tapes.count > 1 {
+                if model.index.tapes.count > 1 && model.alternate == nil {
                     Menu("Move Clip to Tape") {
                         ForEach(model.index.tapes.filter { $0.id != tape.id }) { dest in
                             Button(dest.label.name + " · " + dest.code) { model.associate(take.id,with:dest.id) }
@@ -359,16 +362,17 @@ struct TapeReview: View {
                     }
                 }
                 Divider()
-                Button("Show Files") { NSWorkspace.shared.activateFileViewerSelecting([take.folder]) }.disabled(state == .missing)
-                if let log = model.entries[take.id]?.session?.captureLog, log.entries > 0 {
+                Button("Show Recording Folder") { NSWorkspace.shared.activateFileViewerSelecting([take.recordingFolder]) }
+                    .disabled(state == .missing && model.alternate == nil)
+                if let log = model.entry(for:take)?.session?.captureLog, log.entries > 0 {
                     Button("Show Log") {
                         NSWorkspace.shared.activateFileViewerSelecting([take.folder.appendingPathComponent(CaptureLogInfo.filename)])
                     }.disabled(state == .missing || state == .changed)
                 }
                 Button("Check Files") { model.check(take,at:take.folder) }.disabled(!state.canReview)
-                Button("Locate…") { model.locate(take) }
+                Button("Locate Recording…") { model.locate(take) }
                 Button("Open in Viewfinder") { model.restore(take) }
-                    .disabled(state == .changed || state == .missing || state == .busy)
+                    .disabled(state == .changed || state == .missing || state == .busy || model.alternate != nil)
             } label: { Image(systemName:"ellipsis.circle") }
                 .fixedSize().menuIndicator(.hidden).menuStyle(.borderlessButton)
                 .accessibilityLabel("Actions for clip \(number)").disabled(model.fileBusy || draft.changing)
@@ -406,6 +410,9 @@ struct TapeReview: View {
                         .font(.caption).foregroundStyle(Sleeve.muted).fixedSize(horizontal:false,vertical:true)
                 }.padding(9).frame(maxWidth:.infinity,alignment:.leading)
                     .background(Paper.sheet,in:RoundedRectangle(cornerRadius:7))
+            }
+            if let clip, let project = clip.project {
+                ProjectNotes(model:model,clip:clip,notes:project.notes)
             }
             if !tape.label.notes.isEmpty || !tape.label.about.isEmpty {
                 DisclosureGroup("Tape notes",isExpanded:$draft.showNotes) {
@@ -472,8 +479,8 @@ struct TapeReview: View {
                     }.disabled(!canShow || clip.duration == 0).help("Adjust the range before exporting")
                     if let id = n.savedID {
                         Button("Remove") {
-                            model.change { book in try book.edit(clip.id) { $0.moments.removeAll { $0.id == id } } }
-                        }.disabled(model.busy).help("Remove the bookmark from Archive.")
+                            model.changeRecording(clip.id) { $0.moments.removeAll { $0.id == id } }
+                        }.disabled(!canShow).help("Remove this bookmark.")
                     }
                 }.controlSize(.small)
             }
@@ -498,7 +505,7 @@ struct TapeReview: View {
                         case .gaps: GapReview(desk:desk,model:model,player:player,clip:clip,compact:compact)
                         case .chapters: ChapterReview(desk:desk,model:model,player:player,clip:clip,compact:compact)
                         }
-                        if short && desk.page != .notes {
+                        if short && desk.page == .gaps {
                             Divider()
                             EditFooter(desk:desk,model:model,clip:clip)
                         }
@@ -507,13 +514,21 @@ struct TapeReview: View {
                     .padding(compact ? 11 : 15).id("inspector")
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .onChange(of:desk.page) { _,_ in
-                    player.pause()
-                    desk.issue = nil
-                    reader.scrollTo("inspector",anchor:.top)
+                .onChange(of:desk.page,initial:true) { previous,page in
+                    if previous != page {
+                        player.pause()
+                        desk.issue = nil
+                    }
+                    if page == .chapters, let id = desk.chapterID { reader.scrollTo(id) }
+                    else { reader.scrollTo("inspector",anchor:.top) }
                 }
                 .onChange(of:desk.gapID) { _,_ in reader.scrollTo("inspector",anchor:.top) }
-                .onChange(of:desk.chapterID) { _,_ in reader.scrollTo("inspector",anchor:.top) }
+                .onChange(of:desk.chapterID) { _,id in
+                    if desk.page == .chapters, let id { reader.scrollTo(id) }
+                }
+                .onChange(of:desk.focus) { _,focus in
+                    if let focus, desk.page == .chapters { reader.scrollTo(focus.id) }
+                }
                 .onChange(of:desk.issue) { _,issue in if issue != nil { reader.scrollTo("inspector",anchor:.top) } }
                 .onChange(of:draft.changing) { _,opened in
                     if opened { reader.scrollTo("range",anchor:.center) }
@@ -529,7 +544,11 @@ struct TapeReview: View {
                     .background(Enamel.face)
                 }
             }
-            if !short && desk.page != .notes {
+            if desk.page == .chapters {
+                Divider()
+                ChapterExport(desk:desk,model:model,clip:clip)
+                    .padding(.horizontal,compact ? 11 : 15).padding(.vertical,compact ? 7 : 10).background(Enamel.face)
+            } else if !short && desk.page == .gaps {
                 Divider()
                 EditFooter(desk:desk,model:model,clip:clip)
                     .padding(.horizontal,15).padding(.vertical,10).background(Enamel.face)
@@ -541,7 +560,8 @@ struct TapeReview: View {
 
     private func workstation(_ clip: TakeLink,size: CGSize) -> some View {
         let compact = size.height < 550 || size.width < 815
-        let side = min(352,max(style.large ? 304 : 278,size.width*0.32))
+        let side = desk.page == .chapters ? min(style.large ? 438 : 655,max(320,size.width*0.46)) :
+            min(352,max(style.large ? 304 : 278,size.width*0.32))
         let gutter: CGFloat = compact ? 10 : 16
         let source = DeskSource(clip:clip.id,path:clip.path,key:clip.key,
                                 marks:clip.moments.map(\.atMS),ready:canShow)
@@ -578,7 +598,7 @@ struct TapeReview: View {
     var body: some View {
         let notes = marks
         GeometryReader { geo in
-            if let clip { workstation(clip,size:geo.size).id(clip.id) }
+            if let clip { workstation(clip,size:geo.size).id(ObjectIdentifier(draft)) }
             else {
                 Text("This tape has notes but no clips. Use Capture Again to add one.").padding()
             }

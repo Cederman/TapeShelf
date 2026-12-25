@@ -42,6 +42,8 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | Sound timing | `make test-airplay-audio` | Compare generated audio at 44.1 and 48 kHz and check five encoded delays. |
 | AirPlay | `make test-airplay test-airplay-player test-combined` | Check local playback, delay changes and recording counts. Measure TV latency separately. |
 | Review or export | `make test-preview test-review-export test-long-review` | Check cut boundaries and confirm the original stays intact. |
+| Recording folders or Finder | `make test-projects test-recorder test-reconnect` | Check one Archive entry after a move, explicit relinking for copies, missing media, project saves and recovery. |
+| Lossless MKV | `make test-mkv test-projects` | Check the chapter structure, PNGs, packet times, decoded picture and sound, cancellation and replacement. Check seeking in two players separately. |
 | Performance | `make test-responsiveness` | Use the same Mac, window size and fixture. Report median and p95 before and after. |
 | Installation or updates | `make test-updates test-install test-publisher test-quit` | Exercise rejection, recovery and a clean quit. The last test needs a logged-in Mac session. |
 | Documentation | Check links, commands and control names against the app. | Say which instructions you followed. |
@@ -58,7 +60,7 @@ For example, run this once on the base revision and once on your branch in separ
 TAPESHELF_SNAPSHOTS=ui-review-regular,ui-review-large make test-interface
 ```
 
-Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then compare `ui-review-large.png`, which uses larger text and increased contrast. For other screens, find the relevant `as:` name in [the interface tests](Tests/InterfaceTests.swift) and add the `ui-` prefix. Check modification times. Older renders may still be in the folder. The motion test writes `.build/Viewfinder-Motion.mp4`. Attach the relevant synthetic evidence to the PR and leave it out of Git.
+Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then compare `ui-review-large.png`, which uses larger text and increased contrast. For the chapter sheet use `ui-chapters,ui-chapters-large,ui-chapter-long-large,ui-chapter-mkv,ui-chapter-stale,ui-chapter-missing`. For the export TV use `ui-tv-1,ui-tv-2,ui-tv-3,ui-tv-detail,ui-tv-tall,ui-tv-wide`. See [the review fixtures](Tests/ReviewDeskTests.swift). For other screens, find the relevant `as:` name in [the interface tests](Tests/InterfaceTests.swift) and add the `ui-` prefix. Check modification times. Older renders may still be in the folder. The motion test writes `.build/Viewfinder-Motion.mp4`. Attach the relevant synthetic evidence to the PR and leave it out of Git.
 
 ### Say what you tested
 

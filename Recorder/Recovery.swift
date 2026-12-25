@@ -11,8 +11,8 @@ enum ArchiveRecovery {
             guard folder.lastPathComponent.hasPrefix("VHS "),
                   let values = try? folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
                   values.isDirectory == true, values.isSymbolicLink != true,
-                  let item = try? ArchiveSession.read(folder) else { return nil }
-            return (folder,item)
+                  let item = try? ArchiveSession.read(RecordingFolder.capture(in:folder)) else { return nil }
+            return (RecordingFolder.capture(in:folder),item)
         }.sorted { $0.1.created > $1.1.created }
     }
 
@@ -36,6 +36,7 @@ enum ArchiveRecovery {
         }
         var result = part
         result.id = id
+        result.locatedMaster = nil
         let paths = SegmentPaths(folder,result)
         try FileManager.default.copyItem(at:old.master,to:paths.master)
         try FileManager.default.copyItem(at:old.journal,to:paths.journal)
@@ -68,20 +69,22 @@ enum ArchiveRecovery {
         try LocalStore.syncFolder(dir)
     }
 
-    static func recover(_ source: URL, to root: URL, tools: MediaTools) throws -> URL {
+    static func recover(_ selection: URL, to root: URL, tools: MediaTools) throws -> URL {
+        let source = RecordingFolder.capture(in:selection)
         let lease = try DiskLease(source,inspecting:true)
         defer { withExtendedLifetime(lease) {} }
-        let previous = try ArchiveSession.read(source)
+        let previous = try RecordingFolder.readMedia(source)
         let count = previous.segments.count + (previous.activePart == nil ? 0 : 1)
         guard count > 0 else { throw ArchiveError("There is no indexed media to recover.") }
         guard try LocalStore.free(root) > 2_500_000_000 else { throw ArchiveError("Choose a destination with more space.") }
         try tools.ready()
-        let out = root.appendingPathComponent("VHS Recovery " + UUID().uuidString,isDirectory:true)
-        try LocalStore.directory(out)
+        let recording = root.appendingPathComponent("VHS Recovery " + UUID().uuidString,isDirectory:true)
+        let out = try RecordingFolder.create(at:recording)
         let lock = try DiskLease(out)
         defer { withExtendedLifetime(lock) {} }
         var copy = previous
         copy.id = UUID()
+        copy.projectLayout = 1
         copy.captureLog = CaptureLog.carry(previous.captureLog,from:source,to:out)
         copy.title = String(previous.title.prefix(200)) + " (recovered)"
         copy.closed = nil
@@ -107,7 +110,7 @@ enum ArchiveRecovery {
                 guard try LocalStore.free(out) > 1_000_000_000 else {
                     throw ArchiveError("Recovery stopped to preserve disk space. Choose a larger destination.")
                 }
-                let old = SegmentPaths(source,SegmentInfo(id:id,startMS:0,endMS:0))
+                let old = SegmentPaths(source,id <= previous.segments.count ? previous.segments[id-1] : SegmentInfo(id:id,startMS:0,endMS:0))
                 let target = copy.segments.count+1
                 let new = SegmentPaths(out,SegmentInfo(id:target,startMS:0,endMS:0))
                 var known: SegmentInfo? = id <= previous.segments.count ? previous.segments[id-1] : nil
@@ -184,8 +187,7 @@ enum ArchiveRecovery {
         }
         copy.closed = Date()
         copy.state = copy.failure == nil ? "Recovered copy · check ending" : "Partial recovery"
-        try copy.save(out)
-        try copy.saveReport(out)
+        try copy.finishRecording(in:out)
         return out
     }
 

@@ -11,6 +11,7 @@ import SwiftUI
     private lazy var studio = StudioState(library:model)
     private var window: NSWindow!
     private let readingMenu = ReadingMenu()
+    private lazy var studioMenu = StudioMenu(studio)
 
     func applicationDidFinishLaunching(_ note: Notification) {
         screen.handleDisconnect(1)
@@ -45,6 +46,7 @@ import SwiftUI
         main.addItem(withTitle:"Simulate PAL lock",action:#selector(lock),keyEquivalent:"7").target = self
         main.addItem(withTitle:"Simulate interrupted input",action:#selector(interrupt),keyEquivalent:"8").target = self
         readingMenu.add(to:main)
+        studioMenu.install(in:menu,application:main,name:"Interface Lab")
         main.addItem(withTitle:"Quit Interface Lab",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         NSApp.mainMenu = menu
         monitor()

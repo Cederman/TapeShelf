@@ -120,6 +120,7 @@ struct KeyReference: View {
             ("⌘1","Command 1","Show the viewfinder"),
             ("⌘2","Command 2","Open Archive"),
             ("⌘3","Command 3","Show the guide"),
+            ("⌘H","Command H","Hide Tape Shelf"),
             ("⌥⌘T","Option Command T","Toggle Larger Text"),
             ("⌃⌘F","Control Command F","Toggle full screen"),
             ("⇧⌘P","Shift Command P","Pin full-screen controls")
@@ -150,6 +151,7 @@ struct KeyReference: View {
         group("Tape review",[
             ("⌥⌘1–3","Option Command 1, 2 or 3","Tape, Smart Trim or Chapters"),
             ("Z","Z","Zoom to one minute or show the full tape"),
+            ("Tab  ⇧Tab","Tab or Shift Tab","Next or previous chapter title"),
             ("⌘Z","Command Z","Undo a cut or chapter change"),
             ("⌘E","Command E","Review MP4 export"),
             ("Space","Space","Play or pause"),

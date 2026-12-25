@@ -19,7 +19,7 @@ After evidence of moving video and sound, a steady idle signal with low sound fo
 
 Click the timeline to seek. **Z** changes the scale. **⌥⌘←** and **⌥⌘→** visit the previous and next item in the selected tool. Use **⌥←** and **⌥→** for 40 ms steps. The back and forward five-second buttons move the playhead independently of the selected item.
 
-For a recording without a full viewing copy, Tape Shelf can show pictures from either side. Use **… → Make Full Viewing Copy…** to audition video with sound. Short excerpts and previously trimmed movies have their own timelines, so the player uses a full copy for source review.
+Click a chapter flag to jump to it. Closely spaced flags appear as short ticks. Zoom in to separate them. For continuous playback and Smart Trim previews, choose **… → Make Full Viewing Copy…**. Chapter previews also work directly from the capture.
 
 ## Review a cut
 
@@ -28,7 +28,7 @@ For a recording without a full viewing copy, Tape Shelf can show pictures from e
 3. **Select Likely Blanks** selects only the strongest remaining candidates. It leaves about a second of material at each inside edge. Review the shaded areas before exporting. Use **Undo** (⌘Z) for recent changes in this clip.
 4. Check **Export** in the review panel for the remaining movie duration. **Export…** (⌘E) opens a summary of the proposed movie. Check the duration, removed ranges, chapter times, picture and sound before starting the export.
 
-The recording index separates manual decisions from measurements. A valid, finished [signal log](CAPTURE-LOG.md) supplies the evidence. A missing or inconsistent log leaves manual trimming available. Long idle, dark, quiet camera and quiet still sections become visible for inspection after 8, 12, 20 and 30 seconds respectively. Batch selection requires at least 15 seconds of steady idle video with consistent low sound and evidence of recorded activity nearby. A marked moment or saved chapter within two seconds of the section protects it. A cut cannot remove an existing moment or chapter.
+The project saves your decisions separately from the measurements. A valid, finished [signal log](CAPTURE-LOG.md) supplies the evidence. A missing or inconsistent log leaves manual trimming available. Long idle, dark, quiet camera and quiet still sections become visible for inspection after 8, 12, 20 and 30 seconds respectively. Batch selection requires at least 15 seconds of steady idle video with consistent low sound and evidence of recorded activity nearby. A marked moment or saved chapter within two seconds of the section protects it. A cut cannot remove an existing moment or chapter.
 
 ## Check an interrupted take
 
@@ -38,15 +38,29 @@ If footage repeats, mark the repeated section with **New Cut…**. Compare **Ori
 
 ## Find chapters
 
-**Possible restart** marks a return of moving video with sound after an idle gap of at least 15 seconds. There must be activity on both sides. A scene can change without such a gap. Choose **Find Scenes** to look for those changes locally in the original parts. You can cancel the scan.
+1. Open **Chapters** (⌥⌘3) and choose **Find Scenes**. The scan reads the original pictures on this Mac. Cancelling leaves your saved chapters in place.
+2. Review the pictures in time order. Each card shows the start time and a picture from just after the break when one is available. Click the title to rename it. **Tab** saves and moves to the next title. **Shift-Tab** goes back. Leave a name such as **Chapter 2** if you’re unsure.
+3. Choose **Preview** to play a few seconds on either side. The playhead and keyboard focus return to that chapter. Without a viewing copy, Tape Shelf prepares a short temporary clip.
+4. Drag the playhead to a scene and choose **Add at Playhead**. To move an existing chapter, open the sliders on its card and choose **Move to Playhead** or **Adjust Time…**. The latter lets you step one frame at a time.
+5. Click the bin to remove a false break. **Undo** (⌘Z) restores it. **Scan Again** keeps your names, moves and removals. **Restore Removed Suggestions** brings back suggestions from the current scan. Archive search includes saved chapter titles.
+
+With large text the cards appear in one column. Use the chapter menu to jump to a distant scene. On long lists the menu groups chapters by number.
 
 A beach followed by a living room is a good candidate. A quick pan, flash or return to the same shot is a poor one. The scan samples roughly one picture per second, compares colour and composition over about ten seconds on each side and groups nearby suggestions. It can miss short scenes, gradual transitions and similar-looking settings. The camera’s original record button events and location are unknown.
 
-Use **Play Transition** with a full copy, then **Accept…**, give the chapter a name and fine-tune its time. **Save Chapter** makes it searchable in Archive. **Dismiss** leaves the movie untouched. **Add at Playhead…** places a chapter anywhere in the retained footage. You can adjust accepted chapter positions and restore dismissed suggestions.
+## Export the full recording as MKV
+
+Choose **Export MKV** at the bottom of Chapters. The count includes **Opening** if the first chapter starts after the beginning. An empty list produces a movie without chapters. The MKV keeps the full interlaced picture and original sound. Smart Trim cuts, a saved range and MP4 settings have no effect on it.
+
+Keep the drive connected and allow space for another copy of the recording. Tape Shelf checks the parts, copies the tracks and verifies the result. A marker in a gap with no picture or sound needs to move. If a part has incompatible tracks, check the named part in the original folder. Your source files stay intact.
+
+Choose **Show in Finder** when the checks finish. You’ll find `Recording.mkv` beside the project. Changing a title or a start time updates the status to **Chapters changed since export**. Editing recording notes leaves it current. To update the movie, export again and choose **Replace**. Tape Shelf checks the new movie before replacing the old one.
+
+Compatible players can navigate the [Matroska chapters](https://www.rfc-editor.org/rfc/rfc9559.html#section-20). When a chapter has an intact frame, Tape Shelf embeds a 160 × 120 PNG as a [file attachment](https://www.rfc-editor.org/rfc/rfc9559.html#section-21). A custom `THUMBNAIL` tag on the chapter names that file. A player may show only the title. The MKV includes neither recording notes nor private project IDs.
 
 ## Check the exported movie
 
-The reviewed movie removes the chosen time from both picture and sound. It keeps both tracks aligned across input gaps. Chapter times move with the edits. For example, cutting 0:22–0:41 from a 1:32 recording leaves 1:13. A chapter at 1:04 then starts at 0:45. When needed, the MP4 starts with an **Opening** chapter. The accompanying JSON lists source cuts and mapped chapter positions. Keep it with the MP4.
+For a smaller viewing copy, choose **MP4…** (⌘E) in Chapters. The reviewed MP4 removes the chosen time from both picture and sound. It keeps both tracks aligned across input gaps. Chapter times move with the edits. For example, cutting 0:22–0:41 from a 1:32 recording leaves 1:13. A chapter at 1:04 then starts at 0:45. When needed, the MP4 starts with an **Opening** chapter. The accompanying JSON lists source cuts and mapped chapter positions. Keep it with the MP4.
 
 A separately saved **In** and **Out** range belongs to **… → Export a Range…**. The reviewed export uses the full source with only the cuts you selected. Keep a backup of the complete capture folders and the [shelf index](ARCHIVE.md#move-or-back-up).
 

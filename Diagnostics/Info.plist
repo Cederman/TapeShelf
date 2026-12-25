@@ -7,6 +7,25 @@
     <key>CFBundleExecutable</key><string>evc-preview</string>
     <key>CFBundleIdentifier</key><string>local.vhscapture.signalmonitor</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>local.vhscapture.tapeshelf.recording</string>
+            <key>UTTypeDescription</key><string>Tape Shelf Recording</string>
+            <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>tapeshelf</string></array></dict>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Tape Shelf Recording</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+            <key>LSItemContentTypes</key><array><string>local.vhscapture.tapeshelf.recording</string></array>
+        </dict>
+    </array>
     <key>CFBundleVersion</key><string>26</string>
     <key>CFBundleShortVersionString</key><string>0.23</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>

@@ -245,7 +245,10 @@ extension Screen {
         if value.phase == .paused || value.phase == .interrupted { gate = PlaybackGate() }
         if value.phase == .writing && value.lowSpace && last?.lowSpace != true { attention(true) }
         if last?.lowSpace == true && !value.lowSpace && !watch.alert && !automaticFinish { attention(false) }
-        if let opened { startedIn?(opened.deletingLastPathComponent()) }
+        if let opened {
+            let recording = opened.lastPathComponent == "Capture" ? opened.deletingLastPathComponent() : opened
+            startedIn?(recording.deletingLastPathComponent())
+        }
         if value.phase == .finishing || value.phase == .interrupted || value.phase == .paused { resetEndWatch() }
         if value.stoppedForSpace && last?.stoppedForSpace != true {
             automaticFinish = true
@@ -368,10 +371,17 @@ extension Screen {
         resumeWriter(profile:profile,automatic:automatic)
     }
 
-    func openCapture(_ folder: URL) {
+    func openCapture(_ selection: URL, verified: ArchiveSession? = nil) {
         guard !hasCapture, backgroundWork == nil else { return }
         do {
+            let folder = RecordingFolder.capture(in:selection)
             var item = try ArchiveSession.read(folder)
+            // Reuse renamed files already matched by digest in Archive.
+            // Avoid hashing an entire recording on the main thread.
+            if let verified, verified.finished, item.id == verified.id, item.mediaKey == verified.mediaKey,
+               item.segments.count == verified.segments.count {
+                for i in item.segments.indices { item.segments[i].locatedMaster = verified.segments[i].locatedMaster }
+            }
             acknowledgeFinish()
             // Reflect a moved disk or an incomplete copy immediately. These
             // flags are presentation state only. Never edit the original.
@@ -392,7 +402,7 @@ extension Screen {
             archive = item
             latestCopy = nil
             notice = nil
-        } catch { notice = "Choose a capture folder containing Capture.json. " + error.localizedDescription }
+        } catch { notice = "Choose a recording folder or its Capture folder. " + error.localizedDescription }
     }
 
     func returnToPreview() {
@@ -637,8 +647,12 @@ struct CapturePanel: View {
                "Play the white audio input in mono on the Mac.  ⇧⌘L")
         }
     }
+    private func recording(_ folder: URL) -> URL {
+        folder.lastPathComponent == "Capture" &&
+            (screen.archive == nil || screen.archive?.projectLayout == 1) ? folder.deletingLastPathComponent() : folder
+    }
     private func reveal(_ folder: URL) {
-        NSWorkspace.shared.activateFileViewerSelecting([folder])
+        NSWorkspace.shared.activateFileViewerSelecting([recording(folder)])
     }
 
     @ViewBuilder private func saving(_ p: CaptureProgress) -> some View {
@@ -713,11 +727,11 @@ struct CapturePanel: View {
         HStack {
             if let folder = p.folder {
                 Button { reveal(folder) } label: {
-                    Label(folder.deletingLastPathComponent().lastPathComponent,systemImage:"folder")
+                    Label(recording(folder).deletingLastPathComponent().lastPathComponent,systemImage:"folder")
                         .lineLimit(1).truncationMode(.middle)
-                }.buttonStyle(.plain).help(folder.path)
+                }.buttonStyle(.plain).help(recording(folder).path)
                  .accessibilityLabel("Reveal recording folder")
-                 .accessibilityValue(folder.path)
+                 .accessibilityValue(recording(folder).path)
                 if p.logEntries > 0 {
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent(CaptureLogInfo.filename)])
@@ -825,7 +839,7 @@ struct CapturePanel: View {
             HStack(spacing:8) {
                 if let folder = p.folder {
                     Button { reveal(folder) } label: { Image(systemName:"folder") }
-                        .accessibilityLabel("Show Files").help(folder.path)
+                        .accessibilityLabel("Show Files").help(recording(folder).path)
                     if let recording = screen.archive, recording.finished {
                         Button("Name…") {
                             title = screen.titleOnShelf?(recording.id) ?? recording.title
@@ -847,7 +861,7 @@ struct CapturePanel: View {
                             }
                     } else if screen.archive != nil {
                         Button("Recover…") {
-                            if let root = screen.chooseFolder("Choose where to save a recovered copy",prompt:"Recover",initial:folder.deletingLastPathComponent(),create:true) {
+                            if let root = screen.chooseFolder("Choose where to save a recovered copy",prompt:"Recover",initial:recording(folder).deletingLastPathComponent(),create:true) {
                                 screen.recover(folder,to:root)
                             }
                         }
@@ -912,7 +926,7 @@ struct CapturePanel: View {
                     Spacer(minLength:0)
                     Button {
                         guard commands.active else { return }
-                        if let folder = screen.chooseFolder("Select a recording folder containing Capture.json",prompt:"Open",initial:screen.destination) {
+                        if let folder = screen.chooseFolder("Select a recording folder or its Capture folder",prompt:"Open",initial:screen.destination) {
                             screen.openCapture(folder)
                         }
                     } label: { Image(systemName:"folder") }
@@ -937,6 +951,9 @@ struct ReviewSetup: View {
     @State private var trim = false
     @State private var range = ClipRange()
     private var length: Int { max(1,item.lengthMS) }
+    private var destination: URL {
+        options.destination ?? RecordingFolder.exports(for:folder,portable:item.projectLayout == 1)
+    }
     var body: some View {
         VStack(alignment:.leading,spacing:13) {
             Label("Export a viewing copy",systemImage:"film").font(.title2.bold())
@@ -967,10 +984,10 @@ struct ReviewSetup: View {
             if trim { RangeEditor(duration:length,trim:$range) }
             Divider()
             HStack {
-                Text((options.destination ?? folder).path).lineLimit(2).truncationMode(.middle)
+                Text(destination.path).lineLimit(2).truncationMode(.middle)
                 Spacer()
                 Button("Change…") {
-                    if let root = screen.chooseFolder("Save an MP4 and timing notes",prompt:"Choose",initial:options.destination ?? folder,create:true) {
+                    if let root = screen.chooseFolder("Save an MP4 and timing notes",prompt:"Choose",initial:destination,create:true) {
                         options.destination = root
                     }
                 }
@@ -1092,7 +1109,9 @@ struct CaptureReport: View {
             }
             Divider()
             HStack {
-                Button("Show Files") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                Button("Show Recording Folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([item.projectLayout == 1 ? folder.deletingLastPathComponent() : folder])
+                }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }

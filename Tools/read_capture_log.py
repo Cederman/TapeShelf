@@ -99,7 +99,14 @@ def flatten(row):
 
 def inspect(path, verify=False, frames=False):
     """Read a snapshot of the growing file, using only newline-terminated records."""
-    path = path / LOG if path.is_dir() else path
+    if path.is_dir():
+        # Keep a flat recording authoritative even if it has a Capture subfolder.
+        if not os.path.lexists(path / "Capture.json") and not os.path.lexists(path / LOG):
+            nested = path / "Capture"
+            if nested.is_dir():
+                require(not nested.is_symlink(), "Expected an original Capture folder.")
+                path = nested
+        path = path / LOG
     manifest_path = path.with_name("Capture.json")
     manifest = parsed(bounded(manifest_path, 32)) if manifest_path.exists() else {}
     info = manifest.get("captureLog", {})
@@ -183,7 +190,7 @@ def inspect(path, verify=False, frames=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("path", type=Path, help="Capture folder or CaptureLog.jsonl")
+    parser.add_argument("path", type=Path, help="Recording folder, Capture folder or CaptureLog.jsonl")
     parser.add_argument("--verify", action="store_true", help="Require a matching sealed Capture.json")
     parser.add_argument("--check-frames", action="store_true", help="Also verify references against original part CSV files")
     formats = parser.add_mutually_exclusive_group()

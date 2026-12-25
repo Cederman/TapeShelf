@@ -167,6 +167,7 @@ struct PaperChoices<Item: Hashable & RawRepresentable>: View where Item.RawValue
     let options: [Item]
     @Binding var selection: Item
     var shortcuts = false
+    @Environment(\.studio) private var studio
     @FocusState private var focused: Item?
     @State private var hovering: Item?
     @Environment(\.readingStyle) private var style
@@ -185,7 +186,7 @@ struct PaperChoices<Item: Hashable & RawRepresentable>: View where Item.RawValue
         return Button {
             guard commands.active else { return }
             if focused != nil { focused = item }
-            if !selected { selection = item }
+            if selection != item { selection = item }
         } label: {
             Text(item.rawValue)
                 .font(style.label.weight(.semibold))
@@ -209,7 +210,7 @@ struct PaperChoices<Item: Hashable & RawRepresentable>: View where Item.RawValue
         .onHover { inside in
             if inside { hovering = item } else if hovering == item { hovering = nil }
         }
-        .keyboardShortcut(key)
+        .keyboardShortcut(studio == nil ? key : nil)
         .focusable(true).focused($focused,equals:item)
         .tapeFocus(focused == item)
         .accessibilityAddTraits(selected ? .isSelected : [])

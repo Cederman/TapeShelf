@@ -71,6 +71,8 @@ enum CatalogTests {
         shelf.focused = session.id
         shelf = try store.commit(shelf)
         let saved = try store.load()
+        let savedIndex = try store.load(projects:false)
+        precondition(savedIndex.tapes[idx].takes[loc.1].moments.isEmpty)
         precondition(saved == shelf && saved.tapes[idx].takes[loc.1].moments.first?.frame == 1)
         precondition(saved.visible(search:"ögonblick",states:found.entries).map(\.id) == [session.tapeID])
         precondition(saved.visible(filter:.undated,states:found.entries).allSatisfy { $0.id != session.tapeID })
@@ -128,7 +130,7 @@ enum CatalogTests {
         } catch { }
         shelf = try store.commit(shelf)
         let prior: FamilyCatalog = try LocalStore.load(store.backup)
-        precondition(prior == saved)
+        precondition(prior == savedIndex)
         do { _ = try store.commit(saved); fatalError("Lost edits to a stale save.") } catch { }
         let current = try store.load()
         precondition(current == shelf)
@@ -144,7 +146,7 @@ enum CatalogTests {
         let repaired = try store.load()
         let preserved = try Data(contentsOf:rescue)
         let previous = try store.previous()
-        precondition(repaired.tapes == saved.tapes && repaired.revision != saved.revision && preserved == broken && previous == saved)
+        precondition(repaired.tapes == saved.tapes && repaired.revision != saved.revision && preserved == broken && previous == savedIndex)
         print("PASS restore only an unreadable catalog, preserve the damaged file and backup, reject stale restore.")
         for date in ["0000","1989-13","1989-02-29","not a date","1993-9"] {
             do { try TapeLabel(name:"Familj",filmed:date).validate(); fatalError("Bad date") } catch { }

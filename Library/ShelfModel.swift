@@ -35,34 +35,42 @@ import Combine
     private var listeners = Set<AnyCancellable>()
     private var pending = [(URL,URL?,Bool)]()
     private var locations = [URL]()
+    private var documents = [(file:URL, locating:TakeLink?)]()
+    // A Finder copy or a project with missing media is its own review
+    // context, even when its recording ID is already on this shelf.
+    @Published private(set) var alternate: OpenedProject? { didSet { cachedNotes = nil } }
     private var afterShelfWrites: (() -> Void)?
     private var saveFailed = false
     // An idle interface alone doesn't mean the last recording is filed.
     var archiveSaved: Bool {
-        booted && !saveFailed && !busy && pending.isEmpty && locations.isEmpty &&
+        booted && !saveFailed && !busy && pending.isEmpty && documents.isEmpty && locations.isEmpty &&
             afterShelfWrites == nil && previousIndex == nil
     }
     private let store: CatalogStore
     let screen: Screen
     let movies: URL
     var live: () -> Void = {}
-    var current: TapeCard? { index.tapes.first { $0.id == index.selected } }
+    var current: TapeCard? { alternate?.card ?? index.tapes.first { $0.id == index.selected } }
     var take: TakeLink? {
         current?.takes.first { $0.id == index.focused } ?? current?.takes.first
     }
-    var ready: ShelfEntry? { take.flatMap { entries[$0.id] } }
+    func entry(for clip: TakeLink) -> ShelfEntry? {
+        if let alternate, alternate.take.path == clip.path && alternate.take.id == clip.id { return alternate.entry }
+        return entries[clip.id]
+    }
+    var ready: ShelfEntry? { take.flatMap(entry) }
     // Both the inspector and retained AppKit shortcuts ask for the same
     // sorted snapshot. A bookmark edit or a file rescan invalidates it.
     private var cachedNotes: [RibbonNote]?
     var reviewNotes: [RibbonNote] {
         if let cachedNotes { return cachedNotes }
         guard let clip = take else { return [] }
-        let notes = RibbonNote.list(clip,entries[clip.id]?.session)
+        let notes = RibbonNote.list(clip,ready?.session)
         cachedNotes = notes
         return notes
     }
     func footprint(for tape: TapeCard) -> RecordingFootprint {
-        RecordingFootprint.total(tape.takes.map { entries[$0.id]?.footprint })
+        RecordingFootprint.total(tape.takes.map { entry(for:$0)?.footprint })
     }
     private var cachedResults: ShelfResults?
     private var cachedSummary: ArchiveSummary?
@@ -128,6 +136,11 @@ import Combine
             pending.removeFirst()
             receive(action.0,copy:action.1,open:action.2)
         }
+        if !busy, !documents.isEmpty {
+            let request = documents.removeFirst()
+            if booted { openProject(request.file,locating:request.locating) }
+            else { documents.removeAll() }
+        }
         if !busy, let finished = afterShelfWrites {
             afterShelfWrites = nil
             finishForQuit(finished)
@@ -154,7 +167,7 @@ import Combine
                 }
                 // A just-finished take can arrive while the final layout
                 // is being saved. Let it merge before replying to Quit.
-                if !pending.isEmpty || !locations.isEmpty {
+                if !pending.isEmpty || !locations.isEmpty || !documents.isEmpty {
                     afterShelfWrites = completion
                     settle()
                 } else { completion() }
@@ -211,9 +224,73 @@ import Combine
         NSWorkspace.shared.activateFileViewerSelecting([store.index])
     }
 
+    func openProject(_ file: URL, locating item: TakeLink? = nil) {
+        guard !transferring, !screen.archiveWindow else {
+            notice = "Finish the recording before opening a project."
+            return
+        }
+        if busy { documents.append((file,item)); return }
+        guard booted else { documents.append((file,item)); boot(); return }
+        guard reviewDraft.desk.saveName(self) else { return }
+        player.pause()
+        reviewDraft.desk.cancelIfNeeded()
+        let db = store, snapshot = index
+        checking = true
+        progress = "Checking the recording…"
+        screen.backgroundWork = "Opening a recording in Archive…"
+        screen.libraryExport = true
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = Result {
+                var next = snapshot
+                var document = file
+                if var item {
+                    item.path = RecordingFolder.capture(in:file).standardizedFileURL.path
+                    try item.loadProject()
+                    guard let resolved = item.document else { throw ArchiveError("Choose the folder with the matching project.") }
+                    document = resolved
+                }
+                let opened = try CatalogStore.openProject(document,in:&next,locate:item != nil) { [weak self] message in
+                    DispatchQueue.main.async { [weak self] in self?.progress = message }
+                }
+                if opened.location == .archive { next = try db.commit(next) }
+                return (opened,next)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.screen.libraryExport = false
+                self.screen.backgroundWork = nil
+                self.checking = false
+                self.progress = nil
+                defer { self.settle() }
+                switch result {
+                case let .failure(error): self.notice = error.localizedDescription
+                case let .success((opened,next)):
+                    self.player.clear()
+                    self.latest = nil
+                    self.picks = []
+                    self.search = ""
+                    self.filter = .all
+                    self.notice = opened.notice
+                    if opened.location == .archive {
+                        self.alternate = nil
+                        self.index = next
+                        self.entries[opened.take.id] = opened.entry
+                    } else { self.alternate = opened }
+                    self.inReview = true
+                    self.bindPlayer()
+                    self.reviewDraft.desk.page = .chapters
+                }
+            }
+        }
+    }
+
     func receive(_ folder: URL, copy: URL? = nil, open: Bool = false) {
         if busy { pending.append((folder,copy,open)); return }
-        refresh(specific:[folder],copy:copy,open:open)
+        let source = RecordingFolder.capture(in:folder)
+        if open, source != folder, let project = try? FileManager.default.contentsOfDirectory(at:folder,
+                includingPropertiesForKeys:nil,options:[.skipsHiddenFiles]).filter({ $0.pathExtension.lowercased() == "tapeshelf" }),
+           project.count == 1 { openProject(project[0]); return }
+        refresh(specific:[source],copy:copy,open:open)
     }
 
     func refresh(fromDisk: Bool = false, specific: [URL] = [], copy: URL? = nil, open: Bool = false, addRoot: URL? = nil) {
@@ -240,7 +317,7 @@ import Combine
                         refreshed.catalog.focused = item.id
                     }
                     if let copy, mapped.path == url.standardizedFileURL.path, CatalogStore.playbackLog(copy,for:item) != nil {
-                        try refreshed.catalog.edit(item.id) { $0.viewingCopy = copy.path }
+                        try refreshed.catalog.edit(item.id) { $0.rememberCopy(copy) }
                         refreshed.entries[item.id]?.copy = copy
                         refreshed.entries[item.id]?.viewingCopyBytes = RecordingFootprint.viewingCopyBytes(copy)
                     }
@@ -268,6 +345,7 @@ import Combine
                     self.index = data.catalog
                     self.entries = data.entries
                     self.notice = data.notes.isEmpty ? nil : data.notes.prefix(2).joined(separator:" ")
+                    if open && self.alternate != nil { self.back() }
                     if open, let url = specific.first,
                        self.take?.folder.standardizedFileURL.path == url.standardizedFileURL.path {
                         self.search = ""
@@ -305,8 +383,24 @@ import Combine
         } catch { notice = error.localizedDescription; return false }
     }
 
+    @discardableResult
+    func changeRecording(_ id: UUID, _ update: (inout TakeLink) throws -> Void) -> Bool {
+        guard var opened = alternate else { return change { try $0.edit(id,update) } }
+        guard opened.take.id == id, opened.location == .copy, !fileBusy else {
+            notice = "Locate the recording before making changes."
+            return false
+        }
+        do {
+            try update(&opened.take)
+            try opened.take.saveProject()
+            alternate = opened
+            return true
+        } catch { notice = error.localizedDescription; return false }
+    }
+
     func select(_ tape: TapeCard, take id: UUID? = nil, show: Bool = true) {
-        guard !busy else { return }
+        guard alternate == nil else { return }
+        guard !busy, reviewDraft.desk.saveName(self) else { return }
         if index.selected != tape.id && !picks.isEmpty { picks = [] }
         let requested = id ?? index.focused
         let target = tape.takes.contains(where:{ $0.id == requested }) ? requested : tape.takes.first?.id
@@ -334,10 +428,12 @@ import Combine
     }
 
     func back() {
+        guard reviewDraft.desk.saveName(self) else { return }
         reviewDraft.desk.cancelIfNeeded()
         reviewDraft = ReviewDraft()
         player.clear()
         inReview = false
+        if alternate != nil { alternate = nil; notice = nil }
     }
 
     func associate(_ id: UUID, with tape: UUID?) {
@@ -348,7 +444,7 @@ import Combine
 
     func importFolder(collection: Bool) {
         guard !fileBusy else { return }
-        if let folder = screen.chooseFolder(collection ? "Choose the folder that holds your recording folders. Tape Shelf checks one level down." : "Choose the folder containing Capture.json",
+        if let folder = screen.chooseFolder(collection ? "Choose the folder that holds your recording folders. Tape Shelf checks one level down." : "Choose a recording folder, including its project and Capture folder.",
                                             prompt:collection ? "Add Location" : "Add Recording",initial:movies) {
             if collection { refresh(addRoot:folder) }
             else { receive(folder,open:true) }
@@ -359,11 +455,13 @@ import Combine
         guard !fileBusy else { return }
         guard let folder = screen.chooseFolder("Choose the recording folder. Tape Shelf will check that the files match this entry.",
                                                prompt:"Check Folder",initial:movies) else { return }
-        check(item,at:folder)
+        if item.portable && item.key != nil { openProject(folder,locating:item) }
+        else { check(item,at:folder) }
     }
 
     func check(_ item: TakeLink, at folder: URL) {
         guard !fileBusy else { return }
+        if alternate != nil, let file = item.document { openProject(file); return }
         checking = true
         progress = "Checking the selected folder…"
         screen.backgroundWork = "Checking files in Archive…"
@@ -401,7 +499,7 @@ import Combine
     func restore(_ item: TakeLink) {
         guard !fileBusy else { return }
         player.pause()
-        screen.openCapture(item.folder)
+        screen.openCapture(item.folder,verified:entry(for:item)?.session)
         live()
     }
 
@@ -410,25 +508,71 @@ import Combine
         do {
             let held = player.link == take.id && player.holds.contains(time/40*40)
             let item = try SavedMoment(name:name,at:time,in:session,folder:take.folder,heldPicture:held)
-            change { catalog in try catalog.edit(take.id) { $0.moments.append(item) } }
+            changeRecording(take.id) { $0.moments.append(item) }
         } catch { notice = error.localizedDescription }
     }
 
     func options(for ordered: [TakeLink], useEdits: Bool) -> [MovieSelection] {
         ordered.compactMap { clip in
-            guard let entry = entries[clip.id],entry.state.canReview,let source = entry.session else { return nil }
+            guard let entry = entry(for:clip),entry.state.canReview,let source = entry.session else { return nil }
             return MovieSelection(clip.folder,session:source,range:useEdits ? clip.trim : ClipRange())
         }
     }
     func makeMovie(_ requests: [MovieSelection], options: ReviewOptions) {
-        guard !fileBusy, !screen.archiveWindow, !requests.isEmpty else {
+        export(ids:Set(requests.map(\.id)),lossless:false) { job,status in
+            try job.export(selections:requests,options:options,status:status)
+        } saved: { [weak self] movie in
+            guard let self, requests.count == 1, let request = requests.first,
+                  !request.range.trimmed, request.cuts.isEmpty, request.chapters.isEmpty,
+                  options.gaps == .maintain else { return }
+            if self.alternate?.take.folder == request.folder {
+                if self.changeRecording(request.id,{ $0.rememberCopy(movie) }) {
+                    self.alternate?.entry.copy = movie
+                    self.alternate?.entry.viewingCopyBytes = RecordingFootprint.viewingCopyBytes(movie)
+                    self.bindPlayer()
+                }
+            } else { self.receive(request.folder,copy:movie) }
+        }
+    }
+
+    func makeMKV(_ request: MKVExport, replacing prior: MKVExport.Existing?) {
+        guard take?.folder == request.folder, take?.key == request.key, ready?.state.canReview == true else {
+            notice = "Open the verified recording before exporting."
+            return
+        }
+        export(ids:[request.id],lossless:true) { job,status in
+            try job.exportMKV(request,replacing:prior,status:status)
+        } saved: { [weak self] _ in
+            guard let self else { return }
+            if let project = request.project {
+                // Both files are already on disk. Update only the matching
+                // in-memory copy, even if the user left review during export.
+                if self.alternate?.take.folder == request.folder {
+                    self.alternate?.take.attach(project.saved)
+                } else if let (i,j) = self.index.positions(request.id),
+                          self.index.tapes[i].takes[j].folder == request.folder {
+                    self.index.tapes[i].takes[j].attach(project.saved)
+                }
+            } else {
+                self.change { book in
+                    try book.edit(request.id) { $0.lastExport = RecordingProject.Export(chapters:request.markers) }
+                }
+            }
+        }
+    }
+
+    private func export(ids: Set<UUID>, lossless: Bool,
+                        work: @escaping @Sendable (ReviewJob, @escaping @Sendable (String) -> Void) throws -> URL,
+                        saved: @escaping (URL) -> Void) {
+        guard !fileBusy, !screen.archiveWindow, !ids.isEmpty else {
             notice = "Finish setting up the recording or wait for the current file task to finish."
             return
         }
         player.pause()
         reviewDraft.desk.cancelIfNeeded()
         let job = ReviewJob()
-        exportClips = Set(requests.map(\.id))
+        if lossless { job.update(.prepare,0,0,"Preparing MKV",lossless:true) }
+        exportClips = ids
         screen.libraryExport = true
         screen.backgroundWork = "Making a movie in Archive…"
         screen.exportJob = job
@@ -437,7 +581,7 @@ import Combine
         notice = nil
         DispatchQueue.global(qos:.utility).async { [weak self] in
             let result = Result {
-                try job.export(selections:requests,options:options) { [weak self] text in
+                try work(job) { [weak self] text in
                     DispatchQueue.main.async { [weak self] in self?.progress = text }
                 }
             }
@@ -451,11 +595,7 @@ import Combine
                 switch result {
                 case let .success(movie):
                     self.latest = movie
-                    if requests.count == 1, let request = requests.first,
-                       !request.range.trimmed, request.cuts.isEmpty, request.chapters.isEmpty,
-                       options.gaps == .maintain {
-                        self.receive(request.folder,copy:movie)
-                    }
+                    saved(movie)
                 case let .failure(error): self.notice = error.localizedDescription
                 }
                 self.settle()

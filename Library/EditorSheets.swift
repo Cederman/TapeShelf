@@ -79,7 +79,7 @@ struct LocationSheet: View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.frame(height:137)
-            Text("Shelf.json contains local notes, clip order, locations and edits. Back it up with the recording folders.")
+            Text("Back up Shelf.json for tape labels, clip order, locations and older edits. New recordings keep notes and edits in their .tapeshelf project.")
                 .fixedSize(horizontal:false,vertical:true).foregroundStyle(Sleeve.muted)
             HStack {
                 Button("Show Shelf File") { NSWorkspace.shared.activateFileViewerSelecting([CatalogStore.personal.index]) }.disabled(model.index.tapes.isEmpty)
@@ -234,10 +234,58 @@ struct MovieSheet: View {
         }.padding(22).frame(width:500).background(Paper.base).foregroundStyle(Sleeve.ink)
         .onAppear {
             ranks = choice.sources
-            options.destination = choice.sources.count == 1 ? choice.sources.first?.folder : model.movies
+            options.destination = choice.sources.count == 1 ? choice.sources.first?.exports : model.movies
             options.shape = model.screen.wide ? .wide : .standard
             edits = !choice.full
             selection = choice.highlight ?? (choice.full ? ClipRange() : choice.sources.first?.trim ?? ClipRange())
+        }
+    }
+}
+
+struct ProjectNotes: View {
+    @ObservedObject var model: ShelfModel
+    let clip: TakeLink
+    let notes: String
+    @State private var draft = ""
+    @State private var editing = false
+    @State private var problem: String?
+    @FocusState private var focused: Bool
+    @Environment(\.readingStyle) private var style
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Text("Recording notes").font(style.title).tapeHeading()
+                Spacer()
+                Button(notes.isEmpty ? "Add…" : "Edit…") {
+                    draft = notes
+                    problem = nil
+                    editing = true
+                }
+                .buttonStyle(PaperKey(compact:true))
+                .disabled(model.fileBusy || model.ready?.state.canReview != true)
+                .accessibilityLabel("Edit recording notes")
+            }
+            if !notes.isEmpty {
+                Text(notes).font(style.label).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+            }
+        }
+        .sheet(isPresented:$editing) {
+            VStack(alignment:.leading,spacing:12) {
+                Text("Recording notes").font(style.pageTitle).tapeHeading()
+                Text("These notes stay in the project when you export a movie.").font(style.label)
+                TextEditor(text:$draft).font(style.body).focused($focused)
+                    .accessibilityLabel("Recording notes").frame(height:150)
+                if let problem { Text(problem).foregroundStyle(Enamel.gold) }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+                    Button("Save Notes") {
+                        if model.changeRecording(clip.id,{ $0.project?.notes = draft }) { editing = false }
+                        else { problem = model.notice }
+                    }.keyboardShortcut(.defaultAction).disabled(draft.count > 32_000)
+                }
+            }.padding(20).frame(width:460).onAppear { focused = true }
         }
     }
 }

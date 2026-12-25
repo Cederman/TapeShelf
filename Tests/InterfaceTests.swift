@@ -11,7 +11,7 @@ import SwiftUI
         let rect = NSRect(x:0,y:0,width:width,height:height)
         let win = NSWindow(contentRect:rect,styleMask:[.borderless],backing:.buffered,defer:false)
         win.isReleasedWhenClosed = false
-        defer { win.close() }
+        defer { win.contentView = nil; win.close() }
         win.appearance = NSAppearance(named:enhanced ? .accessibilityHighContrastDarkAqua : .darkAqua)
         let host = NSHostingView(rootView:view.tapeAppearance(ReadingStyle(large:enhanced,strong:enhanced)).frame(width:width,height:height)
             .dynamicTypeSize(enhanced ? .xxxLarge : .large)
@@ -262,8 +262,36 @@ import SwiftUI
         let screen = Screen()
         let model = ShelfModel(screen:screen,store:CatalogStore(directory:root),movies:root)
         let state = StudioState(library:model)
+        let bar = NSMenu(), app = NSMenu()
+        let commands = StudioMenu(state)
+        commands.install(in:bar,application:app,name:"Tape Shelf")
+        let hide = app.item(withTitle:"Hide Tape Shelf")
+        precondition(hide?.target === NSApp && hide?.action == #selector(NSApplication.hide(_:)) &&
+                     hide?.keyEquivalent == "h" && hide?.keyEquivalentModifierMask == .command)
+        let undo = bar.item(withTitle:"Edit")?.submenu?.item(withTitle:"Undo")
+        precondition(undo?.target === commands && undo?.keyEquivalent == "z" && undo?.keyEquivalentModifierMask == .command)
+        let tools = bar.item(withTitle:"Archive")!.submenu!.items
+        precondition(tools.map(\.keyEquivalent) == ["1","2","3"] &&
+                     tools.allSatisfy { $0.keyEquivalentModifierMask == [.option,.command] })
         let live = StudioCommands(state,page:.live)
         let archive = StudioCommands(state,page:.archive)
+        InterfaceLab.populate(model,root:root)
+        commands.selectTool(tools[2])
+        precondition(model.index.style == .shelf)
+        precondition(state.select(.archive))
+        commands.selectTool(tools[2])
+        precondition(model.index.style == .list && tools[2].title == "Catalog")
+        model.select(model.index.tapes[0])
+        commands.selectTool(tools[2])
+        precondition(model.reviewDraft.desk.page == .chapters && tools[2].title == "Chapters")
+        model.reviewDraft.changing = true
+        commands.selectTool(tools[0])
+        precondition(model.reviewDraft.desk.page == .chapters)
+        model.reviewDraft.changing = false
+        commands.selectTool(tools[0])
+        precondition(model.reviewDraft.desk.page == .notes)
+        precondition(state.select(.live))
+        print("PASS Hide, Undo and Archive menu shortcuts follow the current tool and protect an open range.")
         var records = 0, edits = 0
         let record = live { records += 1 }
         let edit = archive { edits += 1 }

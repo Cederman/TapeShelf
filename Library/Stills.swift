@@ -149,7 +149,7 @@ enum StillSource: @unchecked Sendable {
     @Published private(set) var recent: URL?
     @Published private(set) var folder: URL?
     func askEachTime() { folder = nil }
-    func save(_ source: StillSource, name: String, ask: Bool = false) {
+    func save(_ source: StillSource, name: String, ask: Bool = false, initial: URL? = nil) {
         guard !busy, let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
         phase = .preparing
         recent = nil
@@ -174,7 +174,7 @@ enum StillSource: @unchecked Sendable {
                     panel.allowedContentTypes = [.png]
                     panel.canCreateDirectories = true
                     panel.nameFieldStringValue = name
-                    panel.directoryURL = folder ?? FileManager.default.urls(for:.picturesDirectory,in:.userDomainMask).first
+                    panel.directoryURL = folder ?? initial ?? FileManager.default.urls(for:.picturesDirectory,in:.userDomainMask).first
                     let check = NSButton(checkboxWithTitle:"Save more stills in this folder until I quit",target:nil,action:nil)
                     check.state = folder == nil ? .off : .on
                     let thumb = NSImageView()

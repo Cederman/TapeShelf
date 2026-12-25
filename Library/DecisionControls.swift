@@ -8,11 +8,12 @@ struct FindingPicker<Item: Identifiable>: View where Item.ID == String {
     let selected: Item
     var description: (Item) -> String
     var choose: (Item) -> Void
+    var step: (Int) -> Void
     @Environment(\.readingStyle) private var style
     var body: some View {
         let i = list.firstIndex(where:{ $0.id == selected.id }) ?? 0
         HStack(spacing:6) {
-            Button { if commands.active, i > 0 { choose(list[i-1]) } } label: { Image(systemName:"chevron.left").frame(width:12) }
+            Button(action:commands { step(-1) }) { Image(systemName:"chevron.left").frame(width:12) }
                 .keyboardShortcut(.leftArrow,modifiers:[.option,.command])
                 .disabled(i == 0).accessibilityLabel("Previous "+noun).help("Previous "+noun+"  ⌥⌘←")
             Menu {
@@ -35,7 +36,7 @@ struct FindingPicker<Item: Identifiable>: View where Item.ID == String {
                     .contentShape(Rectangle())
             }.menuIndicator(.hidden).menuStyle(.borderlessButton)
                 .accessibilityLabel("Choose "+noun).accessibilityValue("\(i+1) of \(list.count), "+description(selected))
-            Button { if commands.active, i+1 < list.count { choose(list[i+1]) } } label: { Image(systemName:"chevron.right").frame(width:12) }
+            Button(action:commands { step(1) }) { Image(systemName:"chevron.right").frame(width:12) }
                 .keyboardShortcut(.rightArrow,modifiers:[.option,.command])
                 .disabled(i+1 >= list.count).accessibilityLabel("Next "+noun).help("Next "+noun+"  ⌥⌘→")
         }.buttonStyle(DeckButton(compact:true))
@@ -74,9 +75,7 @@ struct EvidencePair: View {
     }
     private func still(_ name: String,at ms: Int) -> some View {
         let valid = (0..<clip.duration).contains(ms)
-        let tile = !valid ? nil : desk.fixture ?
-            desk.film.min { abs($0.atMS-ms) < abs($1.atMS-ms) } :
-            desk.pair.last { $0.atMS <= ms && ms-$0.atMS < 40 }
+        let tile = valid ? desk.comparisonFrame(at:ms) : nil
         return Button {
             model.player.pause()
             model.player.seek(ms)
@@ -137,22 +136,17 @@ struct EditFooter: View {
         let receipt = latest?.page == desk.page ? latest : nil
         HStack(spacing:6) {
             VStack(alignment:.leading,spacing:3) {
-                if desk.page == .gaps {
-                    Text(Spoken.count(plan.removals.count,"cut") + " · " + Paper.clock(omitted,precise:true) + " omitted")
-                        .accessibilityLabel(Spoken.count(plan.removals.count,"cut") + ", " + Spoken.time(omitted,precise:true) + " omitted")
-                        .font(style.note.monospacedDigit()).foregroundStyle(Enamel.muted)
-                } else {
-                    Text(receipt?.title ?? (Spoken.count(plan.chapters.count,"chapter") + " saved"))
-                        .font(style.note).foregroundStyle(Enamel.muted)
-                }
+                Text(Spoken.count(plan.removals.count,"cut") + " · " + Paper.clock(omitted,precise:true) + " omitted")
+                    .accessibilityLabel(Spoken.count(plan.removals.count,"cut") + ", " + Spoken.time(omitted,precise:true) + " omitted")
+                    .font(style.note.monospacedDigit()).foregroundStyle(Enamel.muted)
                 HStack(spacing:5) {
-                    Text("Export").font(style.label.weight(.medium)).foregroundStyle(Enamel.muted)
+                    Text("MP4").font(style.label.weight(.medium)).foregroundStyle(Enamel.muted)
                         .accessibilityHidden(true)
                     Text(Paper.clock(kept)).font(style.title.monospacedDigit())
                         .contentTransition(reduced ? .identity : .numericText(value:Double(kept)))
                         .animation(reduced ? nil : TapeMotion.settle,value:kept)
                         .accessibilityLabel("Estimated export length "+Spoken.time(kept,precise:true))
-                    Image(systemName:desk.page == .chapters ? "flag.fill" : "checkmark.circle.fill")
+                    Image(systemName:"checkmark.circle.fill")
                         .font(style.note.weight(.semibold)).foregroundStyle(Enamel.mint)
                         .symbolEffect(.bounce,value:reduced ? nil : receipt?.id)
                         .opacity(receipt == nil ? 0 : 1)
@@ -168,6 +162,6 @@ struct EditFooter: View {
                 .disabled(!desk.canUndo(clip) || (model.fileBusy && !desk.fixture))
                 .help("Undo last trim or chapter change  ⌘Z")
         }
-        .help("Review export applies your cuts to the full recording. To export your saved In and Out range, use Tape.")
+        .help("A reviewed MP4 applies your cuts to the full recording. To export your saved In and Out range, use Tape.")
     }
 }

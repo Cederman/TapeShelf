@@ -75,6 +75,21 @@ assert len(events) + len(samples) == summary["entries"] and events[-1]["kind"] =
 print("PASS checked manifest, 50 CSV readings, 51 exact sample and mark references, 2–48 s range and later scene.")
 
 with tempfile.TemporaryDirectory(dir=".build") as root:
+    recording = Path(root) / "VHS sample"
+    capture = recording / "Capture"
+    shutil.copytree(fixture, capture)
+    assert json.loads(read(recording, "--verify", "--check-frames")) == summary
+    assert read(recording, "--csv") == read(capture, "--csv")
+    assert read(recording, "--events") == read(capture, "--events")
+    (recording / "Capture.json").write_text("{}")
+    assert "No sealed" in read(recording, "--verify", succeeds=False)
+    linked = Path(root) / "linked"
+    linked.mkdir()
+    (linked / "Capture").symlink_to(capture.resolve(), target_is_directory=True)
+    read(linked, "--verify", succeeds=False)
+print("PASS portable and flat recording folders, CSV, events, frame references and linked folder refusal.")
+
+with tempfile.TemporaryDirectory(dir=".build") as root:
     copy = Path(root) / "copy"
     shutil.copytree(fixture, copy)
     log = copy / "CaptureLog.jsonl"

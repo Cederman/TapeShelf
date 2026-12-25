@@ -12,7 +12,10 @@ struct DeskHeader: View {
     @Environment(\.readingStyle) private var style
     @State private var showStorage = false
 
-    private var name: String { model.current?.label.name ?? "Tape" }
+    private var name: String {
+        let title = model.current?.label.name ?? "Tape"
+        return model.alternate?.location == .copy ? "Copy · " + title : title
+    }
     private var storageRate: Int64? {
         guard let entry = model.ready, let footprint = entry.footprint, footprint.complete,
               let bytes = footprint.bytes, let ms = entry.session?.verifiedMS, ms > 0 else { return nil }
@@ -23,7 +26,7 @@ struct DeskHeader: View {
           (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true))
     }
     private func export(reviewed: Bool) {
-        guard let clip = model.take, !disabled else { return }
+        guard desk.saveName(model), let clip = model.take, !disabled else { return }
         model.player.pause()
         draft.movie = MovieChoices(sources:[clip],reviewed:reviewed)
     }
@@ -83,8 +86,8 @@ struct DeskHeader: View {
             PaperChoices(name:"Review tools",options:ReviewPage.allCases,selection:$desk.page,shortcuts:true)
                 .fixedSize(horizontal:true,vertical:false).disabled(model.take == nil || draft.changing)
             Menu {
-                Button("Edit Tape Label…",action:commands(label)).keyboardShortcut("i",modifiers:.command).disabled(model.busy)
-                Button("Capture Again…") { model.capture(again:true) }.disabled(model.fileBusy)
+                Button("Edit Tape Label…",action:commands(label)).keyboardShortcut("i",modifiers:.command).disabled(model.busy || model.alternate != nil)
+                Button("Capture Again…") { model.capture(again:true) }.disabled(model.fileBusy || model.alternate != nil)
                 if standalone { Button("Show Viewfinder") { model.live() } }
                 Divider()
                 if let clip = model.take {
@@ -94,16 +97,17 @@ struct DeskHeader: View {
                         model.player.pause()
                         draft.movie = MovieChoices(sources:[clip],full:true,forReview:true)
                     }.disabled(disabled || desk.fixture)
-                    Button("Show Original Files") { NSWorkspace.shared.activateFileViewerSelecting([clip.folder]) }
-                        .disabled(model.ready?.state == .missing || desk.fixture)
+                    Button("Show Recording Folder") { NSWorkspace.shared.activateFileViewerSelecting([clip.recordingFolder]) }
+                        .disabled((model.ready?.state == .missing && model.alternate == nil) || desk.fixture)
+                    Button("Locate Recording…") { model.locate(clip) }.disabled(model.fileBusy || desk.fixture)
                 }
             } label: { Image(systemName:"ellipsis.circle").font(.title3).frame(width:24,height:28) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("More tape actions").help("Edit label, capture again or export a range")
+                .accessibilityLabel("More tape actions").help("Show Recording Folder, locate a recording or export a range")
             Button {
                 guard commands.active else { return }
                 export(reviewed:desk.fixture || desk.page != .notes || model.take?.edits.custom == true)
-            } label: { Label("Export…",systemImage:"square.and.arrow.up") }
+            } label: { Label(desk.page == .chapters ? "MP4…" : "Export…",systemImage:"square.and.arrow.up") }
                 .buttonStyle(DeckButton(finish:.primary,compact:true))
                 .accessibilityLabel("Review MP4 export").keyboardShortcut("e",modifiers:.command)
                 .disabled(disabled).help("Check the movie before saving  ⌘E")

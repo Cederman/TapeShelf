@@ -119,7 +119,7 @@ struct ReviewedMovieSheet: View {
     }
 
     private var settings: some View {
-        let destination = options.destination ?? model.movies
+        let destination = options.destination ?? (clip.portable ? clip.exports : model.movies)
         return VStack(alignment:.leading,spacing:9) {
             HStack(spacing:8) {
                 Image(systemName:"folder").foregroundStyle(Enamel.mint)
@@ -196,7 +196,7 @@ struct ReviewedMovieSheet: View {
         }
         .padding(20).frame(width:530).background(Enamel.face).foregroundStyle(Enamel.type)
         .onAppear {
-            options.destination = model.movies
+            options.destination = clip.portable ? clip.exports : model.movies
             options.shape = model.screen.wide ? .wide : .standard
         }
     }

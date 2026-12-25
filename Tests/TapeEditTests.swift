@@ -3,6 +3,26 @@ import Foundation
 
 enum TapeEditTests {
     static func run() throws {
+        var longTape = TapeEdits()
+        let scenes = (1...539).map { TapeChapter(atMS:$0*20_000,kind:.scene,strength:0.91,detail:"Test scene") }
+        let manual = ApprovedChapter(atMS:40_000,title:"Åsa öppnar dörren")
+        try longTape.approve(manual)
+        longTape.addScenes(scenes.reversed())
+        precondition(longTape.chapters.count == 539 && longTape.chapters[1].id == manual.id)
+        var moved = longTape.chapters[1]
+        moved.atMS += 400
+        try longTape.approve(moved)
+        longTape.dismissed.insert(longTape.chapters.remove(at:3).suggestedMS!)
+        let saved = try JSONEncoder().encode(longTape)
+        var rescanned = try JSONDecoder().decode(TapeEdits.self,from:saved)
+        rescanned.addScenes(scenes)
+        precondition(rescanned == longTape && rescanned.chapters[1] == moved)
+        let duration = 10_800_000
+        try rescanned.checked(duration:duration)
+        let snapshot = try MKVMarker.snapshot(rescanned.chapters,origin:0,end:duration)
+        precondition(snapshot.count == 539 && snapshot[2].startMS == 40_400 && snapshot[2].title == manual.title)
+        precondition((try? MovieChapter.mapped(rescanned.chapters,duration:duration)) == nil)
+        print("PASS 3 h of chapter positions, manual name, move and removal across save and rescan. MP4 retains its chapter limit.")
         let span = 180_034
         let observations = [
             TapeSample(startMS:0,endMS:20_000,kind:.idle),

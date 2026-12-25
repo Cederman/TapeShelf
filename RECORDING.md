@@ -2,7 +2,7 @@
 
 [Supported hardware and inputs](HARDWARE.md) · [Player setup](PLAYBACK.md) · [Review and edit](SMART-TRIM.md)
 
-**Open Tape Shelf · Viewfinder**. The picture and sound can stay on between tapes. **Preview only** means nothing is being saved. Closing the idle window minimizes it. Click its Dock icon or use **Window → Show Viewfinder** (⌘1). **Window → Keep Tape Shelf in Front** keeps it above other windows. A Mac reboot or explicit Quit ends the app.
+**Open Tape Shelf · Viewfinder**. The picture and sound can stay on between tapes. **Preview only** means nothing is being saved. **⌘H** hides Tape Shelf. Closing the idle window minimizes it. Click its Dock icon or use **Window → Show Viewfinder** (⌘1). **Window → Keep Tape Shelf in Front** keeps it above other windows. A Mac reboot or explicit Quit ends the app.
 
 ## Read the viewfinder
 
@@ -90,7 +90,11 @@ Operating the player alone does not pause the Mac. It may keep saving a frozen s
 3. Click **Name…** once the checks finish or edit the tape later in **Archive** (⌘2). This updates its shelf label. Its master filenames, original recording timestamp and logs stay intact.
 4. **Export MP4…** creates a single viewing copy. Choose **White input · mono** for this camera. **Keep elapsed time** uses black or silence for a missing track and keeps the available track. **Cut missing sections** drops both tracks at those times. **Select a range** limits the copy to your chosen interval. The master stays unchanged. Watch the three stages as the app makes the MP4, checks playback and verifies the files. Each percentage describes the current stage. After export, open the MP4 in Finder or play a full copy in the archive.
 
-Every attempt gets a separate folder. A master uses short, individually checked FFV1/PCM Matroska files. It keeps the capture adapter’s original interlaced picture samples and sound. By default the MP4 uses 768 × 576 square pixels at 50 frames/s. The top field first assumption matched a short PAL test. Check motion and speech on other tapes before a long transfer. The timing report estimates the difference between the capture clocks. Only watching a recognizable movement with matching sound can establish whether it looks in sync.
+Every attempt gets a separate folder. Inside `Capture/`, Tape Shelf normally closes a part about every 15 seconds. It can check each part while the next one records. After an interruption, recovery can use the completed parts and check what survived in the last one. Keep the numbered FFV1/PCM files with their indexes.
+
+Once checks finish, the folder also contains `Recording.tapeshelf`. Double-click it to review the recording. For a single lossless movie with the original interlaced picture and sound, choose **Archive → Chapters → Export MKV**. The movie sits beside the project. [Back up the whole folder](ARCHIVE.md#move-or-back-up).
+
+By default the MP4 uses 768 × 576 square pixels at 50 frames/s. The top field first assumption matched a short PAL test. Check motion and speech on other tapes before a long transfer. The timing report estimates the difference between the capture clocks. Only watching a recognizable movement with matching sound can establish whether it looks in sync.
 
 **Press ⌘2** to open the [Archive](ARCHIVE.md). Use **Capture Again…** to make another pass of the same cassette, **New Tape…** for another cassette and **⌘1** to return to the viewfinder. The original title can be edited in the archive without renaming any recording files. Open [Smart Trim and Chapters](SMART-TRIM.md) to review blank stretches and organize scenes before export.
 
@@ -98,7 +102,7 @@ Every attempt gets a separate folder. A master uses short, individually checked 
 
 - **Blue picture** means the adapter may be sending its own idle pattern. Check [playback](PLAYBACK.md) and stop the tape if necessary. A high frame count alone cannot identify recorded material.
 - **Lost USB connection** → press **STOP** on the Panasonic. Keep the window open. The app retries a released USB connection and restores the previous controls when possible. Check the picture, then use **Resume** to continue an interrupted recording or **Stop… → Finish Recording** to end it. If the driver could not release USB, finish the capture before quitting and reopening. The tape cannot be paused by the Mac.
-- **Storage or file warning** → stop the Panasonic, let checks finish and keep the original folder. Use the folder icon (**Open Capture…**) to choose the folder containing `Capture.json`. If offered, choose **Recover…** and select a local destination with room. Recovery works on a new copy. Review the report for the last readable packet and missing sections. Never discard the original on the strength of the status alone.
+- **Storage or file warning** → stop the Panasonic, let checks finish and keep the original folder. Use the folder icon (**Open Capture…**) to choose the recording folder or its `Capture` subfolder. If offered, choose **Recover…** and select a local destination with room. Recovery works on a new copy. Review the report for the last readable packet and missing sections. Never discard the original on the strength of the status alone.
 
 **Saved · check playback** means the files passed their checks but the app could not confirm tape playback. Check the actual scene before leaving a transfer running.
 

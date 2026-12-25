@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
 import Darwin
+import CoreGraphics
 
 struct TapeThumbnail: Sendable {
     let atMS: Int
     let rgb: [UInt8]   // 160 × 120 RGB24 in display proportions
+}
+
+extension TapeThumbnail {
+    var image: CGImage? {
+        guard rgb.count == 160*120*3, let data = CGDataProvider(data:Data(rgb) as CFData) else { return nil }
+        return CGImage(width:160,height:120,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:160*3,
+            space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.none.rawValue),
+            provider:data,decode:nil,shouldInterpolate:true,intent:.defaultIntent)
+    }
 }
 
 struct TapeScan: Sendable {
@@ -36,7 +46,7 @@ enum TapeScanner {
                      progress: (Double) -> Void) throws -> TapeScan {
         try check()
         progress(0)
-        let source = try verifiedSource(folder, session)
+        let source = try verifiedSource(folder,session,check:check)
         let tools = try MediaTools.locate()
         let count = Double(source.segments.count)
         var seconds = [Int:Sample]()
@@ -92,7 +102,7 @@ enum TapeScanner {
                         check: () throws -> Void) throws -> [TapeThumbnail] {
         try check()
         guard atMS.count <= 64 else { throw ArchiveError("Choose fewer pictures to preview at once.") }
-        let source = try verifiedSource(folder, session)
+        let source = try verifiedSource(folder,session,check:check)
         let duration = source.lengthMS
         let times = Set(atMS.filter { (0..<duration).contains($0) }).sorted()
         if times.isEmpty { return [] }
@@ -129,11 +139,19 @@ enum TapeScanner {
         return images.sorted { $0.atMS < $1.atMS }
     }
 
-    private static func verifiedSource(_ folder: URL, _ session: ArchiveSession) throws -> ArchiveSession {
+    static func pictures(_ packets: [PacketInfo], in part: SegmentInfo, folder: URL,
+                         tools: MediaTools, check: () throws -> Void) throws -> [TapeThumbnail] {
+        let samples = packets.map { Sample($0,in:part) }
+        var frames = [TapeThumbnail]()
+        try decode(tools,folder:folder,part:part,samples:samples,seek:true,check:check) { frames.append($0) }
+        return frames
+    }
+
+    static func verifiedSource(_ folder: URL, _ session: ArchiveSession, check: () throws -> Void) throws -> ArchiveSession {
         guard folder.isFileURL, session.finished else {
             throw ArchiveError("Finish or recover this recording before scanning it.")
         }
-        let source = try ArchiveSession.read(folder)
+        let source = try RecordingFolder.readMedia(folder,check:check)
         guard source.finished, source.id == session.id, source.mediaKey == session.mediaKey else {
             throw ArchiveError("The chosen folder no longer matches this recording. Locate the original.")
         }

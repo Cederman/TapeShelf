@@ -200,7 +200,11 @@ final class Reports: @unchecked Sendable {
             _ = try cancelled.export(folder:folder) { _ in cancelled.cancel() }
             fatalError("Export continued after cancel")
         } catch { precondition(error.localizedDescription.contains("cancelled")) }
-        let filenames = try FileManager.default.contentsOfDirectory(atPath:folder.path)
+        let recording = folder.deletingLastPathComponent()
+        precondition(folder.lastPathComponent == "Capture" && movie.deletingLastPathComponent().lastPathComponent == "Exports")
+        let project = try RecordingProject.load(recording.appendingPathComponent("Recording.tapeshelf"))
+        precondition(project.matches(session))
+        let filenames = try FileManager.default.contentsOfDirectory(atPath:movie.deletingLastPathComponent().path)
         precondition(filenames.filter{$0.hasSuffix(".mp4")}.count==2 && !filenames.contains{$0.contains(".partial.")})
         for s in session.segments {
             let checksum = try LocalStore.hash(SegmentPaths(folder,s).master)
@@ -485,6 +489,12 @@ final class Reports: @unchecked Sendable {
         print("PASS abrupt child exit with the final frame truncated. All three whole frames verified in a new recovery folder.")
     }
     static func main() throws {
+        if CommandLine.arguments.dropFirst().first == "--projects" { try ProjectTests.run(); return }
+        if CommandLine.arguments.dropFirst().first == "--mkv" { try MKVTests.run(); return }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--interrupt-mkv" {
+            try MKVTests.interrupt(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--review-export" { try FullReviewTests.run(); return }
         var estimate = StorageRate()
         let budget = Int64(23_100_000_000)

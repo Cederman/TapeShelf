@@ -32,7 +32,7 @@ struct TapeEdits: Codable, Equatable, Sendable {
         }
         let list = cuts
         _ = try ReviewedCut.retainedMS(list,duration:duration)
-        _ = try MovieChapter.mapped(chapters,duration:duration,cuts:list)
+        _ = try MovieChapter.mapped(chapters,duration:duration,cuts:list,forMP4:false)
         try Self.checkMarks(marks,cuts:list)
     }
 
@@ -88,6 +88,43 @@ struct TapeEdits: Codable, Equatable, Sendable {
             result.append(Omission(candidateMS:run.id,cut:cut))
         }
         return result
+    }
+
+    var nextTitle: String {
+        let names = Set(chapters.map(\.title))
+        var number = chapters.count+1
+        while names.contains("Chapter \(number)") { number += 1 }
+        return "Chapter \(number)"
+    }
+
+    // The suggestion's original source time survives renames and moves.
+    // Defaults become ordinary chapters in the same edit as the scan.
+    mutating func addScenes(_ scenes: [TapeChapter], origin: Int = 0) {
+        var handled = Set(chapters.compactMap(\.suggestedMS)).union(dismissed)
+        var occupied = Set(chapters.map(\.atMS))
+        let manual = Dictionary(chapters.indices.compactMap { i in
+            chapters[i].suggestedMS == nil ? (chapters[i].atMS,i) : nil
+        },uniquingKeysWith:{ first,_ in first })
+        let cuts = self.cuts
+        var names = Set(chapters.map(\.title))
+        var number = chapters.count+1, position = 0
+        for scene in scenes.sorted(by:{ $0.atMS < $1.atMS }) {
+            let time = scene.atMS
+            while position < cuts.count && cuts[position].endMS <= time { position += 1 }
+            guard time >= origin, position == cuts.count || time < cuts[position].startMS,
+                  handled.insert(time).inserted else { continue }
+            if let index = manual[time] {
+                // A manual marker already covers this suggestion. Remember
+                // the match so a later move or removal also survives a rescan.
+                chapters[index].suggestedMS = time
+                continue
+            }
+            guard occupied.insert(time).inserted else { continue }
+            while !names.insert("Chapter \(number)").inserted { number += 1 }
+            chapters.append(ApprovedChapter(atMS:time,title:"Chapter \(number)",suggestedMS:time))
+            number += 1
+        }
+        chapters.sort { $0.atMS < $1.atMS }
     }
 
     mutating func approve(_ chapter: ApprovedChapter) throws {

@@ -2,19 +2,16 @@
 import AppKit
 import SwiftUI
 
-// An export has three measured passes. Their lengths differ, so a third
-// of the artwork represents one pass, never an estimate of remaining time.
 extension MovieProgress {
-    var pass: Int { min(3,max(1,stage.rawValue)) }
-    var reelShare: Double { stage == .published ? 1 : (Double(pass-1)+fraction)/3 }
     // Validation reserves its last step for writing and publishing the output.
     var savingFiles: Bool { stage == .validate && total > 0 && done == total-1 }
-    func fill(_ lane: Int) -> Double {
-        if stage == .published || pass > lane { return 1 }
-        return lane == pass ? fraction : 0
-    }
     var spokenProgress: String {
         if cancelling { return "Stopping the export. Originals stay unchanged." }
+        if lossless {
+            if stage == .published { return "MKV checked and saved" }
+            if stage == .prepare { return "Preparing the lossless MKV" }
+            return "Step \(pass) of 3, \(Int(fraction*100)) percent. " + detail
+        }
         if stage == .prepare { return "Reading clips" }
         if stage == .published { return "File and timing notes saved" }
         if savingFiles { return "Step 3 of 3. Saving MP4 and timing notes." }
@@ -70,22 +67,26 @@ struct ExportMeter: View {
     var unchanged = 0
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var rotation = 0.0
     private var stage: Int { value.pass }
     private var heading: String {
         if value.cancelling { return "Cancelling export…" }
         switch value.stage {
-        case .prepare: return "Preparing MP4"
+        case .prepare: return value.lossless ? "Preparing MKV" : "Preparing MP4"
+        case .checkSource: return "Checking capture"
+        case .copy: return "Copying original tracks"
         case .convert: return "Making MP4"
         case .decode: return "Checking playback"
-        case .validate: return value.savingFiles ? "Saving MP4 and timing notes" : "Verifying originals"
-        case .published: return "MP4 ready"
+        case .validate:
+            if value.lossless { return value.savingFiles ? "Saving MKV" : "Checking MKV" }
+            return value.savingFiles ? "Saving MP4 and timing notes" : "Verifying originals"
+        case .published: return value.lossless ? "MKV ready" : "MP4 ready"
         }
     }
     private var amount: String {
+        if value.lossless && value.stage != .copy { return "" }
         guard value.total > 0 else { return "Reading clips" }
         switch value.stage {
-        case .convert,.decode:
+        case .convert,.copy,.decode:
             return ArchiveSession.time(value.done) + " / " + ArchiveSession.time(value.total)
         case .validate: return value.savingFiles ? "" : "\(value.done) of \(max(0,value.total-1)) checked"
         default: return value.detail
@@ -101,7 +102,7 @@ struct ExportMeter: View {
     }
     var body: some View {
         HStack(spacing:11) {
-            DeckCartridge(progress:nil,exportTurn:rotation,exportShare:value.reelShare)
+            DeckCartridge(progress:nil,exportTurn:value.reelShare*1080,exportShare:value.reelShare)
                 .frame(width:84,height:43)
                 .shadow(color:Paper.shade.opacity(0.17),radius:2,y:2)
             VStack(alignment:.leading,spacing:2) {
@@ -131,36 +132,43 @@ struct ExportMeter: View {
             }
         }
         .lineLimit(1).minimumScaleFactor(0.88).monospacedDigit()
-        .onChange(of:value.reelShare) { before,after in
-            if !reduced && !value.cancelling && after > before {
-                rotation += min(82,max(26,(after-before)*1080))
-            }
-        }
         .reading(heading,reading,live:true)
         .help("\(label) · \(reading) The percentage shows progress for this step.")
     }
 }
 
-struct ExportStatus: View {
+// Read actual progress only while the window can be seen. The export
+// continues independently when the user hides the app.
+struct ExportTimeline<Content: View>: View {
     let job: ReviewJob
-    @State private var visible = false
+    @ViewBuilder let content: (MovieProgress,Int) -> Content
     @State private var lastChange = ProcessInfo.processInfo.systemUptime
+    @State private var visible = false
+
     var body: some View {
-        // The job runs independently. This clock only refreshes visible UI.
         TimelineView(.animation(minimumInterval:0.22,paused:!visible)) { _ in
             let value = job.progress
             let age = Int(max(0,ProcessInfo.processInfo.systemUptime-lastChange))
-            HStack(spacing:12) {
-                ExportMeter(value:value,unchanged:age)
-                    .onChange(of:value) { _,_ in lastChange = ProcessInfo.processInfo.systemUptime }
-                Button("Cancel Export") { job.cancel() }.fixedSize()
-                    .buttonStyle(PaperKey(compact:true))
-                    .help("Stop making this MP4. Masters stay unchanged.")
-                    .disabled(value.cancelling || value.stage == .published)
-            }
+            content(value,age)
+                .onChange(of:value) { _,_ in lastChange = ProcessInfo.processInfo.systemUptime }
         }
         .onChange(of:visible) { _,_ in lastChange = ProcessInfo.processInfo.systemUptime }
         .background(WindowObserver(visible:$visible))
+    }
+}
+
+struct ExportStatus: View {
+    let job: ReviewJob
+    var body: some View {
+        ExportTimeline(job:job) { value,age in
+            HStack(spacing:12) {
+                ExportMeter(value:value,unchanged:age)
+                Button("Cancel Export") { job.cancel() }.fixedSize()
+                    .buttonStyle(PaperKey(compact:true))
+                    .help("Stop this export. The originals stay unchanged.")
+                    .disabled(value.cancelling || value.stage == .published)
+            }
+        }
     }
 }
 
@@ -193,6 +201,18 @@ struct MovieReceipt: View {
     }
 
     var body: some View {
+        if file.pathExtension.lowercased() == "mkv" {
+            HStack(spacing:12) {
+                Label("MKV checked and saved",systemImage:"checkmark.circle.fill")
+                    .font(style.title).foregroundStyle(Sleeve.teal).tapeHeading()
+                Text(file.lastPathComponent).font(style.label).lineLimit(1).help(file.path)
+                Spacer(minLength:0)
+                actions(compact:false)
+            }
+        } else { mp4 }
+    }
+
+    private var mp4: some View {
         VStack(alignment:.leading,spacing:3) {
             HStack(spacing:12) {
                 SleeveArrival(confirmed:true,small:true)
@@ -235,7 +255,7 @@ struct MovieReceipt: View {
 
     private func actions(compact: Bool) -> some View {
         HStack(spacing:compact ? 5 : 12) {
-            if concat != nil {
+            if file.pathExtension == "mp4" && concat != nil {
                 Button(action:openConcat) {
                     if compact { Image(systemName:"arrow.up.right.square") }
                     else { Text("Open Concat") }
@@ -249,7 +269,7 @@ struct MovieReceipt: View {
                 else { Text("Show in Finder") }
             }
             .buttonStyle(PaperKey(compact:true,emphasized:true))
-            .accessibilityLabel("Show exported MP4 in Finder")
+            .accessibilityLabel(file.pathExtension == "mkv" ? "Show exported MKV in Finder" : "Show exported MP4 in Finder")
             .help("Show in Finder")
             Button("Done",action:dismiss).buttonStyle(PaperKey(compact:true))
                 .accessibilityLabel("Dismiss export confirmation")

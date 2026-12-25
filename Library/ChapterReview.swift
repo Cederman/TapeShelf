@@ -1,6 +1,63 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import SwiftUI
 
+// Lazy rows request only visible pictures. Serialize the helper work and
+// bound the cache independently of the length of the tape.
+actor ChapterPictures {
+    private var cache = [Range<Int>:TapeThumbnail]()
+    func picture(clip: TakeLink, session: ArchiveSession, span: Range<Int>) throws -> TapeThumbnail? {
+        try Task.checkCancellation()
+        if let saved = cache[span] { return saved }
+        let frame = try ChapterFrames.preview(in:span,folder:clip.folder,session:session,check:{ try Task.checkCancellation() })
+        if cache.count >= 48, let first = cache.keys.first { cache.removeValue(forKey:first) }
+        cache[span] = frame
+        return frame
+    }
+}
+
+private struct ChapterPicture: View {
+    let desk: ReviewDesk
+    let clip: TakeLink
+    let session: ArchiveSession?
+    let time: Int
+    let end: Int
+    let single: Bool
+    @Environment(\.readingStyle) private var style
+    @State private var still: CGImage?
+    private var instant: Int { ChapterFrames.target(time) }
+    private var sampled: CGImage? {
+        desk.tiles.filter { $0.time >= time && $0.time < end && $0.time <= time+900 }
+            .min { abs($0.time-instant) < abs($1.time-instant) }?.image
+    }
+    var body: some View {
+        Color.black
+            .frame(width:single ? 104 : nil,height:single ? 78 : 134)
+            .overlay {
+                if let picture = sampled ?? still {
+                    Image(decorative:picture,scale:1).resizable().aspectRatio(contentMode:.fit)
+                } else {
+                    Image(systemName:"photo").foregroundStyle(Enamel.muted)
+                }
+            }
+            .overlay(alignment:.bottomLeading) {
+                Text(Paper.clock(time,precise:true)).font(style.code).foregroundStyle(.white)
+                    .padding(.horizontal,5).padding(.vertical,3)
+                    .background(.black.opacity(0.82),in:RoundedRectangle(cornerRadius:4)).padding(4)
+                    .lineLimit(1).minimumScaleFactor(0.77)
+            }
+            .clipShape(RoundedRectangle(cornerRadius:6))
+            .task(id:[time,end,session == nil ? 0 : 1]) {
+                still = nil
+                guard time < end, sampled == nil, !desk.fixture, let session else { return }
+                do {
+                    try await Task.sleep(for:.milliseconds(100))
+                    let frame = try await desk.chapterPictures.picture(clip:clip,session:session,span:time..<end)
+                    if !Task.isCancelled { still = frame?.image }
+                } catch { if !Task.isCancelled { desk.scanIssue = error.localizedDescription } }
+            }
+    }
+}
+
 struct ChapterReview: View {
     @ObservedObject var desk: ReviewDesk
     @ObservedObject var model: ShelfModel
@@ -8,29 +65,18 @@ struct ChapterReview: View {
     let clip: TakeLink
     let compact: Bool
     @Environment(\.readingStyle) private var style
-    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var changing: ApprovedChapter?
-    private var plan: TapeEdits { clip.edits }
+    @State private var previewID: String?
     private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
     private var point: Int { min(max(0,clip.duration-1),player.point)/40*40 }
+    private var single: Bool { compact || style.large }
 
-    private func pick(_ row: ChapterChoice) {
+    private func preview(_ row: ChapterChoice) {
+        guard desk.saveName(model), let session = model.ready?.session else { return }
+        if player.auditioning && previewID == row.id { player.pause(); return }
         desk.chapterID = row.id
-        desk.issue = nil
-        player.pause()
-        player.seek(row.atMS)
-        desk.centerMS = row.atMS
-    }
-
-    private func newChapter(_ row: ChapterChoice? = nil) {
-        player.pause()
-        desk.issue = nil
-        if let prior = row?.approval { changing = prior }
-        else {
-            let time = row?.atMS ?? point
-            let entry = ApprovedChapter(atMS:time,title:"",suggestedMS:row?.suggestion?.atMS)
-            changing = entry
-        }
+        previewID = row.id
+        player.previewChapter(atMS:row.atMS,clip:clip,session:session)
     }
 
     @ViewBuilder private var scanControls: some View {
@@ -43,124 +89,134 @@ struct ChapterReview: View {
                     .buttonStyle(DeckButton(compact:true)).accessibilityLabel("Cancel scene scan")
             }
             ProgressView(value:progress).tint(Enamel.mint).accessibilityLabel("Finding scenes")
-            Text("The Mac is checking the original pictures. Cancelling the scan keeps your saved chapters.")
-                .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+            Text("Cancelling keeps your saved chapters.").font(style.note).foregroundStyle(Enamel.muted)
         } else {
-            if !desk.analyzed {
+            HStack(spacing:6) {
                 Button {
-                    if let session = model.ready?.session { desk.scan(clip:clip,session:session) }
+                    guard desk.saveName(model) else { return }
+                    if desk.fixture { desk.edit(model) { $0.addScenes(desk.suggestions) } }
+                    else if let session = model.ready?.session { desk.scan(clip:clip,session:session,model:model) }
                 } label: {
-                    Label(desk.loadingFilm ? "Loading Pictures…" : "Find Scenes",systemImage:"viewfinder")
-                }.buttonStyle(DeckButton(finish:.primary,compact:true))
-                 .disabled(!enabled || desk.loadingFilm || desk.readingLog || desk.fixture)
-                 .help("Checks one picture per second in the original recording. Long recordings take several minutes.")
+                    Label(desk.analyzed ? "Scan Again" : "Find Scenes",systemImage:"viewfinder")
+                }.buttonStyle(DeckButton(finish:desk.analyzed ? .glass : .primary,compact:true))
+                 .disabled(!enabled || desk.loadingFilm || desk.readingLog || player.auditioning)
+                 .help("Look for scene changes in the original pictures. Saved names, moves and removals stay in place.")
+                Spacer(minLength:0)
+                Button { desk.placeChapter(nil,at:point,model:model) } label: {
+                    Label("Add at Playhead",systemImage:"plus")
+                }
+                .buttonStyle(DeckButton(compact:true))
+                .disabled(!enabled || clip.duration <= 0 || player.auditioning)
+                .help("Start a chapter at the current position.")
             }
+            .lineLimit(1).minimumScaleFactor(0.88)
             if let error = desk.scanIssue {
                 Text(error).font(style.label).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
             }
         }
     }
-    private func dismiss(_ row: ChapterChoice) {
-        player.pause()
-        if desk.edit(model,{ edits in
-            if let prior = row.approval { edits.chapters.removeAll { $0.id == prior.id } }
-            if let at = row.suggestion?.atMS ?? row.approval?.suggestedMS { edits.dismissed.insert(at) }
-        }) {
-            let rest = desk.chapters(model.take?.edits ?? plan)
-            if let next = rest.first(where:{ $0.atMS > row.atMS }) ?? rest.last { pick(next) }
-            else { desk.chapterID = nil }
-        }
-    }
 
-    @ViewBuilder private func candidate(_ row: ChapterChoice, in list: [ChapterChoice]) -> some View {
-        let saved = row.approval != nil
-        FindingPicker(noun:"chapter",list:list,selected:row,description:{ Paper.clock($0.atMS)+"  ·  "+$0.title },choose:pick)
-        VStack(alignment:.leading,spacing:4) {
-            HStack(spacing:6) {
-                Image(systemName:saved ? "flag.fill" : "flag").foregroundStyle(saved ? Enamel.mint : Enamel.gold)
-                Text(row.title).font(style.title).lineLimit(2).help(row.title).tapeHeading()
-            }
-            Button { pick(row) } label: {
-                Text(Paper.clock(row.atMS,precise:true)+"  ·  "+(saved ? "Saved" : "Suggested"))
-                    .font(style.code).foregroundStyle(Enamel.mint)
-            }.buttonStyle(.plain)
-             .accessibilityLabel("Go to "+Spoken.time(row.atMS,precise:true)+(saved ? ", saved chapter" : ", suggested chapter"))
-        }
-        if player.url != nil || player.message != nil, let pair = desk.comparison(for:clip) {
-            EvidencePair(desk:desk,model:model,clip:clip,before:pair.before,after:pair.after,compact:compact)
-        }
-        if let hint = row.suggestion, !saved {
-            Text(hint.detail).font(style.label).fixedSize(horizontal:false,vertical:true)
-        }
-        if player.available {
-            Button { player.previewChange(atMS:row.atMS) } label: { Label("Play Transition",systemImage:"play.fill") }
-                .buttonStyle(DeckButton(compact:true)).disabled(model.transferring)
-                .help("Play a short section before and after the chapter, then return to the previous position.")
-        }
-        HStack(spacing:6) {
-            Button(saved ? "Edit…" : "Accept…") { newChapter(row) }
-                .buttonStyle(DeckButton(finish:saved ? .glass : .primary,compact:true))
-                .accessibilityLabel(saved ? "Rename or move chapter" : "Name and accept suggested chapter")
-            Button(saved ? "Remove" : "Dismiss") { dismiss(row) }
-                .buttonStyle(DeckButton(compact:true))
-                .accessibilityLabel(saved ? "Remove chapter marker" : "Dismiss this chapter suggestion")
+    private func tools(_ row: ChapterChoice) -> some View {
+        let playing = player.auditioning && row.id == previewID
+        return HStack(spacing:6) {
+            Button { preview(row) } label: {
+                Label(playing ? "Stop" : "Preview",systemImage:playing ? "stop.fill" : "play.fill")
+            }.buttonStyle(DeckButton(compact:true))
+                .disabled(desk.fixture || player.checkingCopy || (!playing && desk.findingScenes))
+                .accessibilityLabel(playing ? "Stop preview" : "Preview " + row.title)
+                .help("Play a few seconds on both sides, then return to this chapter.")
             Spacer(minLength:0)
+            Menu {
+                Button("Move to Playhead") { desk.placeChapter(row,at:point,model:model) }
+                Button("Adjust Time…") {
+                    guard desk.saveName(model) else { return }
+                    player.pause()
+                    desk.chapterID = row.id
+                    changing = model.take?.edits.chapters.first { $0.id == row.approval.id }
+                }
+            } label: { Image(systemName:"slider.horizontal.3").frame(width:24,height:26) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(!enabled || player.auditioning)
+                .accessibilityLabel("Move " + row.title)
+                .help("Move to the playhead or adjust the start by frame.")
+            Button { desk.removeChapter(row,model:model) } label: {
+                Image(systemName:"trash").frame(width:24,height:26)
+            }.buttonStyle(.plain)
+             .accessibilityLabel("Remove " + row.title)
+             .help("Remove this chapter. Undo restores it.")
         }.disabled(!enabled)
     }
 
+    private func card(_ row: ChapterChoice, index: Int, list: [ChapterChoice], selected: Bool) -> some View {
+        let layout = single ? AnyLayout(HStackLayout(spacing:8)) : AnyLayout(VStackLayout(spacing:7))
+        return layout {
+            Button { desk.select(row,in:model) } label: {
+                ChapterPicture(desk:desk,clip:clip,session:enabled && !desk.findingScenes ? model.ready?.session : nil,
+                               time:row.atMS,end:index+1 < list.count ? list[index+1].atMS : clip.duration,single:single)
+            }.buttonStyle(.plain)
+                .accessibilityLabel("Go to " + row.title + ", " + Spoken.time(row.atMS,precise:true))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .disabled(!enabled)
+            VStack(spacing:6) {
+                if model.ready?.state.canReview == true || desk.fixture {
+                    ChapterName(model:model,desk:desk,rows:list,index:index,enabled:enabled)
+                        .frame(height:style.large ? 30 : 25).disabled(!enabled)
+                } else {
+                    Text(row.title).font(style.title).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .accessibilityLabel("Chapter \(index+1) of \(list.count), " + row.title)
+                }
+                tools(row)
+            }
+        }
+        .padding(8)
+        .background(selected ? Enamel.raised : Enamel.face,in:RoundedRectangle(cornerRadius:10))
+        .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(selected ? Enamel.mint : style.edge,
+                                                               lineWidth:selected ? 2 : style.stroke))
+        .accessibilityElement(children:.contain)
+        .id(row.id)
+    }
+
     var body: some View {
-        let list = desk.chapters(plan)
+        let list = desk.chapters(clip.edits)
+        let active = desk.selectedChapter(list)
         VStack(alignment:.leading,spacing:compact ? 8 : 12) {
             if list.isEmpty && !desk.findingScenes {
-                Text(desk.analyzed ? "No suggestions left to review" : "Find chapter breaks")
-                    .font(style.title).tapeHeading()
-                Text(desk.analyzed ? "Add a chapter at the playhead to find a scene again." :
-                    "Look for changes in colour and framing. The scan marks returns after idle gaps separately. Accept a suggestion to include it in the movie.")
+                Text(desk.analyzed ? "No chapters yet" : "Find chapter breaks").font(style.title).tapeHeading()
+                Text(desk.analyzed ? "Move the playhead to a scene and add a chapter." :
+                     "Find Scenes looks for changes in the original picture. Each break gets a name you can edit.")
                     .fixedSize(horizontal:false,vertical:true).font(style.label)
             }
             scanControls
-            if let row = desk.selectedChapter(list) { candidate(row,in:list) }
-            if !list.isEmpty { Divider() }
-            Button { newChapter() } label: { Label("Add at Playhead…",systemImage:"plus") }
-                .disabled(!enabled || clip.duration <= 0)
-                .buttonStyle(DeckButton(compact:true))
-                .help("Add a named chapter at the current position. This never cuts the movie.")
-            if !list.isEmpty || desk.analyzed {
-                let pending = list.count-plan.chapters.count
-                Text("\(plan.chapters.count) saved  ·  \(pending) suggested")
-                    .font(style.label.weight(.semibold)).foregroundStyle(Enamel.muted)
-                    .monospacedDigit()
-                    .contentTransition(reduced ? .identity : .numericText())
-                    .animation(reduced ? nil : TapeMotion.settle,value:pending)
-                    .accessibilityLabel(Spoken.count(plan.chapters.count,"chapter") + " saved, " +
-                                        Spoken.count(pending,"suggestion") + " to review")
-                    .help(desk.sceneSearchResult ?? "Suggestions awaiting review")
-            }
-            if !list.isEmpty {
-                LazyVStack(spacing:4) {
-                    ForEach(list) { item in
-                        Button { pick(item) } label: {
-                            HStack(spacing:7) {
-                                Image(systemName:item.approval == nil ? "flag" : "flag.fill")
-                                    .foregroundStyle(item.approval == nil ? Enamel.gold : Enamel.mint)
-                                Text(Paper.clock(item.atMS)).font(style.code)
-                                Text(item.title).font(style.note).lineLimit(1)
-                                Spacer(minLength:0)
-                            }.padding(.horizontal,7).frame(height:30)
-                                .background(item.id == desk.selectedChapter(list)?.id ? Enamel.raised : Color.clear,in:RoundedRectangle(cornerRadius:6))
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                         .accessibilityLabel(item.title+", "+Spoken.time(item.atMS)+(item.approval == nil ? ", suggested" : ", saved"))
-                         .help(item.title)
+            if let active {
+                HStack {
+                    FindingPicker(noun:"chapter",list:list,selected:active,
+                                  description:{ Paper.clock($0.atMS)+"  ·  "+$0.title },
+                                  choose:{ desk.select($0,in:model) },step:{ desk.step($0,in:model) })
+                    Spacer(minLength:0)
+                    if !single { Text("Tab for next title").font(style.note).foregroundStyle(Enamel.muted) }
+                }
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:single ? 1 : 2),spacing:10) {
+                    ForEach(Array(list.enumerated()),id:\.element.id) { index,row in
+                        card(row,index:index,list:list,selected:active.id == row.id)
                     }
                 }
             }
-            if !plan.dismissed.isEmpty {
-                Button("Restore Dismissed Suggestions") { desk.edit(model) { $0.dismissed.removeAll() } }
-                    .disabled(!enabled).buttonStyle(DeckButton(compact:true))
+            if !clip.edits.dismissed.isEmpty {
+                Button("Restore Removed Suggestions") {
+                    guard desk.saveName(model) else { return }
+                    desk.edit(model) {
+                        $0.dismissed.removeAll()
+                        $0.addScenes(desk.suggestions,origin:model.ready?.session?.segments.first?.startMS ?? 0)
+                    }
+                }.disabled(!enabled || desk.suggestions.isEmpty).buttonStyle(DeckButton(compact:true))
+                    .help("Scan again to restore removed suggestions after reopening a project.")
             }
-            Text("The scan runs on this Mac. Check the suggested times and name the chapters you want to save.")
-                .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+        }
+        .onChange(of:player.auditioning) { _,playing in
+            if !playing, let id = previewID {
+                if desk.chapterID == id { desk.focusChapter(id) }
+                previewID = nil
+            }
         }
         .sheet(item:$changing) { value in ChapterEditor(desk:desk,model:model,clip:clip,chapter:value,playhead:point) }
     }
@@ -226,7 +282,7 @@ struct ChapterEditor: View {
                 Button("Cancel") { desk.issue = nil; dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save Chapter") {
                     if desk.edit(model,{ try $0.approve(chapter) }) {
-                        desk.chapterID = ChapterChoice(suggestion:nil,approval:chapter).id
+                        desk.focusChapter(ChapterChoice(approval:chapter).id)
                         model.player.seek(chapter.atMS)
                         dismiss()
                     }

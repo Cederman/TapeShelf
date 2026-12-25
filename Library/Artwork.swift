@@ -27,7 +27,7 @@ struct Landscape: View {
     var painting: ArchivePainting = .lake
     var alignment = UnitPoint(x:0.68,y:0.54)
     var animate = true
-    var export: ReviewJob? = nil
+    var export: MovieProgress? = nil
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
@@ -39,7 +39,7 @@ struct Landscape: View {
                 let h = w/ratio
                 ZStack {
                     Image(nsImage:image).resizable().interpolation(.high)
-                    if let export, painting == .room { TelevisionProgress(job:export) }
+                    if let export, painting == .room { TelevisionProgress(value:export) }
                     if animate && !reduced && !style.strong {
                         Reflections(lake:painting == .lake)
                     }

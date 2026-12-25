@@ -14,13 +14,6 @@ struct GapReview: View {
     private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
     private var proposed: [TapeEdits.Omission] { desk.currentSuggestions(for:clip) }
 
-    private func pick(_ gap: ReviewSlice) {
-        desk.gapID = gap.id
-        player.pause()
-        player.seek(max(0,gap.start-2_000))
-        desk.centerMS = gap.start
-        desk.issue = nil
-    }
     private func choice(_ row: ReviewSlice) -> TapeEdits.Omission? {
         if let prior = row.omission { return prior }
         if let check = row.playbackCheck {
@@ -76,7 +69,7 @@ struct GapReview: View {
         FindingPicker(noun:"section",list:list,selected:gap,description:{
             let state = $0.omission != nil ? "Cut" : plan.kept.contains($0.start) ? "Kept" : $0.title
             return Paper.clock($0.start)+"  ·  "+state
-        },choose:pick)
+        },choose:{ desk.select($0,in:model) },step:{ desk.step($0,in:model) })
         VStack(alignment:.leading,spacing:4) {
             HStack(spacing:6) {
                 Text(gap.title).font(style.title).tapeHeading()
@@ -84,7 +77,7 @@ struct GapReview: View {
                 Text(Paper.length(gap.end-gap.start)).font(style.label.monospacedDigit()).foregroundStyle(Enamel.gold)
             }
             Button {
-                pick(gap)
+                desk.select(gap,in:model)
             } label: {
                 Text(Paper.clock(gap.start,precise:true)+" – "+Paper.clock(gap.end,precise:true))
                     .font(style.code).foregroundStyle(Enamel.mint)
@@ -173,7 +166,7 @@ struct GapReview: View {
                     ForEach(list) { row in
                         let omit = row.omission != nil
                         let kept = row.candidate.map { plan.kept.contains($0.id) } ?? false
-                        Button { pick(row) } label: {
+                        Button { desk.select(row,in:model) } label: {
                             HStack(spacing:7) {
                                 Image(systemName:omit ? "scissors" : kept ? "checkmark" : row.playbackCheck != nil ? "waveform" : "circle.dotted")
                                     .foregroundStyle(omit ? Enamel.flame : kept ? Enamel.mint : Enamel.gold)

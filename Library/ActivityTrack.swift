@@ -2,15 +2,6 @@
 import SwiftUI
 import CoreGraphics
 
-extension TapeThumbnail {
-    var image: CGImage? {
-        guard rgb.count == 160*120*3, let data = CGDataProvider(data:Data(rgb) as CFData) else { return nil }
-        return CGImage(width:160,height:120,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:160*3,
-            space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.none.rawValue),
-            provider:data,decode:nil,shouldInterpolate:true,intent:.defaultIntent)
-    }
-}
-
 // Use the largest observation per bin, so a short sound in a long gap is
 // still legible on a small screen. The two rows represent different units.
 struct LevelTrace {
@@ -194,11 +185,13 @@ private struct TrackInk: View {
                 clip.stroke(path,with:.color(color),lineWidth:1.2)
             }
             func label(_ name: String,_ center: CGPoint) {
-                let t = Text(name).font(style.code).foregroundColor(Enamel.muted)
+                let t = g.resolve(Text(name).font(style.code).foregroundColor(Enamel.muted))
+                let size = t.measure(in:CGSize(width:width,height:chart))
+                bar(center.x-size.width/2-5,center.y-size.height/2-1,size.width+10,size.height+2,Enamel.night)
                 g.draw(t,at:center,anchor:.center)
             }
             func tag(_ title: String, _ left: CGFloat, _ length: CGFloat, _ color: Color) {
-                guard length >= 58 else { return }
+                guard length >= 58, !tiles.isEmpty else { return }
                 let string = g.resolve(Text(title).font(style.note.weight(.semibold)).foregroundColor(color))
                 let size = string.measure(in:CGSize(width:400,height:24))
                 guard size.width+12 < length else { return }
@@ -230,14 +223,10 @@ private struct TrackInk: View {
                     let drawW = max(area.width,area.height*4/3), drawH = drawW*0.75
                     crop.draw(Image(decorative:tile.image,scale:1),in:CGRect(x:area.midX-drawW/2,y:area.midY-drawH/2,width:drawW,height:drawH))
                 }
-            } else {
-                label(desk.loadingFilm ? "Loading pictures…" : "Picture samples unavailable",CGPoint(x:width/2,y:theater.midY))
             }
             let mid = top+band
             bar(0,mid,width,chart,Enamel.night)
-            if samples.bins.isEmpty {
-                label(desk.readingLog ? "Reading signal log…" : "No verified signal log",CGPoint(x:width/2,y:mid+chart/2))
-            } else {
+            if !samples.bins.isEmpty {
                 let unit = width/CGFloat(samples.bins.count)
                 var movement = Path(), peaks = Path()
                 var unknown: CGFloat?
@@ -270,10 +259,21 @@ private struct TrackInk: View {
                 else if n.kind == .flagged { bar(x(n.time),bottom-2,max(2,x(n.through ?? n.time)-x(n.time)),2,Enamel.gold) }
                 else { bar(x(n.time),bottom-6,1,6,Enamel.type) }
             }
-            for ch in findings where span.contains(ch.atMS) {
+            // Closely spaced flags merge into a solid band over the pictures.
+            // Keep the selected flag and use short ticks until the user zooms.
+            let visible = findings.filter { span.contains($0.atMS) }
+            var lastTick: CGFloat = -4
+            for (i,ch) in visible.enumerated() {
                 let pos = x(ch.atMS)
-                symbol(ch.approval == nil ? "flag" : "flag.fill",pos,ch.approval == nil ? Enamel.muted : Enamel.mint)
-                bar(pos,top,1,band,ch.approval == nil ? Enamel.type.opacity(0.52) : Enamel.mint)
+                let close = (i > 0 && pos-x(visible[i-1].atMS) < 14) ||
+                    (i+1 < visible.count && x(visible[i+1].atMS)-pos < 14)
+                if !close || (desk.page == .chapters && selection?.lowerBound == ch.atMS) {
+                    symbol("flag.fill",pos,Enamel.mint)
+                    bar(pos,top,1,band,Enamel.mint)
+                } else if pos-lastTick >= 4 {
+                    bar(pos,top-6,1,5,Enamel.mint)
+                    lastTick = pos
+                }
             }
             for cut in plan.removals where cut.cut.startMS < span.upperBound && cut.cut.endMS > span.lowerBound {
                 let a = x(cut.cut.startMS), w = max(3,x(cut.cut.endMS)-a)
@@ -288,6 +288,12 @@ private struct TrackInk: View {
                 bar(end,top,width-end,band+chart,Enamel.night.opacity(0.75))
                 bar(start,top,2,band+chart,Enamel.mint)
                 bar(end-1,top,2,band+chart,Enamel.mint)
+            }
+            if tiles.isEmpty {
+                label(desk.loadingFilm ? "Loading pictures…" : "Picture samples unavailable",CGPoint(x:width/2,y:theater.midY))
+            }
+            if samples.bins.isEmpty {
+                label(desk.readingLog ? "Reading signal log…" : "No verified signal log",CGPoint(x:width/2,y:mid+chart/2))
             }
             if let selection, selection.overlaps(span) {
                 let a = x(selection.lowerBound), w = max(3,x(selection.upperBound)-a)

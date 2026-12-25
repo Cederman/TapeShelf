@@ -275,11 +275,15 @@ struct PacketInfo {
 struct SegmentPaths {
     let folder: URL
     let stem: String
-    init(_ root: URL, _ part: SegmentInfo) { folder = root; stem = part.stem }
+    let master: URL
+    init(_ root: URL, _ part: SegmentInfo) {
+        folder = root
+        stem = part.stem
+        master = root.appendingPathComponent(part.file)
+    }
     var staging: URL { folder.appendingPathComponent(stem + ".incoming.mkv") }
     var journal: URL { folder.appendingPathComponent(stem + ".csv") }
     var index: URL { folder.appendingPathComponent(stem + ".json") }
-    var master: URL { folder.appendingPathComponent(stem + ".mkv") }
 }
 
 final class SegmentWriter {

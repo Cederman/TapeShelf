@@ -297,8 +297,9 @@ final class CaptureWriter: @unchecked Sendable {
         if options.waitForPlayback { session.created = Date() }
         session.startedBy = reason
         let stamp = session.created.ISO8601Format().replacingOccurrences(of:":",with:"-")
-        let folder = root.appendingPathComponent("VHS " + stamp + " " + session.id.uuidString.prefix(8),isDirectory:true)
-        try LocalStore.directory(folder)
+        let recording = root.appendingPathComponent("VHS " + stamp + " " + session.id.uuidString.prefix(8),isDirectory:true)
+        let folder = try RecordingFolder.create(at:recording)
+        session.projectLayout = 1
         lease = try DiskLease(folder)
         paths = folder
         progress.folder = folder
@@ -739,6 +740,7 @@ final class CaptureWriter: @unchecked Sendable {
     }
 
     private func preflight() throws {
+        try RecordingFolder.checkDestination(root)
         let budget = try readSpace()
         guard budget.mayRecord else { throw ArchiveError(budget.refusal) }
     }
@@ -1003,10 +1005,9 @@ final class CaptureWriter: @unchecked Sendable {
         }
         if let folder = paths {
             do {
-                try session.save(folder)
-                try session.saveReport(folder)
+                try session.finishRecording(in:folder)
             } catch {
-                session.failure = "The final index or report could not be saved. Check the folder before retrying."
+                session.failure = "Couldn’t finish saving the recording folder. Check the index, report and project. " + error.localizedDescription
                 progress.phase = .failed
             }
         }

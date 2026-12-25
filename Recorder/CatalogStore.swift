@@ -26,12 +26,19 @@ struct CatalogStore: Sendable {
         var info = stat()
         return lstat(url.path,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && (try? LocalStore.free(url)) != nil
     }
-    func load() throws -> FamilyCatalog {
+    func load(projects: Bool = true) throws -> FamilyCatalog {
         var info = stat()
         if lstat(index.path,&info) != 0 && errno == ENOENT { return FamilyCatalog() }
         do {
-            let item: FamilyCatalog = try LocalStore.load(index)
+            var item: FamilyCatalog = try LocalStore.load(index)
             try item.validate()
+            if projects {
+                for i in item.tapes.indices {
+                    for j in item.tapes[i].takes.indices where item.tapes[i].takes[j].portable {
+                        try? item.tapes[i].takes[j].loadProject()
+                    }
+                }
+            }
             return item
         } catch {
             throw ArchiveError("Cannot read Shelf.json. The index and previous version were left intact. Capture folders still open in the viewfinder.")
@@ -64,23 +71,31 @@ struct CatalogStore: Sendable {
         return rescue
     }
 
-    // Only the app's small index changes. Fail closed on a concurrent change
-    // or a broken file, keeping the previous good revision beside this one.
+    // A project edit can leave the entire local index unchanged. Compare
+    // only the stored fields and check both revisions before each save.
     func commit(_ catalog: FamilyCatalog) throws -> FamilyCatalog {
         try catalog.validate()
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         guard Self.localFolder(directory) else { throw ArchiveError("The shelf needs a local Application Support folder.") }
         let lock = try DiskLease(directory)
         defer { withExtendedLifetime(lock) {} }
+        var next = catalog
+        var local = catalog
+        for i in local.tapes.indices {
+            for j in local.tapes[i].takes.indices where local.tapes[i].takes[j].portable {
+                local.tapes[i].takes[j].attach(nil)
+            }
+        }
         var info = stat()
         if lstat(index.path,&info) == 0 {
             guard info.st_mode & S_IFMT == S_IFREG else { throw ArchiveError("Cannot replace a linked or special index.") }
-            let current = try load()
+            let current = try load(projects:false)
             guard current.revision == catalog.revision else { throw ArchiveError("The shelf was changed in another window. Refresh and retry.") }
-            if current == catalog { return catalog }
+            try next.saveProjects()
+            if current == local { return next }
             try LocalStore.json(current,at:backup)
         } else if errno != ENOENT { throw ArchiveError("Cannot inspect the current shelf index.") }
-        var next = catalog
+        else { try next.saveProjects() }
         next.revision = UUID()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]
@@ -109,7 +124,12 @@ struct CatalogStore: Sendable {
             let url = URL(fileURLWithPath:path)
             if playbackLog(url,for:session) != nil { return url }
         }
-        let contents = (try? FileManager.default.contentsOfDirectory(at:link.folder,
+        guard localFolder(link.exports) else { return nil }
+        if let relative = link.project?.viewingCopy {
+            let url = link.recordingFolder.appendingPathComponent(relative)
+            if playbackLog(url,for:session) != nil { return url }
+        }
+        let contents = (try? FileManager.default.contentsOfDirectory(at:link.exports,
             includingPropertiesForKeys:[.contentModificationDateKey],options:[.skipsHiddenFiles])) ?? []
         let movies = contents.filter { $0.pathExtension.lowercased() == "mp4" }
         let latest = movies.sorted {
@@ -124,7 +144,8 @@ struct CatalogStore: Sendable {
         let url = take.folder
         if let exclude, url.standardizedFileURL.path == exclude.standardizedFileURL.path { return ShelfEntry(state:.busy) }
         guard localFolder(url) else { return ShelfEntry(state:.missing) }
-        guard let item = try? ArchiveSession.read(url), take.matches(item) else { return ShelfEntry(state:.changed) }
+        guard let item = try? RecordingFolder.readMedia(url), take.matches(item) else { return ShelfEntry(state:.changed) }
+        if item.finished && take.finished && take.portable && take.project?.matches(item) != true { return ShelfEntry(state:.changed) }
         if !item.finished, (try? DiskLease(url,inspecting:true)) == nil { return ShelfEntry(state:.busy) }
         let footprint = RecordingFootprint.measure(item,in:url)
         if !ArchiveRecovery.missingParts(item,in:url).isEmpty { return ShelfEntry(state:.incomplete,session:item,footprint:footprint) }
@@ -140,13 +161,18 @@ struct CatalogStore: Sendable {
 
     // Relinking is explicit and verifies every previously checked file. A
     // copy of Capture.json alone is not enough to replace a working link.
-    static func relink(_ take: TakeLink, at url: URL, progress: @Sendable (String) -> Void = { _ in }) throws -> TakeLink {
+    static func relink(_ take: TakeLink, at chosen: URL, progress: @Sendable (String) -> Void = { _ in }) throws -> TakeLink {
+        let url = RecordingFolder.capture(in:chosen)
         guard localFolder(url) else { throw ArchiveError("Choose the local capture folder itself.") }
         let lease = try DiskLease(url,inspecting:true)
         defer { withExtendedLifetime(lease) {} }
-        let session = try ArchiveSession.read(url)
+        let session = try RecordingFolder.readMedia(url)
         var new = take
         try new.update(session,at:url)
+        if session.finished {
+            try new.loadProject()
+            if let project = new.project, !project.matches(session) { throw ArchiveError("The project does not match these files.") }
+        }
         for part in session.segments where part.verified {
             progress("Checking \(part.stem) of \(session.segments.count)")
             let files = SegmentPaths(url,part)
@@ -180,35 +206,65 @@ struct CatalogStore: Sendable {
         }
         let known = Set(catalog.tapes.flatMap(\.takes).map(\.path))
         var scanned = Set<String>()
-        for url in list {
+        for selection in list {
+            let url = RecordingFolder.capture(in:selection)
             let path = url.standardizedFileURL.path
             guard path != exclude?.standardizedFileURL.path, !known.contains(path),
                   scanned.insert(path).inserted, localFolder(url) else { continue }
             let file = url.appendingPathComponent(ArchiveSession.indexName)
             guard regular(file) else {
-                if specific.contains(url) { result.notes.append("Select a folder containing Capture.json.") }
+                if specific.contains(selection) { result.notes.append("Select a recording folder or its Capture folder.") }
                 continue
             }
             do {
                 let item = try ArchiveSession.read(url)
                 if let (i,j) = result.catalog.positions(item.id), result.catalog.tapes[i].takes[j].path != path {
-                    if specific.contains(url) || !FileManager.default.fileExists(atPath:result.catalog.tapes[i].takes[j].path) {
-                        result.notes.append("Already listed. Use Locate to verify the new folder for \(item.title.prefix(80)).")
+                    if specific.contains(selection) || !FileManager.default.fileExists(atPath:result.catalog.tapes[i].takes[j].path) {
+                        result.notes.append("Already listed. Use Locate Recording to verify the new folder for \(item.title.prefix(80)).")
                     }
                     continue
                 }
+                if item.projectLayout == 1 && url.lastPathComponent != "Capture" {
+                    throw ArchiveError("Choose the whole recording folder. Keep the original parts in Capture.")
+                }
+                if item.finished && item.projectLayout == 1 {
+                    var take = TakeLink(item,at:url)
+                    try take.loadProject()
+                    guard take.project?.matches(item) == true else { throw ArchiveError("The project does not match the recording.") }
+                }
                 try result.catalog.include(item,at:url)
-            } catch { result.notes.append("Could not read " + url.lastPathComponent + ".") }
+            } catch { result.notes.append(selection.lastPathComponent + ". " + error.localizedDescription) }
         }
-        for take in result.catalog.tapes.flatMap(\.takes) {
-            var entry = inspect(take,exclude:exclude)
-            if let item = entry.session {
-                do { try result.catalog.edit(take.id) { try $0.update(item,at:take.folder) } }
-                catch { entry = ShelfEntry(state:.changed) }
+        for var take in result.catalog.tapes.flatMap(\.takes) {
+            if take.portable, take.finished, localFolder(take.recordingFolder) {
+                do { try take.loadProject() }
+                catch {
+                    take.attach(nil)
+                    result.notes.append(error.localizedDescription)
+                }
             }
+            var entry = inspect(take,exclude:exclude)
+            do {
+                if let item = entry.session {
+                    let newlyClosed = !take.finished && item.finished
+                    try take.update(item,at:take.folder)
+                    if newlyClosed { try take.loadProject(); entry = inspect(take,exclude:exclude) }
+                }
+                try result.catalog.edit(take.id) { $0 = take }
+            } catch { entry = ShelfEntry(state:.changed) }
             result.entries[take.id] = entry
         }
         return result
+    }
+}
+
+private extension FamilyCatalog {
+    mutating func saveProjects() throws {
+        for i in tapes.indices {
+            for j in tapes[i].takes.indices where tapes[i].takes[j].portable {
+                try tapes[i].takes[j].saveProject()
+            }
+        }
     }
 }
 

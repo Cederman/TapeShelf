@@ -825,7 +825,7 @@ struct MonitorView: View {
 
     func request(_ library: ShelfModel,inputActive: Bool,close: () -> Void) -> NSApplication.TerminateReply {
         if closing { return .terminateLater }
-        guard library.screen.mayQuit() else { return .terminateCancel }
+        guard library.screen.mayQuit(), library.reviewDraft.desk.saveName(library) else { return .terminateCancel }
         closing = true
         library.screen.backgroundWork = "Closing Tape Shelf…"
         if inputActive { waitingForInput = true; pending.enter() }
@@ -864,6 +864,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var preparation: Task<Void,Never>?
     private var window: NSWindow?
     private let readingMenu = ReadingMenu()
+    private lazy var studioMenu = StudioMenu(studio)
     private var fullItem: NSMenuItem?
     private var pinned = false
     private var transitioning = false
@@ -919,6 +920,17 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         withExtendedLifetime(owner) { app.run() }
     }
 
+    private var launchDocuments = [URL]()
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard window != nil else { launchDocuments.append(contentsOf:urls); return }
+        navigate(.archive)
+        guard studio.page == .archive, window?.attachedSheet == nil else {
+            screen.notice = "Finish the open dialog before opening a recording."
+            return
+        }
+        for file in urls { library.openProject(file) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         library.live = { [weak self] in self?.showViewfinder() }
         screen.showShelf = { [weak self] folder in self?.openShelf(folder) }
@@ -950,19 +962,13 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle: "About Tape Shelf", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         updates.attach(to:panel,menu:menu)
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        menu.addItem(withTitle: "Quit Tape Shelf", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let item = NSMenuItem()
         item.submenu = menu
         bar.addItem(item)
+        studioMenu.install(in:bar,application:menu,name:"Tape Shelf")
+        menu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        menu.addItem(withTitle: "Quit Tape Shelf", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         NSApp.mainMenu = bar
-        let edit = NSMenu(title:"Edit")
-        for (name,sel,key) in [("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
-            edit.addItem(withTitle:name,action:NSSelectorFromString(sel),keyEquivalent:key)
-        }
-        let editItem = NSMenuItem(title:"Edit",action:nil,keyEquivalent:"")
-        editItem.submenu = edit
-        bar.addItem(editItem)
         let windowMenu = NSMenu(title:"Window")
         windowMenu.addItem(withTitle:"Show Viewfinder",action:#selector(showViewfinder),keyEquivalent:"1").target = self
         windowMenu.addItem(withTitle:"Archive",action:#selector(showArchive),keyEquivalent:"2").target = self
@@ -1005,6 +1011,10 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         connect()
         library.boot()
+        if !launchDocuments.isEmpty {
+            application(NSApp,open:launchDocuments)
+            launchDocuments.removeAll()
+        }
     }
 
     // Let launch, device startup and the initial shelf read go first. Split
@@ -1142,7 +1152,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if screen.fullScreen { togglePicture() }
-        else if screen.mayQuit() {
+        else if screen.mayQuit(), library.reviewDraft.desk.saveName(library) {
             library.player.pause()
             library.persist()
             sender.miniaturize(nil)

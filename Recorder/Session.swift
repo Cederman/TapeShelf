@@ -38,6 +38,7 @@ enum LocalStore {
         let folder = path.deletingLastPathComponent()
         let temp = folder.appendingPathComponent("." + UUID().uuidString + ".writing")
         let handle = try writer(temp)
+        defer { try? handle.close(); try? FileManager.default.removeItem(at:temp) }
         try handle.write(contentsOf: bytes)
         try handle.synchronize()
         try handle.close()
@@ -178,7 +179,13 @@ struct SegmentInfo: Codable, Identifiable {
     var startMS: Int
     var endMS: Int
     var stem: String { String(format:"Part-%05d",id) }
-    var file: String { stem + ".mkv" }
+    // A verified, renamed file can be used without editing Capture.json.
+    var locatedMaster: String?
+    var file: String { locatedMaster ?? stem + ".mkv" }
+    private enum CodingKeys: String, CodingKey {
+        case id, startMS, endMS, videoFrames, soundFrames, audioPackets, audioLimits, damaged, bytes
+        case pictureSHA256, soundSHA256, indexSHA256, masterSHA256, verified, error, events
+    }
     var videoFrames = 0
     var soundFrames = 0
     var audioPackets = 0
@@ -228,6 +235,7 @@ struct CaptureLogInfo: Codable, Equatable {
 
 struct ArchiveSession: Codable, Identifiable {
     var format = 1
+    var projectLayout: Int?
     var id = UUID()
     var tapeID = UUID()
     var created = Date()
@@ -275,7 +283,7 @@ struct ArchiveSession: Codable, Identifiable {
     func save(_ folder: URL) throws { try LocalStore.json(self,at:folder.appendingPathComponent(Self.indexName)) }
     static func read(_ folder: URL) throws -> Self {
         let session: Self = try LocalStore.load(folder.appendingPathComponent(indexName))
-        guard session.format == 1, times.contains(session.incomingMS),
+        guard session.format == 1, session.projectLayout == nil || session.projectLayout == 1, times.contains(session.incomingMS),
               session.evidence.map({ (0...3_000_000).contains($0.windows) }) ?? true,
               session.clockEvidence?.valid ?? true,
               session.activePart == nil || session.activePart == session.segments.count+1,

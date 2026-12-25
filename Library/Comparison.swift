@@ -22,7 +22,7 @@ extension ReviewDesk {
         case .chapters:
             guard let chapter = selectedChapter(chapters(clip.edits)) else { return nil }
             let t = chapter.atMS
-            return Comparison(title:chapter.approval == nil ? "Possible transition" : "Chapter transition",
+            return Comparison(title:"Chapter transition",
                               before:t == 0 ? -1 : max(0,t-2_000),
                               after:min(clip.duration-1,t+2_000))
         }
@@ -60,7 +60,7 @@ struct ComparisonStage: View {
                 Divider()
                 HStack(spacing:8) {
                     if !tight {
-                        Text("Make a full viewing copy to hear both sides of the transition.")
+                        Text(desk.page == .chapters ? "Select Preview to hear the chapter break." : "Make a full viewing copy to hear both sides of the transition.")
                             .foregroundStyle(Enamel.muted).font(style.label).fixedSize(horizontal:false,vertical:true)
                             .frame(maxWidth:.infinity,alignment:.leading)
                     }

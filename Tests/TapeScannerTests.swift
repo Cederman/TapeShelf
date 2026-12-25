@@ -83,6 +83,14 @@ enum TapeScannerTests {
         precondition(late.map(\.atMS) == [21_500, 22_500])
         for tile in boundary + late { checkPicture(tile.rgb, tile.atMS, 160 * 120 * 3) }
 
+        // A missing frame at +480 ms, a part boundary, a short chapter
+        // with no intact frame and a long dropout before the next picture.
+        for (span,expectedMS) in [(0..<490,460),(1_020..<1_600,1_503),(2_500..<3_500,nil),(6_000..<9_000,8_500)] {
+            let frame = try ChapterFrames.preview(in:span,folder:dir,session:source,check:{})
+            precondition(frame?.atMS == expectedMS)
+        }
+        print("PASS chapter pictures across part boundaries, short intervals and missing frames.")
+
         // Cancel after the first actual picture has crossed the pipe.
         var cancel = false
         do {

@@ -116,10 +116,10 @@ struct TapeGuide: View {
             step(1,"Archive · ⌘2","Open a tape and press ⌘I to edit its label. In the ••• menu, Capture Again adds another pass to that tape. Use New Tape for a different cassette.")
             step(2,"Tape · ⌥⌘1","Make a viewing copy for playback with sound. Space plays or pauses. J and L skip five seconds. Option and the arrow keys move one original frame. ⇧⌘M adds a moment.")
             step(3,"Read the timeline","Drag to seek. Stars mark moments and flags mark chapters. The two rows under the pictures show movement and sound. Press Z to see one minute in detail.")
-            step(4,"Smart Trim · ⌥⌘2","Gold marks sections to check. Compare both sides and choose Keep or Remove. Coral stripes show cuts in your export. Select Likely Blanks can choose several cuts at once. Check each one before exporting.")
-            step(5,"Chapters · ⌥⌘3","Find Scenes suggests chapter points when the picture changes. Review and name the ones you want, or drag to a scene and choose Add at Playhead. Search can find saved chapters.")
-            step(6,"Check the export · ⌘E","Review the length, cuts and chapters before saving an MP4. For a separate excerpt, choose Export a Range in the ••• menu. Tape Shelf saves the MP4 as a separate file.")
-            step(7,"Keep a backup","Copy the complete recording folders and the Shelf.json file from Add → Show Shelf Index. After moving a folder, use Locate Folder. After reconnecting a drive, choose Add → Refresh.")
+            step(4,"Smart Trim · ⌥⌘2","Gold marks sections to check. Compare both sides and choose Keep or Remove. Coral stripes show cuts in the reviewed MP4. Select Likely Blanks can choose several cuts at once. Check each one before exporting.")
+            step(5,"Chapters · ⌥⌘3","Choose Find Scenes, then Preview to check a break. Type a title and press Tab for the next one. Remove a false break with the bin. To add a chapter, drag to the scene and choose Add at Playhead.")
+            step(6,"Export the recording","In Chapters, Export MKV saves the full picture and sound with your chapters. For a smaller MP4 with your cuts, press ⌘E. Choose Show in Finder when the checks finish.")
+            step(7,"Keep a backup","Choose ••• → Show Recording Folder. Back up the entire folder and Shelf.json from Add → Show Shelf Index. Double-click the .tapeshelf file after a move. Use Locate Recording to switch to a copy.")
         }
     }
 

@@ -112,9 +112,9 @@ struct MovieChapter: Codable, Equatable, Sendable {
     // Only the elapsed-time mode has a knowable output grid at this point.
     // ReviewLog independently checks the positions against emitted ticks.
     static func mapped(_ chapters: [ApprovedChapter], duration: Int,
-                       range: ClipRange = ClipRange(), cuts: [ReviewedCut] = []) throws -> [Self] {
+                       range: ClipRange = ClipRange(), cuts: [ReviewedCut] = [], forMP4: Bool = true) throws -> [Self] {
         guard !chapters.isEmpty else { return [] }
-        guard chapters.count <= ApprovedChapter.maximumCount else {
+        guard !forMP4 || chapters.count <= ApprovedChapter.maximumCount else {
             throw ArchiveError("Keep at most 255 chapters in one MP4.")
         }
         let source = try range.checked(duration)
@@ -146,7 +146,7 @@ struct MovieChapter: Codable, Equatable, Sendable {
             chapter.title = try ApprovedChapter.normalizedTitle(chapter.title)
             result.append(Self(source: chapter, movieMS: output))
         }
-        guard result.count < ApprovedChapter.maximumCount || result.first?.movieMS == 0 else {
+        guard !forMP4 || result.count < ApprovedChapter.maximumCount || result.first?.movieMS == 0 else {
             throw ArchiveError("Leave room for the opening chapter or start the first chapter at the beginning.")
         }
         return result
@@ -155,7 +155,7 @@ struct MovieChapter: Codable, Equatable, Sendable {
 
 // An MP4 chapter track starts at zero. Explicitly fill any lead-in instead
 // of allowing the muxer to move the user's first chapter back to zero.
-private struct ChapterTrack {
+struct ChapterTrack {
     let entries: [MovieChapter]
     let duration: Int
     var opening: String? { entries.first?.movieMS == 0 ? nil : "Opening" }
@@ -166,9 +166,11 @@ private struct ChapterTrack {
             (items[i].0, i+1 < items.count ? items[i+1].0 : duration, items[i].1)
         }
     }
-    var metadata: Data {
+    var metadata: Data { Self.metadata(sections) }
+
+    static func metadata(_ sections: [(start:Int,end:Int,title:String)], pictures: [Int:String] = [:]) -> Data {
         var file = ";FFMETADATA1\n"
-        for chapter in sections {
+        for (index,chapter) in sections.enumerated() {
             file += "[CHAPTER]\nTIMEBASE=1/1000\nSTART=\(chapter.start)\nEND=\(chapter.end)\ntitle="
             // Escaping scalars also handles a delimiter followed by a
             // combining mark. Line breaks and controls were rejected above.
@@ -180,6 +182,7 @@ private struct ChapterTrack {
                 file.unicodeScalars.append(scalar)
             }
             file += "\n"
+            if let picture = pictures[index] { file += "THUMBNAIL=\(picture)\n" }
         }
         return Data(file.utf8)
     }
@@ -505,12 +508,29 @@ private final class ReviewTimeline {
 // any removed gaps), then decoded movie time, then checked file groups.
 // No wall-clock estimate is presented as work done.
 struct MovieProgress: Equatable, Sendable {
-    enum Stage: Int, Sendable { case prepare, convert, decode, validate, published }
+    enum Stage: Int, Sendable { case prepare, checkSource, convert, copy, decode, validate, published }
     var stage: Stage = .prepare
     var done = 0
     var total = 0
     var detail = ""
     var cancelling = false
+    var lossless = false
+
+    // The movie, the CRT and spoken progress use the same three passes.
+    // These are fractions of the work in this pass, never time estimates.
+    var pass: Int {
+        switch stage {
+        case .prepare,.checkSource,.convert: return 1
+        case .copy,.decode: return 2
+        case .validate,.published: return 3
+        }
+    }
+    var reelShare: Double { stage == .published ? 1 : (Double(pass-1)+fraction)/3 }
+    func fill(_ lane: Int) -> Double {
+        if stage == .published || pass > lane { return 1 }
+        return lane == pass ? fraction : 0
+    }
+
     var fraction: Double { total <= 0 ? 0 : min(1,max(0,Double(done)/Double(total))) }
 }
 
@@ -520,10 +540,10 @@ final class ReviewJob: @unchecked Sendable {
     private let lock = NSLock()
     private var measurement = MovieProgress()
     var progress: MovieProgress { lock.withLock { measurement } }
-    private func update(_ stage: MovieProgress.Stage, _ amount: Int, _ total: Int, _ detail: String) {
+    func update(_ stage: MovieProgress.Stage, _ amount: Int, _ total: Int, _ detail: String, lossless: Bool = false) {
         lock.withLock {
             guard !cancelled else { return }
-            measurement = MovieProgress(stage:stage,done:min(amount,total),total:total,detail:detail)
+            measurement = MovieProgress(stage:stage,done:min(amount,total),total:total,detail:detail,lossless:lossless)
         }
     }
     private var cancelled = false
@@ -537,17 +557,27 @@ final class ReviewJob: @unchecked Sendable {
         }
         for child in active where child.isRunning { child.terminate() }
     }
-    private func check() throws {
+    func check() throws {
         if lock.withLock({cancelled}) { throw ArchiveError("Export cancelled. Original files are unchanged.") }
     }
-    private func launch(_ child: Process) throws {
+    // Cancellation and the final rename share a boundary. A late Cancel
+    // can't turn a published file into a reported failure.
+    func publishMKV(_ publish: () throws -> Void) throws {
+        try lock.withLock {
+            guard !cancelled else { throw ArchiveError("Export cancelled.") }
+            try publish()
+            measurement = MovieProgress(stage:.published,done:1,total:1,detail:"MKV ready",lossless:true)
+        }
+    }
+
+    func launch(_ child: Process) throws {
         try lock.withLock {
             guard !cancelled else { throw ArchiveError("Export cancelled.") }
             try child.run()
             children.append(child)
         }
     }
-    private func retire(_ child: Process, abort: Bool) {
+    func retire(_ child: Process, abort: Bool) {
         if abort && child.isRunning { child.terminate() }
         child.waitUntilExit()
         lock.withLock { children.removeAll { $0 === child } }
@@ -632,7 +662,7 @@ final class ReviewJob: @unchecked Sendable {
         } else { try combine(nil) }
     }
 
-    private func ensureIntegrity(_ paths: SegmentPaths, _ part: SegmentInfo) throws {
+    func ensureIntegrity(_ paths: SegmentPaths, _ part: SegmentInfo) throws {
         for file in [paths.master,paths.journal] {
             let values = try file.resourceValues(forKeys:[.isSymbolicLinkKey,.isRegularFileKey])
             guard values.isRegularFile == true && values.isSymbolicLink != true else { throw ArchiveError("Missing capture components.") }
@@ -664,7 +694,7 @@ final class ReviewJob: @unchecked Sendable {
         var total = 0
         var track: ChapterTrack?
         let sources = try selections.map { request -> ArchiveSession in
-            let session = try ArchiveSession.read(request.folder)
+            let session = try RecordingFolder.readMedia(request.folder,check:check)
             guard session.finished else { throw ArchiveError("Recover or finish the recording before exporting.") }
             guard session.id == request.id, session.mediaKey == request.key else {
                 throw ArchiveError("The chosen folder no longer matches the recording. Locate the original.")
@@ -686,7 +716,8 @@ final class ReviewJob: @unchecked Sendable {
             return session
         }
         let tools = try MediaTools.locate()
-        let root = options.destination ?? first.folder
+        let root = try RecordingFolder.exportDestination(options.destination,capture:first.folder,
+            portable:sources[0].projectLayout == 1 && first.folder.lastPathComponent == "Capture")
         guard try LocalStore.free(root) > 500_000_000 else { throw ArchiveError("Choose a local folder with more free space.") }
         let id = UUID().uuidString
         let prefix = sources.count == 1 ? "VHS " : "Combined "
@@ -849,23 +880,30 @@ final class ReviewJob: @unchecked Sendable {
         try launch(child)
         // Drain concurrently with the decode. The movie itself goes to the
         // null muxer. Only FFmpeg's key-value progress lines reach this pipe.
-        var pending = Data()
+        readProgress(telemetry.fileHandleForReading,stage:.decode,total:frames*20,detail:"Picture & sound")
+        retire(child,abort:false)
+        try check()
+        guard child.terminationStatus == 0 else { throw ArchiveError("The MP4 could not be decoded completely.") }
+        update(.decode,frames*20,frames*20,"Picture & sound")
+    }
+
+    // Shared by real-time FFmpeg progress from the MKV muxer and MP4
+    // playback check. The output clock can lag or repeat at interleaves.
+    func readProgress(_ pipe: FileHandle, stage: MovieProgress.Stage, total: Int, detail: String) {
+        var pending = Data(), last = 0
         while true {
-            let bytes = telemetry.fileHandleForReading.availableData
+            let bytes = pipe.availableData
             if bytes.isEmpty { break }
             pending.append(bytes)
             while let end = pending.firstIndex(of:10) {
                 let line = String(decoding:pending[..<end],as:UTF8.self)
                 pending.removeSubrange(...end)
-                if line.hasPrefix("out_time_us="), let us = Int(line.dropFirst(12)), us >= 0 {
-                    update(.decode,us/1000,frames*20,"Picture & sound")
+                if line.hasPrefix("out_time_us="), let us = Int(line.dropFirst(12)), us/1000 > last {
+                    last = min(total,us/1000)
+                    update(stage,last,total,detail,lossless:stage == .copy)
                 }
             }
             if pending.count > 4096 { pending.removeAll() }
         }
-        retire(child,abort:false)
-        try check()
-        guard child.terminationStatus == 0 else { throw ArchiveError("The MP4 could not be decoded completely.") }
-        update(.decode,frames*20,frames*20,"Picture & sound")
     }
 }

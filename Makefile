@@ -170,14 +170,20 @@ $(BUILD)/log-duration: Recorder/Matroska.swift Recorder/AudioLimits.swift Record
 	mkdir -p $(BUILD)
 	swiftc -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 
-.PHONY: test-recorder test-review-export
+.PHONY: test-recorder test-review-export test-mkv test-projects
+test-projects: $(BUILD)/recorder-tests
+	$(BUILD)/recorder-tests --projects
+
+test-mkv: $(BUILD)/recorder-tests
+	$(BUILD)/recorder-tests --mkv
+
 test-review-export: $(BUILD)/recorder-tests
 	$(BUILD)/recorder-tests --review-export
 
 test-recorder: $(BUILD)/recorder-tests
 	$(BUILD)/recorder-tests
 
-$(BUILD)/recorder-tests: $(ARCHIVE) Tests/RecorderTests.swift Tests/StorageTests.swift Tests/CatalogTests.swift Tests/RestartTests.swift Tests/CutExportTests.swift Tests/TapeActivityTests.swift Tests/ChapterExportTests.swift Tests/TapeScenesTests.swift Tests/TapeScannerTests.swift Tests/TapeEditTests.swift Tests/FullReviewTests.swift
+$(BUILD)/recorder-tests: $(ARCHIVE) Tests/RecorderTests.swift Tests/StorageTests.swift Tests/CatalogTests.swift Tests/RestartTests.swift Tests/CutExportTests.swift Tests/TapeActivityTests.swift Tests/ChapterExportTests.swift Tests/TapeScenesTests.swift Tests/TapeScannerTests.swift Tests/TapeEditTests.swift Tests/FullReviewTests.swift Tests/MKVTests.swift Tests/ProjectTests.swift
 	mkdir -p $(BUILD)
 	swiftc -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 

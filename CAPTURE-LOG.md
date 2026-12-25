@@ -1,6 +1,6 @@
 # VHS recording log · version 1
 
-**Find the file** in the Mac viewfinder with **Log** during capture or **Report → Show Log** afterward. In Archive, choose **Show Log** from a clip’s ••• menu. Keep `CaptureLog.jsonl` beside `Capture.json`, `Capture report.md` and every `Part-*.csv` and `Part-*.mkv`. Earlier versions did not write the signal log.
+**Find the file** in the Mac viewfinder with **Log** during capture or **Report → Show Log** afterward. In Archive, choose **Show Log** from a clip’s ••• menu. New recordings keep `CaptureLog.jsonl` inside `Capture/` with `Capture.json`, `Capture report.md` and every `Part-*.csv` and `Part-*.mkv`. Move the whole recording folder together. Older recordings may keep these files at the top level or have no signal log.
 
 **For a transfer you want to keep in full**, leave **Possible end → Keep recording** selected. A warning can help you find sections to review. It does not operate the Panasonic, cut frames, or prove what remains on the tape.
 
@@ -17,7 +17,7 @@ The capture device cannot read the cassette compartment or transport position. E
 
 ## Use the local reader
 
-The optional [Python 3 reader](Tools/read_capture_log.py) uses the standard library only. Run these commands from the directory containing this guide. Replace the sample folder with the actual recording folder. Each command reads metadata only and prints to the terminal. Use a new destination if redirecting the output.
+The optional [Python 3 reader](Tools/read_capture_log.py) uses the standard library only. Run these commands from the directory containing this guide. Pass the recording folder, its `Capture/` subfolder or the log itself. Each command reads metadata only and prints to the terminal. Use a new destination if redirecting the output.
 
 ```sh
 python3 Tools/read_capture_log.py "/path/to/VHS recording"
@@ -33,7 +33,7 @@ python3 Tools/read_capture_log.py "/path/to/VHS recording" --events
 
 ## Match a reading to a frame
 
-1. Read UTF-8 lines terminated by LF. Each is a JSON object. Use `sessionID` to join `Capture.json.id` and `tapeID` for the tape group at capture time. The Archive index `Shelf.json` stores later labels, grouping, moments, approved cuts and chapters separately. For a recovered take, see `captureLog.sourceSessionID` in the recovered manifest.
+1. Read UTF-8 lines terminated by LF. Each is a JSON object. Use `sessionID` to join `Capture.json.id` and `tapeID` for the tape group at capture time. For new recordings, `Recording.tapeshelf` stores moments, notes, cuts and chapters. The Archive index `Shelf.json` tracks locations and grouping. It also stores edits for older recordings. For a recovered take, see `captureLog.sourceSessionID` in the recovered manifest.
 2. Use `atMS` and `throughMS` as the start and end of an approximate interval on the **recording** timeline, in milliseconds. Use half-open ranges for samples. A poll can overlap the start or end of the saved media. Clamp to available packet times. For exact data use the packet indexes. The elapsed time refers to this capture, independent of the VCR counter.
 3. When available, `part` and `frame` are one-based. For part 2 and frame 5, open `Part-00002.csv` and take the fifth row with `track=v`. Match `frameHostNS` to `host_ns` as an integer string, and `frameMS` to `session_ms`. This is a real, already-written reference frame near the measurement. Writer look-ahead means the reference usually precedes the poll. Use all rows in the interval when processing a section.
 4. The packet CSV also gives `part_ms`, `bytes`, `complete` and `payload_offset`. Track `a` stores stereo PCM blocks with `bytes/4` sample frames. The byte offset belongs to the initial uncompressed spool. Seek in the final Matroska master by part time and frame order. Retain the source indexes even after export.

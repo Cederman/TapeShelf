@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import AppKit
+
+// Both the app and Interface Lab assemble their own menus. Keep AppKit's
+// window commands available even while an inline title is being edited.
+@MainActor final class StudioMenu: NSObject, NSMenuItemValidation {
+    private let studio: StudioState
+    init(_ studio: StudioState) { self.studio = studio }
+
+    func install(in bar: NSMenu, application: NSMenu, name: String) {
+        application.addItem(withTitle:"Hide " + name,action:#selector(NSApplication.hide(_:)),keyEquivalent:"h").target = NSApp
+        let edit = NSMenu(title:"Edit")
+        edit.addItem(withTitle:"Undo",action:#selector(undoEdit),keyEquivalent:"z").target = self
+        edit.addItem(.separator())
+        for (name,sel,key) in [("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
+            edit.addItem(withTitle:name,action:NSSelectorFromString(sel),keyEquivalent:key)
+        }
+        let item = NSMenuItem(title:"Edit",action:nil,keyEquivalent:"")
+        item.submenu = edit
+        bar.addItem(item)
+
+        // These keys belong to the visible Archive, even when macOS has
+        // kept a shortcut from a different project or the shelf behind it.
+        let archive = NSMenu(title:"Archive")
+        for (index,style) in ShelfStyle.allCases.enumerated() {
+            let option = archive.addItem(withTitle:style.rawValue,action:#selector(selectTool(_:)),
+                                         keyEquivalent:String(index+1))
+            option.tag = index
+            option.keyEquivalentModifierMask = [.option,.command]
+            option.target = self
+        }
+        let section = NSMenuItem(title:"Archive",action:nil,keyEquivalent:"")
+        section.submenu = archive
+        bar.addItem(section)
+    }
+
+    private var editor: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+    private var review: ReviewDesk? {
+        let model = studio.library, desk = model.reviewDraft.desk
+        guard studio.page == .archive, model.inReview, desk.page != .notes,
+              NSApp.keyWindow?.sheetParent == nil, NSApp.keyWindow?.attachedSheet == nil,
+              let clip = model.take, desk.canUndo(clip),
+              desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) else { return nil }
+        return desk
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(undoEdit) { return editor?.undoManager?.canUndo == true || review != nil }
+        let model = studio.library, draft = model.reviewDraft, i = menuItem.tag
+        guard ReviewPage.allCases.indices.contains(i), ShelfStyle.allCases.indices.contains(i) else { return false }
+        let tool = ReviewPage.allCases[i], style = ShelfStyle.allCases[i]
+        menuItem.title = model.inReview ? tool.rawValue : style.rawValue
+        let selected = model.inReview ? draft.desk.page == tool : model.index.style == style
+        menuItem.state = selected && studio.page == .archive ? .on : .off
+        guard studio.page == .archive, NSApp.keyWindow?.sheetParent == nil,
+              NSApp.keyWindow?.attachedSheet == nil else { return false }
+        return model.inReview ? model.take != nil && !draft.changing : !model.loading
+    }
+
+    @objc func selectTool(_ item: NSMenuItem) {
+        guard validateMenuItem(item) else { return }
+        let model = studio.library, desk = model.reviewDraft.desk
+        if model.inReview {
+            if desk.saveName(model) { desk.page = ReviewPage.allCases[item.tag] }
+        } else { model.index.style = ShelfStyle.allCases[item.tag] }
+    }
+
+    @objc private func undoEdit() {
+        if let manager = editor?.undoManager, manager.canUndo { manager.undo() }
+        else { review?.undo(studio.library) }
+    }
+}

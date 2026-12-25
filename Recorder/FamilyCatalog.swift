@@ -3,9 +3,8 @@ import Foundation
 import CryptoKit
 import Darwin
 
-// The catalogue is a local collection of references. It never writes to a
-// capture. A fresh index can recover the technical data from Capture.json.
-// Edits, manual grouping and reordering are kept in the user's shelf file.
+// Archive owns tape grouping and locations. Only older recordings keep
+// their clip edits in the local shelf index.
 enum TapeSize: String, Codable, CaseIterable {
     case vhs = "VHS"
     case compact = "VHS-C"
@@ -135,11 +134,77 @@ struct TakeLink: Codable, Identifiable, Equatable {
     var finished: Bool
     var key: String?
     var marked: Int
-    var trim = ClipRange()
-    var moments = [SavedMoment]()
     var viewingCopy: String?
-    var decisions: TapeEdits?
+    var projectName: String?
+    var volumeID: String?
+    private var legacyTrim: ClipRange?
+    private var legacyMoments: [SavedMoment]?
+    private var legacyDecisions: TapeEdits?
+    private var legacyExport: RecordingProject.Export?
+
+    // Project contents are available to review and search in memory only.
+    private enum CodingKeys: String, CodingKey {
+        case id, originalTape, path, previous, title, created, duration, checked, issues, finished, key, marked
+        case viewingCopy, projectName, volumeID, legacyExport
+        case legacyTrim = "trim", legacyMoments = "moments", legacyDecisions = "decisions"
+    }
+    private(set) var originalProject: RecordingProject?
+    var project: RecordingProject?
+    var portable: Bool { projectName != nil }
+    var recordingFolder: URL { portable ? folder.deletingLastPathComponent() : folder }
+    var exports: URL { RecordingFolder.exports(for:folder,portable:portable) }
+    var document: URL? { projectName.map { recordingFolder.appendingPathComponent($0) } }
+    var mkv: URL { recordingFolder.appendingPathComponent(RecordingFolder.movieName) }
+    mutating func rememberCopy(_ file: URL) {
+        if portable, file.deletingLastPathComponent().standardizedFileURL.path == exports.standardizedFileURL.path {
+            project?.viewingCopy = "Exports/" + file.lastPathComponent
+            viewingCopy = nil
+        } else { viewingCopy = file.path }
+    }
+    var trim: ClipRange {
+        get { project?.trim ?? legacyTrim ?? ClipRange() }
+        set { if portable { project?.trim = newValue } else { legacyTrim = newValue } }
+    }
+    var moments: [SavedMoment] {
+        get { project?.moments ?? legacyMoments ?? [] }
+        set { if portable { project?.moments = newValue } else { legacyMoments = newValue } }
+    }
+    var decisions: TapeEdits? {
+        get { project?.edits ?? legacyDecisions }
+        set { if portable { project?.edits = newValue ?? TapeEdits() } else { legacyDecisions = newValue } }
+    }
+    var lastExport: RecordingProject.Export? {
+        get { project?.lastExport ?? legacyExport }
+        set { if portable { project?.lastExport = newValue } else { legacyExport = newValue } }
+    }
     var edits: TapeEdits { decisions ?? TapeEdits() }
+
+    mutating func attach(_ value: RecordingProject?, named name: String? = nil) {
+        if let name { projectName = name }
+        project = value
+        originalProject = value
+    }
+
+    mutating func loadProject() throws {
+        guard var file = document else { return }
+        guard RecordingFolder.directory(recordingFolder) else { throw ArchiveError("Reconnect the recording disk.") }
+        if !RecordingFolder.regular(file) {
+            let candidates = try FileManager.default.contentsOfDirectory(at:recordingFolder,includingPropertiesForKeys:nil,
+                options:[.skipsHiddenFiles]).filter { $0.pathExtension.lowercased() == "tapeshelf" }
+            guard candidates.count == 1 else { throw ArchiveError("Locate the .tapeshelf project for this recording.") }
+            file = candidates[0]
+        }
+        let value = try RecordingProject.load(file)
+        guard value.recordingID == id, value.tapeID == originalTape, value.mediaKey == key,
+              value.durationMS == duration else { throw ArchiveError("The project belongs to a different recording.") }
+        attach(value,named:file.lastPathComponent)
+    }
+
+    mutating func saveProject() throws {
+        guard project != originalProject else { return }
+        guard let project, let originalProject, let document else { throw ArchiveError("Reopen the original project.") }
+        attach(try project.save(to:document,replacing:originalProject))
+    }
     var folder: URL { URL(fileURLWithPath:path,isDirectory:true) }
     init(_ item: ArchiveSession, at folder: URL) {
         id = item.id
@@ -153,7 +218,29 @@ struct TakeLink: Codable, Identifiable, Equatable {
         finished = item.finished
         marked = item.moments.count
         key = item.finished ? item.mediaKey : nil
+        if item.projectLayout == 1 && folder.lastPathComponent == "Capture" {
+            projectName = RecordingFolder.projectName
+            volumeID = try? folder.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString
+        } else {
+            legacyTrim = ClipRange()
+            legacyMoments = []
+        }
     }
+    init(metadata value: RecordingProject, file: URL) {
+        id = value.recordingID
+        originalTape = value.tapeID
+        path = file.deletingLastPathComponent().appendingPathComponent(value.capture,isDirectory:true).standardizedFileURL.path
+        title = value.title
+        created = value.created
+        duration = value.durationMS
+        checked = 0
+        issues = true
+        finished = false
+        marked = 0
+        key = value.mediaKey
+        attach(value,named:file.lastPathComponent)
+    }
+
     func matches(_ item: ArchiveSession) -> Bool {
         guard item.id == id, item.tapeID == originalTape else { return false }
         return key.map { item.finished && item.mediaKey == $0 } ?? true
@@ -164,10 +251,18 @@ struct TakeLink: Codable, Identifiable, Equatable {
         self = TakeLink(item,at:folder)
         previous = old.previous
         if path != old.path { previous = Array(([old.path]+previous.filter { $0 != path && $0 != old.path }).prefix(5)) }
-        moments = old.moments
-        trim = old.trim
+        guard old.portable == portable else {
+            throw ArchiveError("Choose the complete recording folder, including its project and Capture folder.")
+        }
+        if portable {
+            attach(old.project,named:old.projectName)
+        } else {
+            moments = old.moments
+            trim = old.trim
+            decisions = old.decisions
+            lastExport = old.lastExport
+        }
         viewingCopy = old.viewingCopy
-        decisions = old.decisions
     }
 }
 struct TapeCard: Codable, Identifiable, Equatable {
@@ -182,7 +277,8 @@ struct TapeCard: Codable, Identifiable, Equatable {
         let fields = [label.name,label.filmed,label.about,label.notes,label.format.rawValue,code]
         let clips = takes.flatMap { [$0.title,String($0.id.uuidString.prefix(8))]+$0.moments.map(\.name) }
         let chapters = takes.flatMap { $0.edits.chapters.map(\.title) }
-        return (fields+clips+chapters).joined(separator:" ")
+        let notes = takes.compactMap { $0.project?.notes }
+        return (fields+clips+chapters+notes).joined(separator:" ")
     }
 }
 enum TakeState: String, Equatable {
@@ -319,6 +415,12 @@ struct FamilyCatalog: Codable, Equatable {
         for tape in tapes {
             try tape.label.validate()
             for item in tape.takes {
+                if let name = item.projectName {
+                    guard !name.contains("/"), !name.contains("\0"), !name.hasPrefix("."),
+                          name.lowercased().hasSuffix(".tapeshelf"), item.folder.lastPathComponent == "Capture" else {
+                        throw ArchiveError("The Archive entry has an invalid project path.")
+                    }
+                }
                 guard item.path.hasPrefix("/"), ArchiveSession.times.contains(item.duration),
                       ArchiveSession.times.contains(item.checked),(0...1000000).contains(item.marked),
                       Set(item.moments.map(\.id)).count == item.moments.count,

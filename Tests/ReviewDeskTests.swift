@@ -55,7 +55,129 @@ import AppKit
         desk.analyzed = true
     }
 
+    static func exportScreen(_ model: ShelfModel) throws {
+        let job = ReviewJob()
+        var scene: ReviewBackdrop { ReviewBackdrop(progress:job.progress) }
+        for stage in [MovieProgress.Stage.checkSource,.copy,.validate] {
+            job.update(stage,3,4,"Checking",lossless:true)
+            let pass = job.progress.pass
+            let shot = try InterfaceTests.render(scene,as:"tv-\(pass)",width:539,height:422)
+            // Sample the painted screen, with one point well inside each
+            // fill and one past the active head. A glow leaking into the
+            // next row used to erase the gold and mint bars.
+            for (i,y) in [161,179,196].enumerated() {
+                func lit(_ x: Int) -> Bool {
+                    let color = shot.colorAt(x:x*shot.pixelsWide/539,y:y*shot.pixelsHigh/422)!.usingColorSpace(.sRGB)!
+                    let r = color.redComponent, g = color.greenComponent, b = color.blueComponent
+                    switch i {
+                    case 0: return r > 0.7 && r > g+0.12
+                    case 1: return r > 0.68 && g > 0.6 && r > b+0.12
+                    default: return g > 0.64 && b > 0.57 && g > r+0.12
+                    }
+                }
+                precondition(lit(360) == (i < pass) && lit(411) == (i+1 < pass),
+                             "Unexpected TV stripe \(i+1) during export pass \(pass).")
+            }
+        }
+        try InterfaceTests.render(scene,as:"tv-high",width:360,height:202,enhanced:true)
+        try InterfaceTests.render(scene,as:"tv-tall",width:360,height:575)
+        try InterfaceTests.render(scene,as:"tv-wide",width:800,height:210)
+        let closeUp = scene.frame(width:1536,height:1024).offset(x:-244,y:80)
+        try InterfaceTests.render(closeUp,as:"tv-detail",width:500,height:382)
+        job.update(.checkSource,39,80,"Checking part 40 of 77",lossless:true)
+        let narrow = ReviewRoom(model:model,clip:model.take!,message:nil,height:264,job:job) {}
+        try InterfaceTests.render(ExportMeter(value:job.progress).padding().background(Paper.recess),
+                                  as:"mkv-meter",width:590,height:85)
+        try InterfaceTests.render(ExportMeter(value:job.progress).padding().background(Paper.recess),
+                                  as:"mkv-meter-large",width:412,height:95,enhanced:true)
+        try InterfaceTests.render(narrow,as:"tv-narrow",width:380,height:264,enhanced:true)
+        job.update(.validate,56,80,"Checking sound",lossless:true)
+        print("PASS separate red, gold and mint fills on the illustrated TV through all three export passes.")
+        for (tag,w,h) in [("tall",360.0,575.0),("high",360,202),("standard",539,422)] {
+            let room = ReviewRoom(model:model,clip:model.take!,message:nil,height:h,job:job) {}
+            try InterfaceTests.render(room,as:"tv-caption-"+tag,width:w,height:h,enhanced:tag=="high")
+        }
+        job.update(.decode,61_200,87_400,"Picture & sound")
+        try InterfaceTests.render(narrow,as:"tv-mp4",width:380,height:264,enhanced:true)
+    }
+
+    private static func chapterScreens(_ model: ShelfModel, _ desk: ReviewDesk) throws {
+        let clip = model.take!, prior = model.index, entry = model.ready
+        let position = model.player.point, chapter = desk.chapterID
+        let activity = desk.activity, film = desk.film, previousPair = desk.pair
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
+        defer {
+            try? FileManager.default.removeItem(at:folder)
+            desk.pair = previousPair
+            model.index = prior
+            model.entries[clip.id] = entry
+            model.latest = nil
+            desk.fixture = true
+            desk.film = film
+            desk.activity = activity
+            desk.chapterID = chapter
+            model.player.load(clip:clip.id,copy:nil,duration:clip.duration,session:nil)
+            model.player.seek(position)
+        }
+        func pair(_ name: String) throws {
+            try InterfaceTests.render(ArchiveView(model:model),as:"chapter-"+name,width:1060,height:784)
+            try InterfaceTests.render(ArchiveView(model:model),as:"chapter-"+name+"-large",width:706,height:522,enhanced:true)
+        }
+        // No buttons are invoked on these offscreen synthetic cards.
+        desk.fixture = false
+        desk.pair = [62,66].map { TapeThumbnail(atMS:$0*1000,rgb:film[$0].rgb) }
+        try model.index.edit(clip.id) { $0.path = folder.path }
+        try pair("edited")
+        try InterfaceTests.render(ArchiveView(model:model),as:"chapter-medium",width:816,height:690)
+        let markers = try MKVMarker.snapshot(clip.edits.chapters,origin:0,end:clip.duration)
+        try model.index.edit(clip.id) { $0.lastExport = .init(chapters:markers) }
+        // Only file presence is read by this screen. MKVTests checks the contents.
+        let movie = model.take!.mkv
+        try Data().write(to:movie,options:.withoutOverwriting)
+        model.latest = movie
+        try pair("mkv")
+        model.latest = nil
+        var renamed = clip.edits
+        renamed.chapters[0].title = "Vid bryggan i skärgården"
+        try model.index.edit(clip.id) { $0.decisions = renamed }
+        try pair("stale")
+        try FileManager.default.removeItem(at:movie)
+        desk.activity = nil
+        desk.film = []
+        model.entries[clip.id] = ShelfEntry(state:.missing)
+        try pair("missing")
+        model.entries[clip.id] = entry
+        desk.fixture = true
+        let duration = 10_800_000
+        var many = TapeEdits()
+        many.chapters = (1...539).map { ApprovedChapter(atMS:$0*20_000,title:"Chapter \($0)") }
+        try model.index.edit(clip.id) {
+            $0.duration = duration
+            $0.decisions = many
+            $0.lastExport = nil
+        }
+        desk.film = many.chapters.enumerated().map { i,c in TapeThumbnail(atMS:c.atMS+480,rgb:film[(i*18)%film.count].rgb) }
+        model.player.load(clip:clip.id,copy:nil,duration:duration,session:nil)
+        let rows = desk.chapters(model.take!.edits)
+        precondition(rows.count == 539)
+        desk.chapterID = rows.first!.id
+        try pair("long")
+        let step = { (delta: Int) in desk.step(delta,in:model) }
+        desk.chapterID = rows.last!.id
+        step(-1)
+        precondition(desk.chapterID == rows[537].id && model.player.point == 10_760_000)
+        step(-1)
+        precondition(desk.chapterID == rows[536].id && model.player.point == 10_740_000)
+        step(1)
+        step(1)
+        step(1)
+        precondition(desk.selectedChapter(rows)?.atMS == 10_780_000 && desk.focus?.id == rows.last!.id)
+        print("PASS MKV receipt, stale and missing projects, 539 chapters in a three-hour review at both text sizes.")
+    }
+
     static func run(_ model: ShelfModel) throws {
+        try exportScreen(model)
         let draft = model.reviewDraft
         let desk = draft.desk
         let prior = model.take!
@@ -92,10 +214,30 @@ import AppKit
         desk.issue = nil
         try InterfaceTests.render(ArchiveView(model:model),as:"cut",width:1060,height:784)
         desk.page = .chapters
+        desk.analyzed = false
+        try InterfaceTests.render(ArchiveView(model:model),as:"chapter-empty",width:1060,height:784)
+        try InterfaceTests.render(ArchiveView(model:model),as:"chapter-empty-large",width:706,height:522,enhanced:true)
+        desk.analyzed = true
+        precondition(desk.edit(model) { $0.addScenes(desk.suggestions) })
         desk.chapterID = "hint-64000"
         model.player.seek(64_000)
         try InterfaceTests.render(ArchiveView(model:model),as:"chapters",width:1060,height:784)
         try InterfaceTests.render(ArchiveView(model:model),as:"chapters-large",width:706,height:522,enhanced:true)
+        let found = model.take!.edits.chapters
+        precondition(found.map(\.title) == ["Chapter 1","Chapter 2"])
+        desk.pendingName = (found[1].id,"Kväll hemma")
+        precondition(desk.saveName(model))
+        try autoreleasepool { try chapterScreens(model,desk) }
+        precondition(desk.edit(model) {
+            $0.chapters.removeAll { $0.id == found[0].id }
+            $0.dismissed.insert(42_000)
+        })
+        precondition(desk.edit(model) { $0.addScenes(desk.suggestions) })
+        precondition(model.take!.edits.chapters.map(\.title) == ["Kväll hemma"])
+        desk.undo(model)
+        precondition(desk.focus?.id == "hint-64000" && model.take!.edits.chapters.count == 2)
+        desk.undo(model)
+        desk.undo(model)
         let chapter = ApprovedChapter(atMS:64_000,title:"Kväll hemma",suggestedMS:64_000)
         precondition(Paper.clock(64_000) == "1:04" && Paper.clock(92_000) == "1:32")
         precondition(Paper.clock(7_231_560,precise:true) == "2:00:31.560")

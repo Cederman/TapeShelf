@@ -68,7 +68,7 @@ struct ArchiveView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduced
     private func returnToShelf() {
-        guard model.inReview, !edit, !locations, !confirmRecovery else { return }
+        guard model.inReview, !edit, !locations, !confirmRecovery, model.reviewDraft.desk.saveName(model) else { return }
         resumeFocus = model.index.selected
         model.back()
     }

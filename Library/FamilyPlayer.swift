@@ -106,7 +106,8 @@ struct AtPlayhead<Content: View>: View {
     // Every attachment gets a fresh token, even when restoring the same
     // player item. Queued notifications must never finish a later preview.
     private var binding = UUID()
-    private var audition: (original: AVPlayerItem, anchor: Int, plan: AuditionPlan)?
+    private var audition: (original: AVPlayerItem?, anchor: Int, plan: AuditionPlan)?
+    private var temporaryPreview: PreviewFile?
     private var preparing: Task<Void,Never>?
     private var seeking = false
     #if PREVIEW_TEST
@@ -304,6 +305,55 @@ struct AtPlayhead<Content: View>: View {
         audition(plan)
     }
 
+    // A project can be reviewed before a full viewing copy exists. Use
+    // the same checked, bounded range exporter and discard its MP4 on exit.
+    private final class PreviewFile: @unchecked Sendable {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TapePreview-" + UUID().uuidString)
+        let movie: URL
+        init(_ job: ReviewJob, selection: MovieSelection) throws {
+            try LocalStore.directory(directory)
+            do {
+                var options = ReviewOptions()
+                options.destination = directory
+                movie = try job.export(selections:[selection],options:options)
+            } catch {
+                try? FileManager.default.removeItem(at:directory)
+                throw error
+            }
+        }
+        deinit { try? FileManager.default.removeItem(at:directory) }
+    }
+
+    func previewChapter(atMS: Int, clip: TakeLink, session: ArchiveSession) {
+        guard link == clip.id, clip.matches(session), !checkingCopy, live?.hasCapture != true,
+              let plan = AuditionPlan(length:length,at:atMS), let range = plan.ranges.first else { return }
+        pause()
+        seek(atMS)
+        if available { audition(plan); return }
+        detach()
+        let id = binding, job = ReviewJob()
+        let selection = MovieSelection(clip.folder,session:session,range:ClipRange(start:range.lowerBound,end:range.upperBound))
+        audition = (nil,atMS,plan)
+        auditioning = true
+        auditionIssue = nil
+        preparing = Task { [weak self] in
+            do {
+                let file = try await withTaskCancellationHandler {
+                    try await Task.detached(priority:.userInitiated) { try PreviewFile(job,selection:selection) }.value
+                } onCancel: { job.cancel() }
+                guard let self, self.binding == id, !Task.isCancelled else { return }
+                self.preparing = nil
+                self.temporaryPreview = file
+                self.point = plan.sourceMS(0)
+                self.attach(AVPlayerItem(url:file.movie))
+            } catch {
+                guard let self, self.binding == id, !Task.isCancelled else { return }
+                self.pause()
+                self.auditionIssue = error.localizedDescription
+            }
+        }
+    }
+
     private func audition(_ plan: AuditionPlan) {
         guard available, live?.hasCapture != true else { return }
         dismissCard()
@@ -334,7 +384,7 @@ struct AtPlayhead<Content: View>: View {
     private func fail(_ reason: String? = nil) {
         if auditioning {
             pause()
-            auditionIssue = "Couldn’t preview this change. You can still play the viewing copy."
+            auditionIssue = "Couldn’t preview this change. Check the recording or make a new viewing copy."
             return
         }
         pause()
@@ -370,6 +420,7 @@ struct AtPlayhead<Content: View>: View {
         auditioning = false
         auditionIssue = nil
         player.replaceCurrentItem(with:nil)
+        temporaryPreview = nil
         holds = []
         url = nil
         link = nil
@@ -388,7 +439,8 @@ struct AtPlayhead<Content: View>: View {
         detach()
         self.audition = nil
         auditioning = false
-        attach(audition.original)
+        if let original = audition.original { attach(original) }
+        else { player.replaceCurrentItem(with:nil); temporaryPreview = nil }
         seek(target)
     }
     private func stopPlayback() {
