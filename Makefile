@@ -30,7 +30,7 @@ $(BUILD)/release-signer: Updates/SignedRelease.swift Publisher/ReleaseSigner.swi
 
 .PHONY: monitor test test-signal-replay preview diagnostic-app test-preview check-app
 monitor: $(BUILD)/evc-monitor
-preview: $(BUILD)/evc-preview
+preview: $(BUILD)/evc-preview $(BUILD)/VHS.icns
 
 .PHONY: sample
 sample: $(BUILD)/evc-sample
@@ -78,7 +78,7 @@ $(BUILD)/evc-preview: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnos
 	swiftc -j 4 -O -D PREVIEW -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
-test-preview: $(BUILD)/preview-tests
+test-preview: $(BUILD)/preview-tests $(BUILD)/VHS.icns
 	$(BUILD)/preview-tests
 
 .PHONY: test-interface interface-lab test-motion test-quit

@@ -136,6 +136,11 @@ import SwiftUI
         precondition(model.options(for:[model.take!],useEdits:true)[0].range == ClipRange(start:80,end:400))
         try render(model,"watch")
         try render(model,"watch-minimum",706,522)
+        try render(model,"watch-large",706,522,enhanced:true)
+        model.player.externalPlaybackChanged(true)
+        try render(model,"watch-airplay")
+        try render(model,"watch-airplay-large",706,522,enhanced:true)
+        model.player.externalPlaybackChanged(false)
         // A shorter export must never become the source player. This also
         // exercises the live shelf persistence, distinct from the inert lab.
         let viewing = model.latest!

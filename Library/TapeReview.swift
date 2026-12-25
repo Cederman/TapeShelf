@@ -50,6 +50,7 @@ struct TapeReview: View {
     @State private var bookmarkName = ""
     @State private var bookmarkAt = 0
     @State private var report = false
+    @State private var choosingTV = false
     @ObservedObject private var draft: ReviewDraft
     @Environment(\.readingStyle) private var style
     @Environment(\.studio) private var studio
@@ -114,6 +115,14 @@ struct TapeReview: View {
                 if !player.available {
                     ProgressView(player.checkingCopy ? "Checking viewing copy…" : "Opening viewing copy…")
                         .foregroundStyle(.white).tint(.white)
+                } else if let message = player.tvMessage {
+                    VStack(spacing:12) {
+                        Image(systemName:"airplayvideo").font(.system(size:36)).foregroundStyle(Enamel.mint)
+                            .accessibilityHidden(true)
+                        Text(message).font(style.title).multilineTextAlignment(.center)
+                    }
+                    .padding().frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .background(Enamel.night)
                 }
             } else if fromFile, let pair = desk.comparison(for:clip),
                       player.message == nil, !model.exportClips.contains(clip.id), height > 186 {
@@ -180,9 +189,14 @@ struct TapeReview: View {
             .keyboardShortcut("j",modifiers:[]).accessibilityLabel("Back five seconds").help("Back five seconds  J")
         if player.available || player.auditioning {
             let playing = player.running || player.auditioning
-            Button(action:commands { player.toggle() }) { Image(systemName:playing ? "pause.fill" : "play.fill").frame(width:17) }
+            Button(action:commands { player.toggle() }) {
+                HStack(spacing:4) {
+                    Image(systemName:playing ? "pause.fill" : "play.fill").frame(width:17)
+                    if player.waitingForTVPlay { Text("Play on TV") }
+                }
+            }
                 .keyboardShortcut(.space,modifiers:[]).buttonStyle(DeckButton(finish:.primary,compact:true))
-                .accessibilityLabel(playing ? "Pause" : "Play recording")
+                .accessibilityLabel(playing ? "Pause" : player.waitingForTVPlay ? "Play on TV" : "Play recording")
                 .disabled(model.transferring && !playing).help("Play or pause  Space")
         }
         Button(action:commands { player.seek(player.point+5000) }) { Text("+5 s").padding(.horizontal,5) }
@@ -208,8 +222,10 @@ struct TapeReview: View {
             Button { player.muted.toggle() } label: { Image(systemName:player.muted ? "speaker.slash" : "speaker.wave.2") }
                 .accessibilityLabel(player.muted ? "Unmute movie" : "Mute movie")
             if !model.transferring {
-                AirRoutePicker(player:player.player).frame(width:24,height:22)
-                    .accessibilityLabel("AirPlay recording").help("Choose an AirPlay TV for this viewing copy")
+                AirRoutePicker(player:player.player,presenting:$choosingTV).frame(width:24,height:22)
+                    .accessibilityLabel("AirPlay recording").accessibilityHint("Choose one TV for video")
+                    .help("Choose one TV for video")
+                    .onDisappear { choosingTV = false }
             }
         }
     }
@@ -226,7 +242,15 @@ struct TapeReview: View {
                 Divider().frame(height:16).accessibilityHidden(true)
                 readout(tape,tight:tight)
                 outputKeys()
-                Spacer(minLength:0)
+                Spacer(minLength:0).overlay(alignment:.leading) {
+                    if choosingTV {
+                        ViewThatFits(in:.horizontal) {
+                            Text("Choose one TV for video")
+                            Text("Choose one TV")
+                            Text("One TV")
+                        }.font(style.label.weight(.medium)).foregroundStyle(Enamel.mint)
+                    }
+                }
                 magnification(tape,tight:tight)
                 if player.available {
                     StillButton(saver:model.screen.stills,enabled:!player.auditioning) { ask in
@@ -564,6 +588,11 @@ struct TapeReview: View {
         }
         .onChange(of:notes.map(\.id)) { _,ids in
             if let prior = draft.selectedNote, !ids.contains(prior) { draft.selectedNote = nil }
+        }
+        .onChange(of:player.waitingForTVPlay) { _,waiting in
+            if waiting, voiceOver, NSApp.isActive, let message = player.tvMessage {
+                AccessibilityNotification.Announcement(message).post()
+            }
         }
         .sheet(item:$draft.movie) { choices in
             if choices.reviewed, let first = choices.sources.first {

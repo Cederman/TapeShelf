@@ -85,12 +85,23 @@ struct AtPlayhead<Content: View>: View {
     @Published private(set) var auditionIssue: String?
     @Published private(set) var message: String?
     @Published private(set) var available = false
+    @Published private(set) var waitingForTVPlay = false
+    @Published private var tvPlayback: AirPlaybackProgress?
+    var tvMessage: String? {
+        guard let tvPlayback, !auditioning else { return nil }
+        if waitingForTVPlay { return "Press Play to watch on your TV" }
+        if !running { return AirPlaybackProgress.Status.paused.title }
+        return tvPlayback.status.title ?? AirPlaybackProgress.Status.connecting.title
+    }
     @Published var muted = false { didSet { player.isMuted = muted } }
     private(set) var holds = Set<Int>()
     private var observer: Any?
     private var completed: NSObjectProtocol?
     private var failure: NSObjectProtocol?
     private var status: NSKeyValueObservation?
+    private var route: NSKeyValueObservation?
+    private var playbackStatus: NSKeyValueObservation?
+    private var titleCard: (movie: AVPlayerItem, card: AirPlayCard)?
     private var generation = UUID()
     // Every attachment gets a fresh token, even when restoring the same
     // player item. Queued notifications must never finish a later preview.
@@ -105,6 +116,12 @@ struct AtPlayhead<Content: View>: View {
     #endif
     private var checking: Task<Void,Never>?
     @Published private(set) var checkingCopy = false
+
+    init() {
+        #if PREVIEW_TEST
+        player.allowsExternalPlayback = false
+        #endif
+    }
 
     func load(clip: UUID?, copy: URL?, duration: Int, session: ArchiveSession?) {
         clear()
@@ -149,6 +166,65 @@ struct AtPlayhead<Content: View>: View {
         player.preventsDisplaySleepDuringVideoPlayback = true
         player.actionAtItemEnd = .pause
         attach(AVPlayerItem(url:copy))
+        route = player.observe(\.isExternalPlaybackActive,options:[.new]) { [weak self] _,_ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == id else { return }
+                self.externalPlaybackChanged(self.player.isExternalPlaybackActive)
+            }
+        }
+    }
+
+    // Only a new video route can request a card. Opening the picker or
+    // pausing a movie already on the TV must leave the movie in place.
+    func externalPlaybackChanged(_ active: Bool) {
+        if !active {
+            guard tvPlayback != nil else { return }
+            playbackStatus = nil
+            tvPlayback = nil
+            // A route change can move the decoder to the previous keyframe.
+            if waitingForTVPlay { dismissCard() }
+            else if !auditioning, !seeking { seek(point) }
+            return
+        }
+        guard tvPlayback == nil, available, !auditioning, live?.hasCapture != true else { return }
+        tvPlayback = AirPlaybackProgress()
+        playbackStatus = player.observe(\.timeControlStatus,options:[.initial,.new]) { [weak self] _,_ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.running, var progress = self.tvPlayback else { return }
+                progress.observe(self.player.timeControlStatus,buffering:false)
+                if self.tvPlayback != progress { self.tvPlayback = progress }
+            }
+        }
+        guard !running else { return }
+        waitingForTVPlay = true
+        guard live?.airPreparing != true else { return }
+        preparing = Task { [weak self] in
+            let card = try? await AirPlayCard.make()
+            guard let self, !Task.isCancelled, self.waitingForTVPlay else { return }
+            self.preparing = nil
+            guard let card, let movie = self.player.currentItem, self.live?.hasCapture != true else { return }
+            self.detach()
+            self.titleCard = (movie,card)
+            self.attach(AVPlayerItem(url:card.url))
+            self.player.play()
+        }
+    }
+
+    private func dismissCard() {
+        guard waitingForTVPlay else { return }
+        waitingForTVPlay = false
+        preparing?.cancel()
+        preparing = nil
+        restoreMovie()
+        seek(point)
+    }
+
+    private func restoreMovie() {
+        guard let titleCard else { return }
+        player.pause()
+        detach()
+        self.titleCard = nil
+        attach(titleCard.movie)
     }
 
     private func attach(_ item: AVPlayerItem) {
@@ -159,6 +235,10 @@ struct AtPlayhead<Content: View>: View {
             let code = (observed.error as NSError?)?.code
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.binding == id else { return }
+                if self.titleCard != nil {
+                    if ready == .failed { self.restoreMovie() }
+                    return
+                }
                 if ready == .failed {
                     self.fail(code.map { "The Mac could not decode this copy (error \($0)). Try opening it in QuickTime or making a fresh viewing copy." })
                 } else if ready == .readyToPlay {
@@ -190,7 +270,13 @@ struct AtPlayhead<Content: View>: View {
         completed = NotificationCenter.default.addObserver(forName:AVPlayerItem.didPlayToEndTimeNotification,
             object:item,queue:.main) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.binding == id, self.running, !self.seeking else { return }
+                guard let self, self.binding == id else { return }
+                if self.titleCard != nil {
+                    self.player.seek(to:.zero)
+                    self.player.play()
+                    return
+                }
+                guard self.running, !self.seeking else { return }
                 let preview = self.auditioning
                 self.pause()
                 if !preview { self.point = self.length }
@@ -200,6 +286,7 @@ struct AtPlayhead<Content: View>: View {
             object:item,queue:.main) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.binding == id else { return }
+                if self.titleCard != nil { self.restoreMovie(); return }
                 self.fail()
             }
         }
@@ -218,8 +305,9 @@ struct AtPlayhead<Content: View>: View {
     }
 
     private func audition(_ plan: AuditionPlan) {
-        guard available, live?.hasCapture != true,
-              let original = audition?.original ?? player.currentItem else { return }
+        guard available, live?.hasCapture != true else { return }
+        dismissCard()
+        guard let original = audition?.original ?? player.currentItem else { return }
         player.pause()
         running = false
         detach()
@@ -266,6 +354,12 @@ struct AtPlayhead<Content: View>: View {
         status = nil
     }
     func clear() {
+        route = nil
+        playbackStatus = nil
+        tvPlayback = nil
+        if titleCard != nil { player.pause() }
+        titleCard = nil
+        waitingForTVPlay = false
         stopPlayback()
         generation = UUID()
         checking?.cancel()
@@ -285,6 +379,7 @@ struct AtPlayhead<Content: View>: View {
         message = nil
     }
     func pause() {
+        dismissCard()
         stopPlayback()
         if let audition { restore(audition.anchor) }
     }
@@ -303,6 +398,7 @@ struct AtPlayhead<Content: View>: View {
     }
     func play() {
         guard available, !running, !auditioning, live?.hasCapture != true else { return }
+        dismissCard()
         if point >= length { seek(0) }
         beginPlayback()
     }
@@ -322,7 +418,7 @@ struct AtPlayhead<Content: View>: View {
         let current = item.currentTime().seconds * 1000
         let ms = current.isFinite ? Int(max(0,current).rounded(.down)) : 0
         let requested: Int
-        if seeking || !current.isFinite || preparing != nil {
+        if seeking || !current.isFinite || preparing != nil || waitingForTVPlay {
             requested = point
         } else if let plan = audition?.plan {
             // At the last instant of a tail edit, the next source frame
@@ -332,7 +428,7 @@ struct AtPlayhead<Content: View>: View {
             requested = ms
         }
         let frameMS = max(0,min(max(0,length-1),requested))/20*20
-        return (.recording((audition?.original ?? item).asset,frameMS),frameMS)
+        return (.recording((audition?.original ?? titleCard?.movie ?? item).asset,frameMS),frameMS)
     }
     func seek(_ ms: Int) {
         if auditioning {
@@ -341,7 +437,7 @@ struct AtPlayhead<Content: View>: View {
             return
         }
         point = min(length,max(0,ms))
-        guard available, !seeking else { return }
+        guard available, !seeking, titleCard == nil else { return }
         if running { player.pause() }
         if auditionIssue != nil { auditionIssue = nil }
         seeking = true

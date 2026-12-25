@@ -63,7 +63,11 @@ The first save shows a preview. Select **Save more stills here without asking un
 
 ## Watch on an AirPlay TV
 
-For a saved film, open its full viewing copy, choose an AirPlay TV beside the player and press Play. For the live Panasonic picture, use these steps.
+For a saved film, open its full viewing copy in Archive. Click AirPlay beside the speaker and choose one TV for video. If the film is paused, the TV shows the Tape Shelf logo and **Press Play in Tape Shelf**. Click **Play on TV** or press **Space** on the Mac. The film starts at the playhead.
+
+If the film is already playing or you press Play while AirPlay connects, playback continues on the TV. Pausing later holds the current frame. To switch back, choose your Mac in the AirPlay menu.
+
+For the live Panasonic picture, use these steps.
 
 1. Connect the Mac and TV to the same trusted home network. Choose **AirPlay** in the Mac viewfinder. Leave **White input · mono** selected for this camera. Select **Both inputs · stereo** only for a stereo source. Set **Sound on TV** as you like.
 2. Select **Prepare AirPlay**. This starts a temporary, unencrypted stream on the selected private network. macOS may request Local Network access. The stream can include the camera's live lens and microphone when the tape stops.

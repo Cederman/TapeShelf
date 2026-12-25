@@ -14,6 +14,7 @@ Start with [the build and test matrix](CONTRIBUTING.md#build-on-a-mac). The [Mak
 | A blank warning, cut or chapter looks wrong | [Detector](Diagnostics/Signal.swift), [end watch](Recorder/EndWatch.swift), [activity](Recorder/TapeActivity.swift), [scenes](Recorder/TapeScenes.swift), [edit decisions](Recorder/TapeEdits.swift) | [Smart Trim and chapters](SMART-TRIM.md) |
 | A take is missing or a label won’t stick | [Catalog](Recorder/CatalogStore.swift), [shelf state](Library/ShelfModel.swift) | [Archive and backups](ARCHIVE.md) |
 | An export or handoff to Concat fails | [Movie export](Recorder/Review.swift), [editor handoff](Library/EditorHandoff.swift) | [Export checks](SMART-TRIM.md#check-the-exported-movie) |
+| An AirPlay TV stays blank when you choose it in Archive | [Movie player](Library/FamilyPlayer.swift), [title card](Library/AirPlayCard.swift), [playback tests](Tests/JoinPreviewTests.swift) | `make test-preview` simulates the route change. Check [both playback orders](ARCHIVE.md#watch-on-an-airplay-tv) on a TV. |
 | The TV sounds late | [Playback route](Library/AirPlayback.swift), [timing](Library/AirTiming.swift), [media](Library/AirMedia.swift) | [TV playback](ARCHIVE.md#watch-on-an-airplay-tv) |
 | Update or quit hangs | [Update checks](Updates/TapeUpdates.swift), [installer](Updates/UpdateInstall.swift), `StudioQuit` in [Preview](Diagnostics/Preview.swift), [quit tests](Tests/QuitTests.swift) | `make test-updates test-install test-quit` |
 

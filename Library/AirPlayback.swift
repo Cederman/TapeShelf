@@ -7,18 +7,34 @@ import AppKit
 // tracks. An audio-output chooser alone cannot send the live picture.
 struct AirRoutePicker: NSViewRepresentable {
     let player: AVPlayer
+    var presenting: Binding<Bool> = .constant(false)
+    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        let presenting: Binding<Bool>
+        init(_ presenting: Binding<Bool>) { self.presenting = presenting }
+        func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            presenting.wrappedValue = true
+        }
+        func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            presenting.wrappedValue = false
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(presenting) }
     func makeNSView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.player = player
+        picker.delegate = context.coordinator
         picker.isRoutePickerButtonBordered = false
         picker.setRoutePickerButtonColor(.controlAccentColor,for:.active)
-        picker.toolTip = "Choose an AirPlay TV"
+        picker.toolTip = "Choose one TV for video"
         return picker
     }
     func updateNSView(_ picker: AVRoutePickerView, context: Context) {
         if picker.player !== player { picker.player = player }
     }
-    static func dismantleNSView(_ view: AVRoutePickerView,coordinator: ()) { view.player = nil }
+    static func dismantleNSView(_ view: AVRoutePickerView,coordinator: Coordinator) {
+        view.delegate = nil
+        view.player = nil
+    }
 }
 
 // Describe what AVPlayer reports after the external route becomes active.
@@ -410,7 +426,7 @@ struct AirPanel: View {
                     Text("Stop AirPlay before returning to the camera lens.")
                         .font(.callout).foregroundStyle(Sleeve.muted)
                 } else {
-                    Text("Select your TV in the picker. If the TV shows a code, enter it on the Mac.")
+                    Text("Choose one TV for video. If the TV shows a code, enter it on the Mac.")
                     Text("Watch the Mac while you use the tape controls. Stop AirPlay before switching back to the camera lens.")
                         .font(.callout).foregroundStyle(Sleeve.muted)
                 }

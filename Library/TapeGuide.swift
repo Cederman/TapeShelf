@@ -111,7 +111,7 @@ struct TapeGuide: View {
             step(2,"Save Still · ⇧⌘S","Click the camera in the viewfinder or viewing copy, then choose a folder for the PNG. The tape keeps playing. Tape Shelf reuses the folder until you quit. Control-click the camera to change it.")
             step(3,"Live AirPlay","Use trusted home Wi-Fi or Ethernet. Click AirPlay, choose white mono or stereo, then Prepare AirPlay. Choose a receiver in the TV picker when it appears. Allow Local Network access if prompted.")
             step(4,"On the TV","The TV plays picture and sound a few seconds behind the Mac. Use the Mac to time marks and stills. Stop AirPlay before switching to the camera lens. The stream can carry live microphone sound.")
-            step(5,"Saved movies","Choose the AirPlay button in Archive next to a verified viewing copy. Starting a movie ends live AirPlay.")
+            step(5,"Saved movies","In Archive, click AirPlay beside the speaker and choose one TV. When the Tape Shelf logo appears, click Play on TV or press Space on the Mac. If the movie is already playing, it continues on the TV. Starting a movie ends live AirPlay.")
         case .review:
             step(1,"Archive · ⌘2","Open a tape and press ⌘I to edit its label. In the ••• menu, Capture Again adds another pass to that tape. Use New Tape for a different cassette.")
             step(2,"Tape · ⌥⌘1","Make a viewing copy for playback with sound. Space plays or pauses. J and L skip five seconds. Option and the arrow keys move one original frame. ⇧⌘M adds a moment.")

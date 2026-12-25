@@ -3,6 +3,90 @@ import AVFoundation
 import Foundation
 
 extension PreviewTests {
+    // The test player decodes both items locally. Simulate only the video
+    // route change, including Play before the card has finished encoding.
+    @MainActor static func archiveAirPlay(_ deck: FamilyPlayer, _ movie: AVPlayerItem, _ anchor: Int) throws {
+        let player = deck.player
+        precondition(!player.allowsExternalPlayback && player.isMuted)
+        func connectPaused() throws -> URL {
+            deck.externalPlaybackChanged(true)
+            precondition(deck.waitingForTVPlay && !deck.running && deck.tvMessage != nil)
+            wait {
+                player.currentItem !== movie && player.timeControlStatus == .playing &&
+                (player.currentItem?.presentationSize.width ?? 0) > 0
+            }
+            guard let item = player.currentItem, let asset = item.asset as? AVURLAsset else {
+                throw ArchiveError("Missing AirPlay card.")
+            }
+            precondition(item.tracks.map { $0.assetTrack?.mediaType } == [.video])
+            precondition(item.presentationSize == CGSize(width:1920,height:1080))
+            precondition(deck.point == anchor && deck.live?.reviewAudio == false)
+            return asset.url
+        }
+
+        let first = try connectPaused()
+        // Run through the end of the card without waiting for the full loop.
+        let card = player.currentItem!
+        player.seek(to:card.duration-CMTime(value:1,timescale:2),toleranceBefore:.zero,toleranceAfter:.zero)
+        wait { card.currentTime().seconds > 2 }
+        wait { card.currentTime().seconds < 2 && player.timeControlStatus == .playing }
+        precondition(player.currentItem === card && deck.waitingForTVPlay && deck.point == anchor)
+        deck.seek(2200)
+        guard case let (.recording(asset,ms),stamp)? = deck.still() else {
+            throw ArchiveError("Missing viewing copy while the TV waits for Play.")
+        }
+        precondition(asset === movie.asset && ms == 2200 && stamp == ms)
+        deck.toggle()
+        wait { deck.point >= 2300 && !deck.pendingSeek }
+        precondition(player.currentItem === movie && deck.point < 3000 && deck.running)
+        precondition(!deck.waitingForTVPlay && !FileManager.default.fileExists(atPath:first.path))
+        precondition(deck.live?.reviewAudio == true && player.isMuted)
+        deck.pause()
+        deck.externalPlaybackChanged(true)
+        precondition(player.currentItem === movie && !deck.waitingForTVPlay)
+        // The local decoder can land on an earlier keyframe during handoff.
+        let paused = deck.point
+        player.seek(to:.zero)
+        wait { movie.currentTime() == .zero }
+        deck.externalPlaybackChanged(false)
+        wait { !deck.pendingSeek }
+        precondition(abs(movie.currentTime().seconds * 1000 - Double(paused)) < 1)
+
+        deck.seek(anchor)
+        wait { !deck.pendingSeek }
+        let second = try connectPaused()
+        deck.externalPlaybackChanged(false)
+        wait { !deck.pendingSeek }
+        precondition(!deck.running && deck.tvMessage == nil && player.currentItem === movie)
+        precondition(!FileManager.default.fileExists(atPath:second.path))
+        precondition(abs(movie.currentTime().seconds * 1000 - Double(anchor)) < 1)
+
+        deck.play()
+        deck.externalPlaybackChanged(true)
+        wait { deck.point > anchor }
+        precondition(!deck.waitingForTVPlay && player.currentItem === movie)
+        deck.pause()
+        deck.externalPlaybackChanged(false)
+        deck.seek(anchor)
+        wait { !deck.pendingSeek }
+        deck.externalPlaybackChanged(true)
+        deck.play()
+        wait { deck.point > anchor + 500 }
+        precondition(deck.running && !deck.waitingForTVPlay && player.currentItem === movie)
+        deck.pause()
+        deck.externalPlaybackChanged(false)
+        deck.seek(anchor)
+        wait { !deck.pendingSeek }
+        // A failed card must leave the movie playable and the Mac cue visible.
+        _ = try connectPaused()
+        NotificationCenter.default.post(name:AVPlayerItem.failedToPlayToEndTimeNotification,object:player.currentItem)
+        wait { player.currentItem === movie }
+        precondition(deck.available && deck.waitingForTVPlay && deck.message == nil)
+        deck.externalPlaybackChanged(false)
+        wait { !deck.pendingSeek }
+        print("PASS silent AirPlay card, movie position, still, Play during connection, playing first, pause and disconnect.")
+    }
+
     @MainActor static func joinChecks() throws {
         let length = 8000, anchor = 4120
         let cut = ReviewedCut(startMS:3200,endMS:5600,reason:"Test gap")
@@ -67,6 +151,7 @@ extension PreviewTests {
             return time.isFinite ? Int((time*1000).rounded()) : -1
         }
         wait { clock() == anchor }
+        try archiveAirPlay(subject,original,anchor)
         subject.preview(cut:ReviewedCut(startMS:0,endMS:length,reason:"All"),skip:true)
         subject.preview(cut:ReviewedCut(startMS:1,endMS:length,reason:"Off grid"),skip:true)
         subject.previewChange(atMS:Int.min)
