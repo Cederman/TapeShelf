@@ -55,6 +55,16 @@ struct UpdateSheet: View {
         Text(text).font(style.label).foregroundStyle(Enamel.muted)
             .fixedSize(horizontal:false,vertical:true)
     }
+    private var lastCheck: some View {
+        HStack(spacing:12) {
+            explanation(model.checkNote ?? model.checked)
+            Spacer(minLength:0)
+            Button("Check Now") { model.check() }
+                .buttonStyle(PaperKey(compact:true,emphasized:model.phase == .current)).fixedSize()
+                .accessibilityHint("Check GitHub again without changing your update settings")
+                .help("Check GitHub for a newer version now")
+        }
+    }
     @ViewBuilder private var status: some View {
         switch model.phase {
         case .installGuide:
@@ -70,7 +80,7 @@ struct UpdateSheet: View {
             explanation("Looking for a new version of Tape Shelf.")
         case .current:
             title("Tape Shelf is up to date","checkmark.circle.fill")
-            explanation(model.checked)
+            lastCheck
         case .signIn:
             title("Sign in to get private updates","person.crop.circle")
             explanation("Use the account that accepted your invitation. GitHub CLI asks for access to private repositories, organisation membership and gists. You can also download updates from Releases in your browser.")
@@ -88,6 +98,7 @@ struct UpdateSheet: View {
             title("Tape Shelf \(version) is available","arrow.down.circle.fill")
             let size = ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.file)
             explanation(model.blocked ? busy : "The download is \(size). You can keep working and decide when to restart.")
+            lastCheck
         case .downloading(let fraction):
             title(fraction >= 1 ? "Checking the download…" : "Downloading Tape Shelf","arrow.down.circle")
             HStack(spacing:12) {
@@ -99,6 +110,7 @@ struct UpdateSheet: View {
         case .ready(let version):
             title("Tape Shelf \(version) is ready","checkmark.seal.fill")
             explanation(model.blocked ? busy : model.automatic ? "Restart now or keep working. Tape Shelf will install the update when you quit." : "Restart to use the new version. If you quit first, you’ll need to download it again.")
+            lastCheck
         case .reconnect(let reason):
             title("Can’t reach the private release","person.crop.circle")
             explanation(reason)
@@ -108,13 +120,13 @@ struct UpdateSheet: View {
         }
     }
     private var busy: String {
-        "Finish recording or exporting and close any open review. Then click the update button in the title bar."
+        "You can keep working. When you finish recording, exporting or reviewing, click Check Now."
     }
     private var preferenceHelp: String {
         switch model.preference {
         case .manual: return "Choose Check for Updates from the Tape Shelf menu whenever you like."
-        case .notify: return "Tape Shelf checks twice a day when idle. You’ll see a button in the title bar when there’s an update."
-        case .install: return "Tape Shelf checks twice a day when idle and downloads updates in the background. Installation waits until you quit."
+        case .notify: return "Tape Shelf checks every 12 hours when idle. Look for Update available in the title bar."
+        case .install: return "Tape Shelf checks every 12 hours when idle. It downloads updates in the background and installs them when you quit."
         }
     }
     @ViewBuilder private var actions: some View {

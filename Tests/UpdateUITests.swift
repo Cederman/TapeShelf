@@ -65,6 +65,7 @@ extension InterfaceTests {
         precondition(window.titlebarAccessoryViewControllers.isEmpty)
         updates.preference = .notify
         precondition(window.titlebarAccessoryViewControllers.count == 1)
+        try checkOnDemand(updates,defaults:defaults,screen:screen)
         updates.fixture(.current)
         let before = window.contentView!.frame
         let states: [(String,TapeUpdates.Phase)] = [
@@ -78,12 +79,12 @@ extension InterfaceTests {
             if name == "ready" { updates.preference = .install }
             window.layoutIfNeeded()
             let visible = ["ready","updates","sign-in"].contains(name)
+            precondition(menu.items.first?.title == "Check for Updates…" && menu.items.first?.target === updates)
             precondition(window.titlebarAccessoryViewControllers.count == (visible ? 1 : 0))
             precondition(window.contentView!.frame == before && window.attachedSheet == nil)
             if let accessory = window.titlebarAccessoryViewControllers.first {
                 let box = accessory.view.frame
                 precondition(box.width > 100 && box.height > 15 && box.width < 230)
-                precondition(menu.items.first?.title == (name == "ready" ? "Update ready…" : name == "sign-in" ? "Connect GitHub…" : "Update available…"))
             }
             for large in [false,true] {
                 let style = ReadingStyle(large:large,strong:large)
@@ -100,6 +101,65 @@ extension InterfaceTests {
         // Verify the live sheet separately in the installed application.
         updates.fixture(.current)
         precondition(window.titlebarAccessoryViewControllers.isEmpty && menu.items.first?.title == "Check for Updates…")
-        print("PASS update title bar, two text sizes, user preferences and capture, export, AirPlay and review guards.")
+        print("PASS on-demand checks, pending downloads, title bar, two text sizes, preferences and capture, export, AirPlay and review guards.")
+    }
+
+    private static func checkOnDemand(_ updates: TapeUpdates,defaults: UserDefaults,screen: Screen) throws {
+        let item = SignedRelease(format:1,repository:SignedRelease.repository,bundle:SignedRelease.identifier,
+            version:"0.23",build:25,minimum:"26.0",bytes:120,sha256:"test",commit:"")
+        let latest = UpdateInstall.Offer(item:item,metadata:Data(),asset:.init(id:1,name:SignedRelease.archive,
+            size:item.bytes,state:"uploaded"))
+        let pending = UpdateInstall.Pending(id:UUID(),release:item)
+        try LocalStore.directory(pending.root)
+        defer { pending.discard(); updates.simulatedCheck = nil; updates.holdsLock = false }
+        updates.holdsLock = true
+        updates.fixture(.current)
+        for preference in TapeUpdates.Preference.allCases {
+            updates.preference = preference
+            let recent = Date().addingTimeInterval(-2)
+            defaults.set(recent,forKey:TapeUpdates.checkedKey)
+            updates.simulatedCheck = .success(nil)
+            updates.simulateTimer()
+            precondition(defaults.object(forKey:TapeUpdates.checkedKey) as? Date == recent)
+            updates.check()
+            precondition(updates.phase == .current && updates.preference == preference)
+            precondition((defaults.object(forKey:TapeUpdates.checkedKey) as! Date) > recent)
+        }
+        // Even in automatic mode, a check during capture can only show the offer.
+        screen.capture = CaptureProgress(phase:.writing)
+        updates.simulatedCheck = .success(latest)
+        updates.check()
+        precondition(updates.phase == .available(item.version,item.bytes) && updates.blocked)
+        try render(UpdateSheet(model:updates),as:"updates-busy-large",width:517,height:508,enhanced:true)
+        updates.download()
+        precondition(!updates.mayInstallOnQuit && updates.phase == .available(item.version,item.bytes))
+        updates.simulatedCheck = .success(nil)
+        updates.simulateTimer()
+        precondition(updates.phase == .available(item.version,item.bytes))
+        screen.capture = nil
+        updates.simulateTimer()
+        precondition(updates.phase == .current)
+        updates.simulatedCheck = .success(latest)
+        updates.fixture(.ready(item.version),pending:pending)
+        updates.check()
+        precondition(updates.phase == .ready(item.version) && updates.mayInstallOnQuit)
+        let lastSuccess = defaults.object(forKey:TapeUpdates.checkedKey) as! Date
+        updates.simulatedCheck = .failure(GitHubIssue.offline)
+        updates.check()
+        precondition(updates.checkNote != nil && updates.phase == .ready(item.version) && updates.mayInstallOnQuit)
+        precondition(defaults.object(forKey:TapeUpdates.checkedKey) as? Date == lastSuccess)
+        precondition(FileManager.default.fileExists(atPath:pending.root.path))
+        try render(UpdateSheet(model:updates),as:"ready-offline-large",width:517,height:508,enhanced:true)
+        updates.simulatedCheck = .success(nil)
+        updates.check()
+        precondition(updates.phase == .current && updates.checkNote == nil && !updates.mayInstallOnQuit)
+        precondition(!FileManager.default.fileExists(atPath:pending.root.path))
+        updates.preference = .notify
+        updates.simulatedCheck = .success(latest)
+        updates.check()
+        precondition(updates.phase == .available(item.version,item.bytes) && !updates.blocked)
+        updates.simulatedCheck = .failure(GitHubIssue.signIn)
+        updates.check()
+        precondition(updates.phase == .signIn)
     }
 }

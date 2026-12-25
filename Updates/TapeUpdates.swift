@@ -18,7 +18,6 @@ import SwiftUI
     private let studio: StudioState
     private let distribution: UpdateInstall?
     private weak var panel: NSWindow?
-    private weak var menuItem: NSMenuItem?
     private var sheet: NSWindow?
     private var notice: NSTitlebarAccessoryViewController?
     private var offer: UpdateInstall.Offer?
@@ -38,6 +37,7 @@ import SwiftUI
         }
     }
     @Published private(set) var blocked = false
+    @Published private(set) var checkNote: String?
     @Published var preference: Preference {
         didSet {
             guard preference != oldValue else { return }
@@ -50,12 +50,15 @@ import SwiftUI
     var automatic: Bool { preference == .install }
     var checked: String {
         guard let date = defaults.object(forKey:Self.checkedKey) as? Date else { return "Checked just now" }
-        return "Last checked " + date.formatted(date:.abbreviated,time:.shortened)
+        return "Last checked " + date.formatted(date:.abbreviated,time:.standard)
     }
     private let defaults: UserDefaults
     #if PREVIEW_TEST
+    var simulatedCheck: Result<UpdateInstall.Offer?,Error>?
+    func simulateTimer() { backgroundCheck() }
     func fixture(_ state: Phase, pending: UpdateInstall.Pending? = nil) {
         self.pending = pending
+        checkNote = nil
         phase = state
     }
     #endif
@@ -92,12 +95,10 @@ import SwiftUI
 
     func attach(to window: NSWindow,menu: NSMenu) {
         panel = window
-        let item = menu.addItem(withTitle:"Check for Updates…",action:#selector(show),keyEquivalent:"")
+        let item = menu.addItem(withTitle:"Check for Updates…",action:#selector(checkFromMenu),keyEquivalent:"")
         item.target = self
-        menuItem = item
         if let reason = defaults.string(forKey:UpdateInstall.problem) {
             phase = .help(reason)
-            item.title = "Check Update Status…"
         }
         let event = Timer(timeInterval:900,repeats:true) { [weak self] _ in
             Task { @MainActor in self?.backgroundCheck() }
@@ -171,10 +172,8 @@ import SwiftUI
             version = ""; ready = false; label = "Set up updates"
         default:
             if let notice { notice.removeFromParent(); self.notice = nil }
-            menuItem?.title = "Check for Updates…"
             return
         }
-        menuItem?.title = label + "…"
         guard let panel else { return }
         let view = NSHostingView(rootView:UpdateNotice(label:label,version:version,ready:ready) { [weak self] in
             self?.show()
@@ -191,15 +190,16 @@ import SwiftUI
     private func backgroundCheck() {
         let last = defaults.object(forKey:Self.checkedKey) as? Date ?? .distantPast
         guard preference != .manual, holdsLock, sheet == nil, !quitting, client == nil, pending == nil,
-              last.timeIntervalSinceNow < -43200 || last > Date(),
+              last.timeIntervalSinceNow < -43200 || last > Date() || (automatic && offer != nil),
               panel?.attachedSheet == nil, Self.canUpdate(studio) else { return }
-        if automatic, offer != nil { download() }
-        else { check() }
+        check()
     }
-    @objc func show() {
+    // The title bar opens an existing result. The app menu asks GitHub again.
+    @objc private func checkFromMenu() { show(checkImmediately:true) }
+    func show(checkImmediately: Bool = false) {
         guard let panel, !quitting, !requestedRestart, sheet == nil, panel.attachedSheet == nil else { return }
         blocked = !Self.canUpdate(studio)
-        if needsSetup, let distribution {
+        if !checkImmediately, needsSetup, let distribution {
             do { try distribution.checkLocation(); phase = .setup }
             catch { phase = .installGuide }
         }
@@ -220,11 +220,12 @@ import SwiftUI
         }
         switch phase {
         case .idle, .current: check()
+        case .available, .ready, .signIn, .reconnect:
+            if checkImmediately { check() }
         case .help:
             if defaults.string(forKey:UpdateInstall.problem) != nil {
                 defaults.removeObject(forKey:UpdateInstall.problem)
-                menuItem?.title = "Check for Updates…"
-            }
+            } else if checkImmediately { check() }
         default: break
         }
     }
@@ -253,18 +254,24 @@ import SwiftUI
         case ready(UpdateInstall.Pending)
     }
     private func start(signIn: Bool, download: UpdateInstall.Offer?) {
-        guard !quitting, client == nil, pending == nil else { return }
+        guard !quitting, !requestedRestart, client == nil,
+              pending == nil || (!signIn && download == nil) else { return }
+        blocked = !Self.canUpdate(studio)
+        guard download == nil || !blocked else { return }
+        checkNote = nil
+        #if PREVIEW_TEST
+        if let simulatedCheck, download == nil {
+            phase = .checking
+            complete(simulatedCheck.map(Response.checked),signIn:signIn)
+            return
+        }
+        #endif
         guard holdsLock, let distribution else {
             phase = .help("This copy can’t update itself. Download Tape Shelf from GitHub and open it from your Applications folder.")
             return
         }
         do { try distribution.checkLocation() }
         catch { phase = .installGuide; return }
-        blocked = !Self.canUpdate(studio)
-        guard !blocked else {
-            if offer == nil { phase = .help("Finish recording or exporting and close any open review before you check again.") }
-            return
-        }
         let job = PrivateGitHub(tool:distribution.helper)
         client = job
         phase = download != nil ? .downloading(0) : signIn ? .authorizing(nil) : .checking
@@ -295,33 +302,46 @@ import SwiftUI
                     return
                 }
                 self.client = nil
-                switch result {
-                case .success(.checked(let offer)):
-                    self.offer = offer
-                    self.defaults.set(Date(),forKey:Self.checkedKey)
-                    self.blocked = !Self.canUpdate(self.studio)
-                    if let offer, self.automatic, !self.blocked {
-                        self.start(signIn:false,download:offer)
-                    } else {
-                        self.phase = offer.map { .available($0.item.version,$0.item.bytes) } ?? .current
-                    }
-                case .success(.ready(let ready)):
-                    self.pending = ready
-                    self.offer = nil
-                    self.blocked = !Self.canUpdate(self.studio)
-                    self.phase = .ready(ready.release.version)
-                case .failure(GitHubIssue.signIn): self.phase = .signIn
-                case .failure(GitHubIssue.access):
-                    self.phase = .reconnect("Accept the invitation to TapeShelf on GitHub, then try again. Sign in with the account that received it.")
-                case .failure(GitHubIssue.offline):
-                    self.phase = .reconnect("Check your internet connection and try again. If your GitHub session expired, sign in again.")
-                case .failure(GitHubIssue.login), .failure(GitHubIssue.cancelled): self.phase = .signIn
-                case .failure(GitHubIssue.timeout) where signIn:
-                    self.phase = .reconnect("The code expired. Sign in again to get a new code.")
-                case .failure(let issue as UpdateIssue): self.phase = .help(issue.reason)
-                case .failure: self.phase = .help("Tape Shelf couldn’t finish the download. Check your connection and available space, then try again.")
-                }
+                self.complete(result,signIn:signIn)
             }
+        }
+    }
+    private func complete(_ result: Result<Response,Error>, signIn: Bool) {
+        blocked = !Self.canUpdate(studio)
+        offer = nil
+        if case .failure = result, let pending {
+            checkNote = "Couldn’t check for a newer version. Your download is still ready."
+            phase = .ready(pending.release.version)
+            return
+        }
+        switch result {
+        case .success(.checked(let latest)):
+            defaults.set(Date(),forKey:Self.checkedKey)
+            if let pending {
+                if latest?.item.build == pending.release.build && latest?.item.sha256 == pending.release.sha256 {
+                    phase = .ready(pending.release.version)
+                    return
+                }
+                // A verified response superseded or withdrew this download.
+                pending.discard()
+                self.pending = nil
+            }
+            offer = latest
+            if let latest, automatic, !blocked { start(signIn:false,download:latest) }
+            else { phase = latest.map { .available($0.item.version,$0.item.bytes) } ?? .current }
+        case .success(.ready(let ready)):
+            pending = ready
+            phase = .ready(ready.release.version)
+        case .failure(GitHubIssue.signIn), .failure(GitHubIssue.login), .failure(GitHubIssue.cancelled):
+            phase = .signIn
+        case .failure(GitHubIssue.access):
+            phase = .reconnect("Accept the invitation to TapeShelf on GitHub, then try again. Sign in with the account that received it.")
+        case .failure(GitHubIssue.offline):
+            phase = .reconnect("Check your internet connection and try again. If your GitHub session expired, sign in again.")
+        case .failure(GitHubIssue.timeout) where signIn:
+            phase = .reconnect("The code expired. Sign in again to get a new code.")
+        case .failure(let issue as UpdateIssue): phase = .help(issue.reason)
+        case .failure: phase = .help("Tape Shelf couldn’t finish the download. Check your connection and available space, then try again.")
         }
     }
     func installAndReopen() {
