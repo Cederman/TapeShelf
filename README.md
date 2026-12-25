@@ -4,7 +4,7 @@
 
 Tape Shelf records VHS and 8 mm tapes on your Mac. Watch the tape as it plays, then skim the recording to find the scene you remember. Add chapters and trim gaps for a smaller MP4. The full lossless recording stays on your Mac.
 
-[**Download TapeShelf.dmg**](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg)  ·  [Install](#install-on-a-mac)  ·  [Hardware](#what-to-plug-in)  ·  [First recording](#your-first-recording)  ·  [Updates](#automatic-updates)  ·  [Contribute](#contribute)
+[**Download TapeShelf.dmg**](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg)  ·  [Install](#install-on-a-mac)  ·  [Hardware](#what-to-plug-in)  ·  [First recording](#your-first-recording)  ·  [Updates](#automatic-updates)  ·  [How to contribute](#how-to-contribute)
 
 ## Install on a Mac
 
@@ -77,19 +77,13 @@ With either automatic option, the next check is due 12 hours after the last succ
 
 GitHub CLI asks for access to private repositories, organisation membership and gists. To skip that step, choose **Check manually**, quit the app and use the latest [disk image](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg) to replace your copy.
 
-## Contribute
+## How to contribute
 
-Start with an issue or a small pull request. For a playback problem, include the player model, capture adapter and macOS version. Please keep personal footage and logs with private filenames off GitHub.
+Found a bug? [Open an issue](https://github.com/Cederman/TapeShelf/issues/new) with the steps to reproduce it, what you expected and what happened. For a playback problem, include the Mac, macOS version, player and adapter. Leave out personal footage and private filenames.
 
-To build from a checkout on an Apple silicon Mac, install the Xcode command line tools, Python 3.11 or later and libusb. With Homebrew installed, run these commands from the project folder.
+For a pull request, pick **one change a reviewer can verify**. Show matching before-and-after screenshots for UI changes. For a bug fix, include a failing example, the command you ran and the result after the fix. Say what still needs a real device.
 
-```sh
-brew install libusb python
-make test test-updates test-publisher test-interface
-make personal-app
-```
-
-The tests use synthetic input. You can run them without a capture adapter or a release key. The build writes the path to your copy into `.build/prepared-path` and leaves your installed app alone. See [Adding a capture adapter](HARDWARE.md#adding-a-capture-adapter) to help with hardware support.
+[Build and test locally](CONTRIBUTING.md) · [PR template](.github/pull_request_template.md) · [Agent instructions](AGENTS.md) · [Add a capture adapter](HARDWARE.md#adding-a-capture-adapter)
 
 <details>
 <summary><strong>Invite someone or publish a release</strong></summary>
