@@ -131,8 +131,9 @@ private final class Observation {
     }
 
     func observeAudio(_ pcm: UnsafePointer<Int16>, frames: Int, time: UInt64) {
+        guard frames > 0 else { return }
         display?.archive(video: false, time: time, bytes: pcm, length: frames*4, intact: true)
-        display?.listen(pcm, frames: frames)
+        display?.listen(pcm, frames: frames, first: lastAudio == nil)
         lastAudio = seconds()
         sampleFrames += frames
         for i in 0..<frames {
@@ -338,7 +339,7 @@ protocol MonitorDisplay: AnyObject {
     func nextTimingChange() -> Bool?
     func timingResult(_ result: DecoderTiming)
     func submit(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int, time: UInt64?)
-    func listen(_ pcm: UnsafePointer<Int16>, frames: Int)
+    func listen(_ pcm: UnsafePointer<Int16>, frames: Int, first: Bool)
     func signal(_ state: SignalState)
     func summary(_ snapshot: MonitorSnapshot)
 }
@@ -353,7 +354,7 @@ extension MonitorDisplay {
     var wantsTiming: Bool { false }
     func nextTimingChange() -> Bool? { nil }
     func timingResult(_ result: DecoderTiming) {}
-    func listen(_ pcm: UnsafePointer<Int16>, frames: Int) {}
+    func listen(_ pcm: UnsafePointer<Int16>, frames: Int, first: Bool) {}
 }
 
 // Only the interactive viewfinder requests an open-ended session.

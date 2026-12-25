@@ -5,7 +5,7 @@ import SwiftUI
 // Optional, explicitly launched keyboard and VoiceOver rehearsal. No USB
 // session, input feed, player, media helpers, or personal shelf boot.
 @MainActor final class InterfaceLab: NSObject, NSApplicationDelegate {
-    private let screen = Screen()
+    private let screen = SilentOutput.screen()
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("TapeShelf-Lab-" + UUID().uuidString)
     private lazy var model = ShelfModel(screen:screen,store:CatalogStore(directory:root.appendingPathComponent("Shelf")),movies:root)
     private lazy var studio = StudioState(library:model)

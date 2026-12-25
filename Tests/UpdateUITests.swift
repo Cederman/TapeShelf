@@ -44,7 +44,10 @@ extension InterfaceTests {
             precondition(!TapeUpdates.canUpdate(studio))
         }
         screen.capture = nil
-        for property in [\Screen.archiveWindow,\.libraryExport,\.airExternal,\.airPreparing,\.routing,\.switching,\.changingLevels] {
+        screen.setAirExternal(true)
+        precondition(!TapeUpdates.canUpdate(studio))
+        screen.setAirExternal(false)
+        for property in [\Screen.archiveWindow,\.libraryExport,\.airPreparing,\.routing,\.switching,\.changingLevels] {
             screen[keyPath:property] = true
             precondition(!TapeUpdates.canUpdate(studio))
             screen[keyPath:property] = false

@@ -86,10 +86,6 @@ struct AirPlaybackProgress: Equatable {
     private var link: URL?
     private var identity = UUID()
     private var monitor: Task<Void,Never>?
-    private var restore = false
-    // A temporary A/B listen on the Mac should not become permanent when
-    // the source goes away. Preserve only the pre-AirPlay listening choice.
-    var monitoringIntent: Bool { phase == .sending ? restore : screen?.listening == true }
     private var started = 0.0
     private var stalled: Double?
     private var activity: NSObjectProtocol?
@@ -208,9 +204,7 @@ struct AirPlaybackProgress: Equatable {
         guard let player else { return }
         if player.isExternalPlaybackActive {
             if phase != .sending {
-                restore = screen.listening
-                if restore { screen.setSound(false) }
-                screen.airExternal = true
+                screen.setAirExternal(true)
                 player.isMuted = !sound
                 phase = .sending
                 player.play()
@@ -267,12 +261,8 @@ struct AirPlaybackProgress: Equatable {
         encoder = nil
         link = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
-        screen?.airExternal = false
+        screen?.setAirExternal(false,restoreSound:restoreSound)
         screen?.airPreparing = false
-        if restore, restoreSound, let screen, !screen.reviewAudio, screen.interruption == nil {
-            screen.setSound(true)
-        }
-        restore = false
         timing = nil
         nextReading = 0
         soundDelay = 0

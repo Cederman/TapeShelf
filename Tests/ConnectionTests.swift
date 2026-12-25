@@ -6,7 +6,7 @@ import SwiftUI
 // opened. All rendered video here is synthetic.
 @MainActor enum ConnectionTests {
     static let device = CaptureHardware(name:"Studio Capture Test",compactName:"Studio USB",vendorID:0xeeee,productID:0x0038)
-    static func sample(_ idle: Bool, second: Int = 1, locked: Bool = false) -> MonitorSnapshot {
+    static func sample(_ idle: Bool, second: Int = 1, locked: Bool = false, samples: Int = 48000) -> MonitorSnapshot {
         var picture = PictureEvidence(), check = IntervalCheck()
         for _ in 0..<4 {
             check.add(locked ? .stable(.pal) : .absent,vertical:locked,vcr:locked,color:locked)
@@ -14,7 +14,7 @@ import SwiftUI
         for _ in 0..<25 { picture.add(minY:35,maxY:idle ? 35 : 200,chroma:84) }
         picture.finish(interval:1,standard:.pal)
         return MonitorSnapshot(elapsed:second,interval:1,picture:picture,incomplete:0,
-              longestGapMS:40.1,samples:48000,audio:idle ? .quiet : .left,leftRMS:idle ? -74 : -15,
+              longestGapMS:40.1,samples:samples,audio:idle ? .quiet : .left,leftRMS:idle ? -74 : -15,
               rightRMS:-78,rails:0,videoErrors:0,audioErrors:0,shortRuns:0,longRuns:0,check:check)
     }
     static let flat = ImageRenderer(content:Color(red:0.036,green:0.114,blue:0.71)
@@ -78,12 +78,15 @@ import SwiftUI
             while !test() && Date() < end { RunLoop.main.run(until:Date().addingTimeInterval(0.002)) }
             precondition(test(),"Timeout waiting for the monitoring fixture.")
         }
-        showVideo(screen)
-        screen.setSound(true)
+        screen.beginSession()
+        screen.setHardware(device)
+        screen.accept(sample(true,samples:0))
+        precondition(!screen.monitorReady && !screen.listening && !screen.canToggleSound)
+        [Int16(0),0].withUnsafeBufferPointer { screen.listen($0.baseAddress!,frames:1,first:true) }
         until { fixture.status[0] == 1 }
-        precondition(screen.startingSound && screen.listening)
+        precondition(screen.startingSound && screen.listening && screen.canToggleSound)
         screen.handleDisconnect(2)
-        precondition(!screen.listening && !screen.startingSound && screen.pendingRestore?.listen == true)
+        precondition(!screen.listening && !screen.startingSound && !screen.monitorReady)
         showVideo(screen)
         precondition(screen.listening && screen.startingSound)
         // These requests must coalesce while the first engine is starting.
@@ -96,16 +99,75 @@ import SwiftUI
         until { fixture.status[2] == 2 }
         [Int16(0),0].withUnsafeBufferPointer { screen.listen($0.baseAddress!,frames:1) }
         precondition(!screen.listening && fixture.status == [2,1,2,1])
-        screen.setSound(true)
+        screen.toggleSound()
         fixture.drain.signal()
         until { screen.soundError }
+        showVideo(screen)
+        precondition(screen.soundError && fixture.status[0] == 3)
         precondition(!screen.startingSound && !screen.listening)
-        screen.setSound(true)
+        screen.toggleSound()
         until { !screen.startingSound }
         precondition(screen.listening && !screen.soundError)
         screen.setSound(false)
         until { fixture.status == [4,1,4,4] }
         print("PASS blocked sound start and stop off main, USB return, 64 competing requests, stale failure, current failure and retry. No audio device.")
+    }
+
+    private static func checkMonitorPreference() {
+        let suite = "TapeShelf-Monitor-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let first = SilentOutput.screen(defaults)
+        showVideo(first)
+        precondition(first.listening && first.canToggleSound)
+        first.setAirExternal(true)
+        first.toggleSound()
+        showVideo(first)
+        precondition(!first.listening && !first.canToggleSound)
+        first.setAirExternal(false)
+        precondition(first.listening)
+        first.setReviewAudio(true)
+        first.handleDisconnect(2)
+        showVideo(first)
+        first.toggleSound()
+        precondition(!first.listening && !first.canToggleSound)
+        first.setReviewAudio(false)
+        precondition(first.listening)
+        first.toggleSound()
+        first.handleDisconnect(2)
+        showVideo(first)
+        precondition(!first.listening && first.canToggleSound)
+
+        let next = SilentOutput.screen(defaults)
+        showVideo(next)
+        precondition(!next.listening)
+        next.setAirExternal(true)
+        next.setSound(true,comparison:true)
+        precondition(next.listening)
+        next.setSound(false)
+        next.setAirExternal(false)
+        next.setReviewAudio(true)
+        next.setSound(true,comparison:true)
+        precondition(!next.listening)
+        next.setReviewAudio(false)
+        precondition(!next.listening)
+        next.toggleSound()
+        next.chooseInput(.separate)
+        precondition(!next.listening && next.readyToReopen(code:4))
+        next.beginSession()
+        showVideo(next)
+        precondition(next.listening)
+        next.setAirExternal(true)
+
+        let fresh = SilentOutput.screen(defaults)
+        [Int16(0),0].withUnsafeBufferPointer { fresh.listen($0.baseAddress!,frames:1,first:true) }
+        fresh.beginSession()
+        RunLoop.main.run(until:Date().addingTimeInterval(0.02))
+        precondition(!fresh.monitorReady && !fresh.listening)
+        waitForVideo(fresh)
+        precondition(fresh.listening && fresh.activeWriter == nil)
+        fresh.handleDisconnect(2)
+        print("PASS first audio, mute across reconnects and launches, input change, AirPlay comparison, review and a stale callback.")
     }
 
     private static func checkReleaseAndDisk() {
@@ -213,6 +275,7 @@ import SwiftUI
         checkPreviewBackpressure()
         checkReleaseAndDisk()
         checkAudio()
+        checkMonitorPreference()
         var cue = ArrivalGate()
         cue.observe(.needsDevice,now:0,motion:true)
         cue.observe(.showing,now:0.3,motion:true)

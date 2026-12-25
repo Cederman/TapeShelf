@@ -68,13 +68,10 @@ struct PALScan {
 
     private func route(to input: PALConnector) {
         guard !hasCapture, !routing, !archiveWindow else { return }
-        let monitor = air.monitoringIntent
         air.stop(message:"AirPlay closed when you changed inputs.",restoreSound:false)
-        if connector == .composite { compositeOptions = RestoreOptions(listen:false,adjusted:decoder.active,levels:levels) }
-        var pending = (input == .composite ? compositeOptions : nil) ?? RestoreOptions(listen:false,adjusted:false,levels:nil)
-        pending.listen = monitor
-        pendingRestore = pending
-        setSound(false)
+        if connector == .composite { compositeOptions = RestoreOptions(adjusted:decoder.active,levels:levels) }
+        pendingRestore = (input == .composite ? compositeOptions : nil) ?? RestoreOptions(adjusted:false,levels:nil)
+        endMonitorInput()
         routing = true
         requestRoute(input)
     }
@@ -83,8 +80,8 @@ struct PALScan {
         let target = takeRequestedRoute()
         guard code == 4, routing, let target, !hasCapture else {
             if routing || scan != nil {
-                if routing, connector == .composite { pendingRestore = RestoreOptions(listen:pendingRestore?.listen ?? false,adjusted:decoder.active,levels:levels) }
-                if routing, connector == .separate { pendingRestore = RestoreOptions(listen:pendingRestore?.listen ?? false,adjusted:false,levels:nil) }
+                if routing, connector == .composite { pendingRestore = RestoreOptions(adjusted:decoder.active,levels:levels) }
+                if routing, connector == .separate { pendingRestore = RestoreOptions(adjusted:false,levels:nil) }
                 routing = false
                 scan = nil
                 notice = "Couldn’t switch inputs. Check the capture device before recording."
@@ -99,7 +96,7 @@ struct PALScan {
     func usePanasonic() {
         guard canChangeInput, connector == .composite, decoder.values != nil, levels != nil else { return }
         notice = "Panasonic comparison is on. Check motion and bright areas on this tape."
-        pendingRestore = RestoreOptions(listen:listening,adjusted:true,levels:PictureValues(contrast:112))
+        pendingRestore = RestoreOptions(adjusted:true,levels:PictureValues(contrast:112))
         restoreMonitoring()
     }
 }

@@ -89,7 +89,7 @@ import SwiftUI
     }
 
     static func fixture() -> Screen {
-        let screen = Screen()
+        let screen = SilentOutput.screen()
         screen.levels = PictureValues(contrast:112)
         screen.decoder = DecoderTiming(values:evc_timing(htl:0x802,pll:0x161f1000,alternative:1))
         screen.state = .stable(.pal)
@@ -106,6 +106,9 @@ import SwiftUI
                 longestGapMS:41.5,samples:48000,audio:.left,leftRMS:-13.6,rightRMS:-.infinity,
                 rails:0,videoErrors:0,audioErrors:0,shortRuns:0,longRuns:0,check:check))
         }
+        let deadline = Date().addingTimeInterval(2)
+        while screen.startingSound && Date() < deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.002)) }
+        precondition(screen.listening && !screen.startingSound)
         screen.picture = ImageRenderer(content:LinearGradient(colors:[.indigo,.orange],startPoint:.topLeading,
             endPoint:.bottomTrailing).frame(width:400,height:300)).cgImage
         return screen

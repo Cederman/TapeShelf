@@ -2,6 +2,8 @@
 
 Check [supported capture hardware](HARDWARE.md) before connecting a player. Use [the recording guide](RECORDING.md) for the Mac controls.
 
+Viewfinder plays the white input in mono as soon as the capture device sends audio. Press **⇧⌘L** to mute it or listen again. Tape Shelf remembers your choice on this Mac. AirPlay and Archive playback pause local monitoring temporarily. The recording keeps both audio channels either way.
+
 ## Check the recording tab visually
 
 Leave the cassette as found. Use its own labels. The formats have different protection mechanisms.
@@ -16,7 +18,7 @@ Leave the cassette as found. Use its own labels. The formats have different prot
 
 1. **On the Canon**, set **OPERATE** to **PLAY**. The playback light should turn green. Use an 8 mm cassette for this camera. Leave the SP/LP recording setting alone.
 2. **At the Elgato**, follow the cable from the Canon’s yellow video socket to yellow composite and from the white audio socket to white. A red plug can carry video when that lead connects the two video sockets. Leave the Elgato’s red audio input unused. The [Canon manual, pages 13–14](https://manualzz.com/doc/2030342/canon-uc-200-8mm-video-camcorder-instruction-manual) shows the playback connections. [Page 38](https://www.manualslib.com/manual/3314778/Canon-Uc200.html?page=38) specifies PAL and one audio channel.
-3. **On the Mac**, use Tape Shelf’s **Composite** input and white mono listening. The Canon gave a black picture with PAL sync while stopped. **No recording** means the Mac is only showing the input.
+3. **On the Mac**, choose **Composite** in Viewfinder. The Canon can show a black picture with PAL sync while stopped. **Preview only** means the Mac is showing the input without saving it.
 4. **On the Canon**, press **▶ PLAY** once for a short check from the current position. Use **■ STOP** to finish the check, or immediately if the transport strains. The observed moving picture was in colour with audio on the left. An initial blue interval alone did not establish the end of the recording.
 
 During picture search, the Canon mutes the sound. Tape Shelf may show missing or incomplete frames. Release the search button and check normal playback before adjusting the Elgato. For a transfer, finish searching first. On the Mac press **⌘R** to start a new recording, then use **▶ PLAY** on the Canon if the tape is stopped. The two devices operate independently.
@@ -31,7 +33,7 @@ During picture search, the Canon mutes the sound. Tape Shelf may show missing or
 |---|---|
 | Black Panasonic VW-AM5E box | With power off for cabling, connect yellow to the upper **VIDEO OUT** adapter and white to the lower **AUDIO OUT**. Leave red disconnected. Set **POWER** to ON, **OPERATE** and **VTR** to the right. |
 | Big Panasonic camera | Handle up. Turn on **OPERATE**. Slide the cover to expose **VTR PLAY/REC**. Set **EDIT** to OFF and start with **TRACKING** centred at FIX. |
-| Mac | Leave Tape Shelf’s **Viewfinder** running on composite PAL. **Listen · Mono** plays the white input. When the button says **Mute**, listening is already on. **No recording** means the preview saves nothing. Use **Window → Show Viewfinder** (⌘1) to bring it back. |
+| Mac | Press **⌘1** to open **Viewfinder** and choose **Composite**. If the sound button says **Listen · Mono**, click it to hear the white input again. **Preview only** means the Mac is showing the input without saving it. |
 
 ## Check one cassette
 

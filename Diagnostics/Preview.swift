@@ -60,7 +60,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     @MainActor lazy var stills = StillSaver()
     let airFeed = AirFeed()
     @MainActor lazy var air = LiveAirPlay(self)
-    @Published var airExternal = false
+    @Published private(set) var airExternal = false
     @Published var airPreparing = false
     @Published var airPanel = false
     private(set) var displayedPAL: Data?
@@ -122,9 +122,10 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     }
     @Published var lastFrameAge: Int?
     @Published var interruption: String?
-    @Published var listening = false
+    @Published private(set) var listening = false
+    @Published private(set) var monitorReady = false
     @Published private(set) var startingSound = false
-    @Published var reviewAudio = false
+    @Published private(set) var reviewAudio = false
     @Published var soundError = false
     @Published var capture: CaptureProgress?
     @Published var stopRequest: StopRequest?
@@ -250,8 +251,17 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
             settling = true
         }
     }
-    let monitorAudio: MonitorAudio
-    init(monitorAudio: MonitorAudio = MonitorAudio()) { self.monitorAudio = monitorAudio }
+    // Only the live app supplies the Mac output and its saved mute preference.
+    // Diagnostics and headless tests don't open a sound device.
+    private let monitorAudio: MonitorAudio?
+    private let monitorDefaults: UserDefaults?
+    private static let muteKey = "TapeShelfMonitorMuted"
+    private var monitorMuted: Bool
+    init(monitorAudio: MonitorAudio? = nil, monitorDefaults: UserDefaults? = nil) {
+        self.monitorAudio = monitorAudio
+        self.monitorDefaults = monitorDefaults
+        monitorMuted = monitorDefaults?.bool(forKey:Self.muteKey) ?? false
+    }
     private(set) var listeningSpeed: Double?
     private(set) var recent: [MonitorSnapshot] = []
     var sessionTime: String {
@@ -259,13 +269,51 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         return String(format: "%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
     }
 
-    func listen(_ pcm: UnsafePointer<Int16>, frames: Int) {
-        guard frames > 0 else { return }
+    func listen(_ pcm: UnsafePointer<Int16>, frames: Int, first: Bool = false) {
+        guard frames > 0, let monitorAudio else { return }
+        if first {
+            // Start once per stream, without waiting for the first one-second report.
+            let epoch = changeLock.withLock { pictureEpoch }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, epoch == self.changeLock.withLock({ self.pictureEpoch }) else { return }
+                self.monitorInputArrived()
+            }
+        }
         monitorAudio.submit(pcm,frames)
     }
 
+    @MainActor private func monitorInputArrived() {
+        guard monitorAudio != nil, !monitorReady, interruption == nil, !routing else { return }
+        monitorReady = true
+        applyMonitorPreference()
+    }
+    @MainActor func endMonitorInput() {
+        if monitorReady { monitorReady = false }
+        setSound(false)
+    }
+    @MainActor var canToggleSound: Bool {
+        monitorReady && interruption == nil && !routing && !reviewAudio && !airExternal
+    }
+    @MainActor func toggleSound() {
+        guard canToggleSound else { return }
+        monitorMuted = listening
+        monitorDefaults?.set(monitorMuted,forKey:Self.muteKey)
+        setSound(!monitorMuted)
+    }
+    @MainActor func setReviewAudio(_ active: Bool) {
+        reviewAudio = active
+        applyMonitorPreference()
+    }
+    @MainActor func setAirExternal(_ active: Bool, restoreSound: Bool = true) {
+        airExternal = active
+        if active || restoreSound { applyMonitorPreference() }
+    }
+    @MainActor private func applyMonitorPreference() {
+        guard !soundError else { return }
+        setSound(canToggleSound && !monitorMuted)
+    }
     @MainActor func setSound(_ on: Bool, comparison:Bool = false) {
-        guard !on || !airExternal || comparison else { return }
+        guard let monitorAudio, !on || (monitorReady && !reviewAudio && (!airExternal || comparison)) else { return }
         if soundError { soundError = false }
         guard listening != on else { return }
         listeningSpeed = nil
@@ -325,6 +373,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     }
 
     @MainActor func beginSession(rechecking: Bool = false) {
+        endMonitorInput()
         setHardware(nil)
         deviceRetry = rechecking
         hadPicture = false
@@ -356,7 +405,8 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         // Keep numerical readings only, even when the viewfinder runs all day.
         recent.removeAll { $0.elapsed <= value.elapsed - 60 }
         recent.append(value)
-        listeningSpeed = monitorAudio.renderRate()
+        if value.samples > 0 { monitorInputArrived() }
+        listeningSpeed = monitorAudio?.renderRate()
         settling = false
         snapshot = value
         restoreMonitoring()
@@ -807,7 +857,7 @@ struct MonitorView: View {
 @main
 @MainActor
 private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let screen = Screen()
+    private let screen = Screen(monitorAudio:MonitorAudio(),monitorDefaults:.standard)
     private lazy var library = ShelfModel(screen:screen)
     private lazy var studio = StudioState(library:library)
     private lazy var updates = TapeUpdates(studio:studio)

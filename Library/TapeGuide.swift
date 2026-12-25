@@ -75,11 +75,11 @@ struct TapeGuide: View {
             step(1,canon ? "8 mm cassette" : "VHS cassette","Read the label on the cassette. Use playback to find where the recording starts. Set aside any tape with visible mould, an uneven wind or a loose loop.")
             if canon {
                 step(2,player,"Set OPERATE to PLAY. With the green light on, press ▶ PLAY once. Use ■ STOP to finish the check.")
-                step(3,"Mac · ⌘1","Choose Composite and Listen · Mono. The camera can show black while stopped. Look for a moving picture and sound on the left during normal playback.")
+                step(3,"Mac · ⌘1","Choose Composite. The screen may be black until you press PLAY. You should hear the white input and see the left meter move. If muted, press ⇧⌘L.")
                 step(4,"When searching","Fast-forwarding or rewinding can mute sound and interrupt picture sync. Return to normal PLAY before changing Mac settings.")
             } else {
                 step(2,player,"For a short check, use PLAY. Avoid REC and AUDIO DUB. The long STOP button ends playback. Stop before rewinding and only rewind a cassette in good condition.")
-                step(3,"Mac · ⌘1","Look for a moving picture. Listen · Mono monitors the white plug. The camera can show its lens while stopped. If you see blue or snow, check the connection and try playback before deciding the tape is blank.")
+                step(3,"Mac · ⌘1","Look for a moving picture and listen for sound from the white plug. Press ⇧⌘L to mute or listen again. The camera may show its lens while stopped. If you see blue or snow, check the connection and try PLAY.")
                 step(4,"If playback fails","Stop the camera. Check the socket and tape position. This Panasonic is SP only. If you think it was recorded in LP, set it aside for a working PAL SP/LP deck.")
             }
             step(5,"Possible end of recording","After moving video with sound, Tape Shelf can flag a possible blank after 15 seconds of blue video with low, steady sound. At 45 seconds it flags a possible end. Ejecting the tape or losing the signal can look the same, and more scenes may follow.")

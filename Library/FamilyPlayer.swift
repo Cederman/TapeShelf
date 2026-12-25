@@ -86,7 +86,6 @@ struct AtPlayhead<Content: View>: View {
     @Published private(set) var message: String?
     @Published private(set) var available = false
     @Published var muted = false { didSet { player.isMuted = muted } }
-    private var wasListening = false
     private(set) var holds = Set<Int>()
     private var observer: Any?
     private var completed: NSObjectProtocol?
@@ -300,14 +299,7 @@ struct AtPlayhead<Content: View>: View {
     private func stopPlayback() {
         if running || auditioning { player.pause() }
         if running { running = false }
-        if let live, live.reviewAudio {
-            live.reviewAudio = false
-            if wasListening {
-                if live.interruption == nil && live.snapshot != nil { live.setSound(true) }
-                else if live.pendingRestore != nil { live.pendingRestore?.listen = true }
-            }
-        }
-        wasListening = false
+        if live?.reviewAudio == true { live?.setReviewAudio(false) }
     }
     func play() {
         guard available, !running, !auditioning, live?.hasCapture != true else { return }
@@ -316,12 +308,8 @@ struct AtPlayhead<Content: View>: View {
     }
     private func beginPlayback() {
         auditionIssue = nil
-        live?.air.stop()
-        if live?.reviewAudio != true {
-            wasListening = live?.listening == true
-            if wasListening { live?.setSound(false) }
-            live?.reviewAudio = true
-        }
+        live?.air.stop(restoreSound:false)
+        if live?.reviewAudio != true { live?.setReviewAudio(true) }
         player.isMuted = muted
         running = true
         if !seeking { player.play() }

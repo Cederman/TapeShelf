@@ -53,7 +53,7 @@ A different USB adapter needs a driver. The [driver checklist](HARDWARE.md#addin
 ## Your first recording
 
 1. Open Viewfinder on the Mac with **⌘1** and select **Composite**. Check the recording folder and the estimate for how much will fit.
-2. Press **Play** on the player. Look for a moving picture and watch the audio meters.
+2. Press **Play** on the player. Look for a moving picture and watch the audio meters. You’ll hear the white input in mono. Press **⇧⌘L** to mute or listen again. Tape Shelf remembers your choice and still records both channels.
 3. Press **⌘R** on the Mac. Try a short recording first. Choose **Stop** and confirm. Stop the tape on the player too.
 4. Press **⌘2** to check the recording in Archive. You can add chapters and preview cuts before exporting an MP4. **⌘3** opens the illustrated player guide.
 

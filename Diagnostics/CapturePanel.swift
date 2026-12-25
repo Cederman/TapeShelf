@@ -26,7 +26,6 @@ struct ReconnectPolicy {
 }
 
 struct RestoreOptions {
-    var listen: Bool
     var adjusted: Bool
     var levels: PictureValues?
 }
@@ -103,17 +102,16 @@ extension Screen {
     func handleDisconnect(_ code: Int32) {
         setHardware(nil)
         if probe == .checking { probe = .waiting }
-        let monitor = air.monitoringIntent
         air.stop(message:"AirPlay stopped when the input disconnected.",restoreSound:false)
-        if pendingRestore == nil, snapshot != nil || monitor {
-            pendingRestore = RestoreOptions(listen:monitor,adjusted:decoder.active,levels:levels)
+        if pendingRestore == nil, snapshot != nil {
+            pendingRestore = RestoreOptions(adjusted:decoder.active,levels:levels)
         }
         activeWriter?.suspend()
         resetBlankReading()
         resetEndWatch()
         gate = PlaybackGate()
         endRemaining = nil
-        setSound(false)
+        endMonitorInput()
         picture = nil
         resetPhoto()
         lastFrameAge = nil
@@ -147,7 +145,6 @@ extension Screen {
             notice = "The device reconnected, but its picture controls are unavailable."
         }
         pendingRestore = nil
-        if pending.listen { setSound(true) }
     }
 
     func chooseFolder(_ title: String, prompt: String, initial: URL? = nil, create: Bool = false) -> URL? {
@@ -623,18 +620,21 @@ struct CapturePanel: View {
         if screen.airExternal {
             AirSound(air:screen.air)
         } else {
-        Button(action:commands { screen.setSound(!screen.listening) }) {
+        Button(action:commands { screen.toggleSound() }) {
             ViewThatFits(in:.horizontal) {
                 Label(screen.reviewAudio ? "Review sound" : screen.soundError ? "Retry sound" : screen.startingSound ? "Starting…" : screen.listening ? "Mute" : "Listen · Mono",
                     systemImage:screen.listening ? "speaker.wave.2" : "speaker.slash").fixedSize()
                 Image(systemName:screen.listening ? "speaker.wave.2" : "speaker.slash").fixedSize()
             }
-        }.buttonStyle(PaperKey(emphasized:screen.listening)).disabled(screen.snapshot == nil || screen.interruption != nil || screen.reviewAudio)
+        }.buttonStyle(PaperKey(emphasized:screen.listening)).disabled(!screen.canToggleSound)
          .symbolEffect(.bounce,value:reduced ? false : screen.listening)
          .keyboardShortcut("l",modifiers:[.command,.shift])
          .accessibilityLabel(screen.reviewAudio ? "Review sound active" : screen.soundError ? "Retry Mac sound" :
             screen.listening ? "Mute Mac monitor" : "Listen to white input in mono")
-         .help("Listen to the white audio input on the Mac  ⇧⌘L")
+         .help(screen.reviewAudio ? "Pause Archive playback to hear the live input." :
+               !screen.monitorReady ? "Waiting for audio from the capture device." :
+               screen.listening ? "Mute the live preview. Recordings keep both channels.  ⇧⌘L" :
+               "Play the white audio input in mono on the Mac.  ⇧⌘L")
         }
     }
     private func reveal(_ folder: URL) {

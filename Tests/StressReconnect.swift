@@ -24,7 +24,7 @@ extension PreviewStress {
             guard try LocalStore.free(root) > 15_000_000_000 else { throw ArchiveError("Skipping for space.") }
             setbuf(stdout,nil)
         }
-        let screen = Screen()
+        let screen = SilentOutput.screen()
         screen.destination = root
         let device = CaptureHardware(name:"Test A",compactName:"A",vendorID:0xeeee,productID:0x0038)
         let other = CaptureHardware(name:"Test B",compactName:"B",vendorID:0xeeee,productID:0x0039)
@@ -44,7 +44,7 @@ extension PreviewStress {
             screen.state = .stable(.pal)
             screen.levels = PictureValues(contrast:112)
             screen.accept(sample)
-            precondition(screen.readyForInput)
+            precondition(screen.readyForInput && screen.listening)
             if run == 0 {
                 screen.quickRecord()
             } else {
@@ -73,11 +73,15 @@ extension PreviewStress {
                 try nav.tick(now())
                 if !marked, let time = screen.pictureHostNS, time >= start+1_000_000_000 {
                     screen.markVisibleFrame()
+                    screen.toggleSound()
+                    precondition(!screen.listening && screen.activeWriter?.recording == true)
                     marked = true
                 }
                 RunLoop.main.run(until:Date().addingTimeInterval(0.002))
             }
             precondition(marked && screen.activity != nil)
+            screen.toggleSound()
+            precondition(screen.listening)
             if run == losses { break }
 
             // The loss notification precedes driver teardown. Hold the
@@ -86,7 +90,7 @@ extension PreviewStress {
             DispatchQueue.global(qos:.userInitiated).async { screen.inputLost() }
             try wait { screen.releasingInput }
             reactions.append(Double(now()-lost)/1e6)
-            precondition(screen.picture == nil && !screen.readyForInput && screen.activeWriter?.recording == false)
+            precondition(screen.picture == nil && !screen.readyForInput && !screen.listening && screen.activeWriter?.recording == false)
             try wait { screen.capture?.phase == .interrupted }
             screen.resumeCapture()
             precondition(screen.activeWriter?.recording == false)
