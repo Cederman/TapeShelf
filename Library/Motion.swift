@@ -124,7 +124,7 @@ struct DeckButton: ButtonStyle {
     var finish: Finish = .glass
     var compact = false
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.isFocused) private var focused
+    @KeyFocus private var focused
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var hovering = false

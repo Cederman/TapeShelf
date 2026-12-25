@@ -153,7 +153,7 @@ extension EnvironmentValues {
 struct InstrumentButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.isFocused) private var focused
+    @KeyFocus private var focused
     @State private var hovered = false
 
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -180,7 +180,7 @@ struct ActionKey: ButtonStyle {
     let ink: Color
     var secondary = false
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.isFocused) private var focused
+    @KeyFocus private var focused
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.readingStyle) private var style
     @State private var hovered = false

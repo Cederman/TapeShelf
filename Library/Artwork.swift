@@ -136,7 +136,7 @@ struct ArchiveMasthead: View {
     }
 
     private var add: some View {
-        Menu {
+        TapeMenu(name:"Add recordings or manage locations") {
             Button("Add Recording…") { model.importFolder(collection:false) }
             Button("Add Location…") { model.importFolder(collection:true) }
             Button("Locations…") { locations = true }
@@ -153,9 +153,8 @@ struct ArchiveMasthead: View {
                 .padding(.horizontal,10).frame(height:34)
                 .background(Enamel.night.opacity(0.95),in:RoundedRectangle(cornerRadius:9))
                 .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(Enamel.muted.opacity(style.strong ? 1 : 0.48)))
-        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .fixedSize().accessibilityLabel("Add recordings or manage locations")
-            .disabled(model.fileBusy)
+                .accessibilityElement(children:.combine)
+        }.disabled(model.fileBusy)
     }
 
     var body: some View {

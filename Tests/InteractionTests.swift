@@ -56,6 +56,42 @@ import SwiftUI
         CATransaction.flush()
     }
 
+    // Connect after the window opens, then check the Tab order on each page.
+    private static func checkFocus(_ state: StudioState, host: NSView, window: NSWindow, top: Bool) throws {
+        let cues = FocusCues.shared
+        cues.note(.leftMouseDown)
+        defer { cues.note(.leftMouseDown) }
+        cues.note(.keyDown)
+        precondition(!cues.keyboard && FocusCues.visible(true) == NSWorkspace.shared.isVoiceOverEnabled)
+        ConnectionTests.showVideo(state.screen)
+        let menu = NSHostingMenu(rootView:InputMenu(screen:state.screen,compact:top))
+        menu.update()
+        let choices = menu.items.first?.submenu?.items.map(\.title) ?? []
+        guard menu.items.count == 1, choices.contains("Composite"), choices.contains("S-Video"),
+              choices.contains("Find PAL Input") else { throw ArchiveError("Missing video input choices.") }
+        for page in [StudioPage.live,.archive,.guide,.live] {
+            guard state.select(page) else { throw ArchiveError("Page selection blocked.") }
+            layout(host,window)
+            for key in [NSEvent.SpecialKey.tab,.backTab] {
+                cues.note(.keyDown,key:key,window:window)
+                precondition(FocusCues.visible(true) && !FocusCues.visible(false))
+                var cursor = host, visited = Set<ObjectIdentifier>()
+                var reachedPage = false
+                while let next = key == .tab ? cursor.nextValidKeyView : cursor.previousValidKeyView,
+                      visited.insert(ObjectIdentifier(next)).inserted {
+                    let rect = next.convert(next.bounds,to:host)
+                    if top ? rect.minY >= 58 : rect.minX >= 204 { reachedPage = true; break }
+                    cursor = next
+                }
+                guard reachedPage else { throw ArchiveError("Tab skipped \(page.rawValue).") }
+                cues.note(.leftMouseDown)
+                precondition(!cues.keyboard)
+            }
+        }
+        cues.note(.keyDown,key:.downArrow)
+        precondition(cues.keyboard)
+    }
+
     // Measure the actual tab fill after the first synchronous layout. Reading
     // the model alone wouldn't catch a delayed animation or a second highlight
     // left behind on the previous tab. No sleep or run-loop turn between taps.
@@ -110,8 +146,9 @@ import SwiftUI
             guard ordered.count == 3,ordered[1]-ordered[0] > 35,ordered[2]-ordered[1] > 35 else {
                 throw ArchiveError("Tab fill did not follow selection \(ordered).")
             }
+            try checkFocus(state,host:host,window:window,top:top)
         }
-        print("PASS one visible tab selection in the first layout on 14 side and top menu visits.")
+        print("PASS one visible tab selection on 14 visits. Tab and Shift-Tab reach every page in both layouts.")
     }
 
     private static func benchmark(width: CGFloat, height: CGFloat, count: Int, budget: inout Budget) throws {

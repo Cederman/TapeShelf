@@ -40,6 +40,7 @@ private struct ReadingPreferences: ViewModifier {
             .environment(\.font,style.body)
             .tint(Sleeve.teal)
             .environment(\.colorScheme,.dark)
+            .onAppear { FocusCues.shared.start() }
     }
 }
 extension View {
@@ -62,13 +63,82 @@ extension View {
     }
 }
 
-// Selection stays visible in grayscale as a raised key. Keyboard focus can
-// move independently, so it gets one fitted ring inside the hit area.
+// One observer for all pages. Clicking hides the outline even when the
+// same control keeps focus. AppKit still handles every event.
+@MainActor @Observable final class FocusCues {
+    static let shared = FocusCues()
+    private(set) var keyboard = false
+    private var observer: Any?
+
+    func start() {
+        guard observer == nil else { return }
+        observer = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
+            self?.note(event.type, key:event.type == .keyDown ? event.specialKey : nil, window:event.window)
+            return event
+        }
+    }
+
+    func note(_ event: NSEvent.EventType, key: NSEvent.SpecialKey? = nil, window: NSWindow? = nil) {
+        switch event {
+        case .leftMouseDown,.rightMouseDown,.otherMouseDown:
+            if keyboard { keyboard = false }
+        case .keyDown:
+            // AppKit can leave the sidebar in a loop after a page swap or
+            // device change. Refresh the order only when the user tabs.
+            if key == .tab || key == .backTab { window?.recalculateKeyViewLoop() }
+            switch key {
+            case .tab,.backTab,.leftArrow,.rightArrow,.upArrow,.downArrow,.home,.end,.pageUp,.pageDown:
+                if !keyboard { keyboard = true }
+            default: break
+            }
+        default: break
+        }
+    }
+
+    static func visible(_ focused: Bool) -> Bool {
+        focused && (shared.keyboard || NSWorkspace.shared.isVoiceOverEnabled)
+    }
+}
+
+@MainActor @propertyWrapper struct KeyFocus: DynamicProperty {
+    @Environment(\.isFocused) private var focused
+    var wrappedValue: Bool { FocusCues.visible(focused) }
+}
+
+// SwiftUI gives a styled menu a separate Tab stop. Open the same choices
+// from that control when it receives a key instead of a click.
+struct TapeMenu<Items: View, Badge: View>: View {
+    let name: String
+    var value = ""
+    var radius: CGFloat = Enamel.radius
+    @ViewBuilder let items: () -> Items
+    @ViewBuilder let label: () -> Badge
+    @Environment(\.isEnabled) private var enabled
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Menu(content:items,label:label)
+            .accessibilityLabel(name).accessibilityValue(value)
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+            .focusable(true).focused($focused).tapeFocus(focused,radius:radius)
+            .onKeyPress(keys:[.space,.return,.downArrow],phases:.down) { key in
+                guard enabled, focused, key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]),
+                      let control = NSApp.keyWindow?.firstResponder as? NSView else { return .ignored }
+                let box = control.bounds
+                let origin = NSPoint(x:box.minX,y:control.isFlipped ? box.maxY : box.minY)
+                let menu = NSHostingMenu(rootView:items())
+                menu.appearance = control.effectiveAppearance
+                menu.popUp(positioning:nil,at:origin,in:control)
+                return .handled
+            }
+    }
+}
+
 extension View {
     func tapeFocus(_ focused: Bool, radius: CGFloat = 7) -> some View {
         focusEffectDisabled().overlay {
             RoundedRectangle(cornerRadius:radius,style:.continuous)
-                .strokeBorder(focused ? Enamel.gold : .clear,lineWidth:2)
+                .strokeBorder(FocusCues.visible(focused) ? Enamel.gold : .clear,lineWidth:2)
                 .allowsHitTesting(false).accessibilityHidden(true)
                 .transaction { $0.animation = nil }
         }

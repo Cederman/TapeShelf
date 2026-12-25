@@ -22,7 +22,7 @@ struct RecordKey: View {
 
 private struct RecordKeyStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.isFocused) private var focused
+    @KeyFocus private var focused
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.readingStyle) private var reading
     @State private var hovered = false

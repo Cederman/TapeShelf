@@ -106,23 +106,21 @@ struct ArchiveView: View {
             }.padding(.horizontal,8).frame(minWidth:105,maxWidth:285,minHeight:style.large ? 35 : 33)
                 .background(Enamel.night,in:RoundedRectangle(cornerRadius:9))
                 .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(searching ? Enamel.gold : style.edge,lineWidth:searching ? 2 : style.stroke))
-            Menu {
+            TapeMenu(name:"Filter tapes",value:model.filter.rawValue) {
                 Picker("Show",selection:$model.filter) {
                     ForEach(ShelfFilter.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.inline)
             } label: {
                 ToolMenuLabel(name:model.filter.rawValue,width:style.large ? 144 : 130)
-            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("Filter tapes").accessibilityValue(model.filter.rawValue)
-            Menu {
+            }
+            TapeMenu(name:"Sort or group tapes") {
                 Picker("Sort",selection:$model.index.sort) {
                     ForEach(ShelfSort.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }
                 Divider()
                 Toggle("Group by decade",isOn:$model.index.groupEras)
             } label: { ToolMenuLabel(symbol:"arrow.up.arrow.down") }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                .fixedSize().accessibilityLabel("Sort or group tapes").help(model.index.sort.rawValue)
+                .help(model.index.sort.rawValue)
             Spacer(minLength:0)
             PaperChoices(name:"Archive layout",options:ShelfStyle.allCases,selection:$model.index.style,shortcuts:true)
         }.padding(.horizontal,20).padding(.vertical,11).disabled(model.loading)
@@ -256,7 +254,7 @@ struct ArchiveView: View {
         let keys: Set<KeyEquivalent> = [.leftArrow,.rightArrow,.upArrow,.downArrow,.return,.home,.end]
         let basic = Button { model.select(tape) } label: {
             tapeArt(tape,width:width,state:state,selected:selected,footprint:footprint).contentShape(Rectangle())
-                .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(selected && model.index.style == .grid && focused != tape.id ? Sleeve.teal : .clear,lineWidth:style.stroke))
+                .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(selected && model.index.style == .grid && !FocusCues.visible(focused == tape.id) ? Sleeve.teal : .clear,lineWidth:style.stroke))
                 .overlay(alignment:.topTrailing) {
                     if selected && model.index.style == .grid {
                         Image(systemName:"checkmark.circle.fill").symbolRenderingMode(.palette)

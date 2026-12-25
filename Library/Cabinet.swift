@@ -77,7 +77,7 @@ struct TapeSlot: ButtonStyle {
     let presentation: ShelfStyle
     let selected: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.isFocused) private var focused
+    @KeyFocus private var focused
     @State private var over = false
     func makeBody(configuration: Configuration) -> some View {
         let spine = presentation == .shelf

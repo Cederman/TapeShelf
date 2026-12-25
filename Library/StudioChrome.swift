@@ -47,5 +47,6 @@ struct ToolMenuLabel: View {
         .background(Enamel.raised,in:RoundedRectangle(cornerRadius:Enamel.radius))
         .overlay(RoundedRectangle(cornerRadius:Enamel.radius).strokeBorder(style.edge,lineWidth:style.stroke))
         .contentShape(Rectangle())
+        .accessibilityElement(children:.combine)
     }
 }

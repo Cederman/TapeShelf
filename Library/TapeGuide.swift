@@ -132,13 +132,11 @@ struct TapeGuide: View {
             }
             Spacer(minLength:0)
             if page.player {
-                Menu {
+                TapeMenu(name:"Camera instructions",value:device.rawValue) {
                     Picker("Camera instructions",selection:$device) {
                         ForEach(Device.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.inline)
                 } label: { ToolMenuLabel(name:device.rawValue,symbol:"video") }
-                .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("Camera instructions").accessibilityValue(device.rawValue)
                 .help("Show instructions for the selected camera.")
             }
         }

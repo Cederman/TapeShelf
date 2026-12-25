@@ -127,6 +127,7 @@ struct InputMenu: View {
             .foregroundStyle(Enamel.type)
             .background(Enamel.light,in:RoundedRectangle(cornerRadius:8))
             .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(Enamel.rim))
+            .accessibilityElement(children:.combine)
     }
 
     var body: some View {
@@ -135,7 +136,8 @@ struct InputMenu: View {
                 .reading("Connected capture device",model.name + ", PAL " + screen.connector.rawValue + ", 720 by 576")
                 .help(model.name + " · USB " + model.usbID + "\n" + input)
         } else {
-        Menu {
+        TapeMenu(name:"PAL input, \(screen.connector.rawValue), 720 by 576",
+                 value:screen.hardware.map { $0.name + " connected" } ?? "No active capture device",radius:8) {
             if let device = screen.hardware {
                 Text(device.name + " · USB " + device.usbID)
                 Divider()
@@ -155,9 +157,7 @@ struct InputMenu: View {
                     .help("Use the temporary PAL timing test and contrast 112. Check each tape separately.")
             }
         } label: { inputBadge }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize().controlSize(.regular).disabled(!screen.canChangeInput).focusable(true)
-            .accessibilityLabel("PAL input, \(screen.connector.rawValue), 720 by 576")
-            .accessibilityValue(screen.hardware.map { $0.name + " connected" } ?? "No active capture device")
+            .controlSize(.regular).disabled(!screen.canChangeInput)
             .help(detail)
         }
     }
