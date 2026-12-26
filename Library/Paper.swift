@@ -120,14 +120,19 @@ struct VideoCassette: View {
 
 struct RuledSticker: View {
     var step: CGFloat = 20
+
+    static func draw(in g: inout GraphicsContext, size: CGSize, step: CGFloat) {
+        let box = Path(roundedRect:CGRect(origin:.zero,size:size),cornerRadius:3)
+        g.fill(box,with:.color(LabelStock.face))
+        g.clip(to:box)
+        for y in stride(from:step-2,to:size.height,by:step) {
+            g.fill(Path(CGRect(x:0,y:y,width:size.width,height:1)),with:.color(Paper.rule.opacity(0.83)))
+        }
+    }
+
     var body: some View {
         Canvas { g,size in
-            let box = Path(roundedRect:CGRect(origin:.zero,size:size),cornerRadius:3)
-            g.fill(box,with:.color(LabelStock.face))
-            g.clip(to:box)
-            for y in stride(from:step-2,to:size.height,by:step) {
-                g.fill(Path(CGRect(x:0,y:y,width:size.width,height:1)),with:.color(Paper.rule.opacity(0.83)))
-            }
+            Self.draw(in:&g,size:size,step:step)
         }.accessibilityHidden(true)
     }
 }
@@ -138,38 +143,54 @@ struct TapeSpine: View {
     @Environment(\.readingStyle) private var style
     var size: CGFloat { (tape.label.format == .vhs ? 236 : tape.label.format == .video8 ? 156 : 178) + (style.large ? 36 : 0) }
     var breadth: CGFloat { style.large ? 58 : 48 }
+
+    // Draw the case once per tape. Only the case casts a shadow, so the
+    // native text stays sharp even at the smallest size.
+    private func caseArt(_ ink: TapeInk) -> some View {
+        Canvas { g,b in
+            let rect = CGRect(origin:.zero,size:b)
+            let edge = Path(roundedRect:rect,cornerRadius:3)
+            g.clip(to:edge)
+            g.fill(edge,with:.color(ink.paint))
+            var paper = g
+            paper.translateBy(x:4,y:b.height-40)
+            paper.rotate(by:.degrees(-90))
+            RuledSticker.draw(in:&paper,size:CGSize(width:b.height-62,height:b.width-8),step:22)
+            for (i,color) in [TapeInk.brick,.gold,.pine].enumerated() {
+                let x = (CGFloat(i)*b.width/3).rounded()
+                let next = (CGFloat(i+1)*b.width/3).rounded()
+                g.fill(Path(CGRect(x:x,y:b.height-12,width:next-x,height:7)),with:.color(color.paint))
+            }
+            g.fill(Path(CGRect(x:0,y:b.height-5,width:b.width,height:5)),with:.color(Color(white:0.19)))
+            let light = Gradient(colors:[.white.opacity(0.19),.clear,.black.opacity(0.22)])
+            for x in [CGFloat.zero,b.width-4] {
+                g.fill(Path(CGRect(x:x,y:0,width:4,height:b.height)),with:.linearGradient(light,startPoint:.zero,endPoint:CGPoint(x:b.width,y:0)))
+            }
+            g.stroke(Path(roundedRect:rect.insetBy(dx:0.375,dy:0.375),cornerRadius:2.625),
+                     with:.color(LabelStock.ink.opacity(0.68)),lineWidth:0.75)
+        }
+    }
+
     var body: some View {
         let ink = tape.label.ink
         VStack(spacing:0) {
             Text(tape.label.format.rawValue).font(.system(size:style.large ? 13 : 11,weight:.black,design:.rounded)).italic()
                 .lineLimit(1).minimumScaleFactor(0.82)
                 .frame(height:22).foregroundStyle(ink.onPaint)
-            ZStack(alignment:.leading) {
-                RuledSticker(step:22)
-                VStack(alignment:.leading,spacing:0) {
-                    Text(tape.label.name).font(Paper.marker(style.large ? 18 : 15,tape.label.name))
-                        .lineLimit(1).minimumScaleFactor(0.84).foregroundStyle(LabelStock.ink)
-                    Text(tape.label.filmed.isEmpty ? "Undated" : tape.label.filmed)
-                        .font(style.code).foregroundStyle(LabelStock.pencil)
-                }.padding(.horizontal,7)
-            }.frame(width:size-62,height:breadth-8)
+            VStack(alignment:.leading,spacing:0) {
+                Text(tape.label.name).font(Paper.marker(style.large ? 18 : 15,tape.label.name))
+                    .lineLimit(1).minimumScaleFactor(0.84).foregroundStyle(LabelStock.ink)
+                Text(tape.label.filmed.isEmpty ? "Undated" : tape.label.filmed)
+                    .font(style.code).foregroundStyle(LabelStock.pencil)
+            }.padding(.horizontal,7)
+                .frame(width:size-62,height:breadth-8,alignment:.leading)
                 .rotationEffect(.degrees(-90)).frame(width:breadth-8,height:size-62)
             Spacer(minLength:0)
-            Text(tape.code).font(.system(size:style.large ? 12 : 10,weight:.bold,design:.monospaced)).foregroundStyle(ink.onPaint).padding(.bottom,5)
-            HStack(spacing:0) {
-                ForEach([TapeInk.brick,.gold,.pine],id:\.self) { c in Rectangle().fill(c.paint) }
-            }.frame(height:7)
-            Color(white:0.19).frame(height:5)
+            Text(tape.code).font(.system(size:style.large ? 12 : 10,weight:.bold,design:.monospaced))
+                .foregroundStyle(ink.onPaint).padding(.bottom,17)
         }.frame(width:breadth,height:size)
-        .background(ink.paint)
-        .overlay(alignment:.leading) {
-            LinearGradient(colors:[.white.opacity(0.19),.clear,.black.opacity(0.22)],startPoint:.leading,endPoint:.trailing)
-                .mask(HStack { Rectangle().frame(width:4); Spacer(); Rectangle().frame(width:4) })
-        }
-        .clipShape(RoundedRectangle(cornerRadius:3))
-        .overlay(RoundedRectangle(cornerRadius:3).strokeBorder(LabelStock.ink.opacity(0.68),lineWidth:0.75))
+        .background(caseArt(ink).shadow(color:Paper.shade.opacity(0.29),radius:2,x:2,y:2))
         .overlay(RoundedRectangle(cornerRadius:4).inset(by:-2).stroke(selected ? Sleeve.teal : .clear,lineWidth:style.strong ? 3.5 : 2.5))
-        .shadow(color:Paper.shade.opacity(0.29),radius:2,x:2,y:2)
         .padding(.horizontal,3).padding(.vertical,4)
         .accessibilityHidden(true)
     }
