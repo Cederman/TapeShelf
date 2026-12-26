@@ -265,6 +265,15 @@ import SwiftUI
         let bar = NSMenu(), app = NSMenu()
         let commands = StudioMenu(state)
         commands.install(in:bar,application:app,name:"Tape Shelf")
+        let suite = "TapeShelf-Sound-" + UUID().uuidString
+        let settings = UserDefaults(suiteName:suite)!
+        defer { settings.removePersistentDomain(forName:suite) }
+        screen.tubeSound = TubeSound(defaults:settings)
+        let sound = app.item(withTitle:"CRT Sound Effects")!
+        precondition(commands.validateMenuItem(sound) && sound.state == .off)
+        precondition(NSApp.sendAction(sound.action!,to:sound.target,from:sound))
+        precondition(commands.validateMenuItem(sound) && sound.state == .on && TubeSound(defaults:settings).enabled)
+        precondition(!screen.listening && !screen.reviewAudio)
         let hide = app.item(withTitle:"Hide Tape Shelf")
         precondition(hide?.target === NSApp && hide?.action == #selector(NSApplication.hide(_:)) &&
                      hide?.keyEquivalent == "h" && hide?.keyEquivalentModifierMask == .command)

@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from personal_backup import PAINTINGS, digest
+from personal_backup import BUNDLED_MEDIA, digest
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build"
@@ -38,10 +38,10 @@ def verify(bundle):
         require(not path.is_symlink() and path.suffix.lower() not in {
             ".mkv", ".mp4", ".mov", ".csv", ".jpg", ".heic", ".jpeg", ".uyvy", ".s16le", ".json", ".jsonl"
         }, "Unexpected media or shortcut in app bundle. Check " + str(path))
-        if path.suffix.lower() == ".png":
+        if path.suffix.lower() in {".png", ".wav"}:
             name = "Tape Shelf.app/" + path.relative_to(bundle).as_posix()
-            require(path.is_file() and name in PAINTINGS and digest(path) == PAINTINGS[name],
-                    "Unrecognized painting in Tape Shelf.")
+            require(path.is_file() and name in BUNDLED_MEDIA and digest(path) == BUNDLED_MEDIA[name],
+                    "Unrecognized artwork or sound in Tape Shelf.")
     subprocess.run(["/usr/bin/codesign","--verify","--deep","--strict",bundle],check=True)
     return int(info["CFBundleVersion"])
 

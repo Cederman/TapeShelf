@@ -57,6 +57,7 @@ struct LivePicture: View {
 final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     let frames = PreviewFrames()
     @MainActor lazy var stills = StillSaver()
+    @MainActor lazy var tubeSound = TubeSound()
     let airFeed = AirFeed()
     @MainActor lazy var air = LiveAirPlay(self)
     @MainActor lazy var replay = ViewfinderReplay(self)
@@ -314,10 +315,12 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         setSound(!monitorMuted)
     }
     @MainActor func setReviewAudio(_ active: Bool) {
+        if active { tubeSound.silence() }
         reviewAudio = active
         applyMonitorPreference()
     }
     @MainActor func setAirExternal(_ active: Bool, restoreSound: Bool = true) {
+        if active { tubeSound.silence() }
         airExternal = active
         if watchingReplay { replay.routeChanged() }
         if active || restoreSound { applyMonitorPreference() }
@@ -330,6 +333,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         guard let monitorAudio, !on || (monitorReady && !reviewAudio && (!airExternal || comparison)) else { return }
         if soundError { soundError = false }
         guard listening != on else { return }
+        if on { tubeSound.silence() }
         listeningSpeed = nil
         startingSound = on
         listening = on
@@ -954,6 +958,11 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 for scene in ArchivePainting.allCases {
                     guard let image = scene.image, image.isValid, image.size.width >= 880 else {
                         throw ArchiveError("Missing or unusable Tape Shelf artwork.")
+                    }
+                }
+                for cue in TubeSound.Cue.allCases {
+                    guard let effect = cue.load(), effect.duration > 0 else {
+                        throw ArchiveError("Missing or unusable CRT sound effect.")
                     }
                 }
                 print("PASS embedded FFV1, PCM and FFprobe preflight. USB was not opened.")

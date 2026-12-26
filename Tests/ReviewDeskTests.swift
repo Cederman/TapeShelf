@@ -100,6 +100,146 @@ import AppKit
         try InterfaceTests.render(narrow,as:"tv-mp4",width:380,height:264,enhanced:true)
     }
 
+    private static func progressReadings() throws {
+        let job = ReviewJob()
+        job.update(.checkSource,1,20,"Checking capture",lossless:true)
+        let initial = job.progress
+        let status = job.readings(), television = job.readings()
+        let cancelled = ReviewJob()
+        let stopped = cancelled.readings()
+        cancelled.update(.convert,12,100,"Picture")
+        cancelled.cancel()
+        var readings = [[MovieProgress]](repeating:[],count:3)
+        for (index,stream) in [status,television,stopped].enumerated() {
+            Task { @MainActor in
+                for await next in stream {
+                    readings[index].append(next)
+                    if next.cancelling || next.stage == .published { break }
+                }
+            }
+        }
+        func until(_ done: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(3)
+            while !done() {
+                guard Date() < deadline else { throw ArchiveError("Missing export progress.") }
+                RunLoop.main.run(until:Date().addingTimeInterval(0.005))
+            }
+        }
+        try until { readings.allSatisfy { !$0.isEmpty } }
+        precondition(readings == [[initial],[initial],[cancelled.progress]])
+        for n in 1...400 { job.update(.copy,n,800,"Copying",lossless:true) }
+        let latest = job.progress
+        try until { readings[0].last == latest && readings[1].last == latest }
+        job.update(.validate,3,4,"Checking MKV",lossless:true)
+        try job.publishMKV {}
+        let published = job.progress
+        try until { readings[0].last == published && readings[1].last == published }
+        precondition(readings[0] == [initial,latest,published] && readings[1] == readings[0])
+        print("PASS both export meters agree after 400 updates. Cancellation and completion replace queued progress.")
+    }
+
+    static func tube() throws {
+        let clip = UUID(), job = ReviewJob()
+        job.update(.convert,15,100,"Picture")
+        let idle = TubeSource(recording:clip,job:nil)
+        let active = TubeSource(recording:clip,job:job)
+        let other = TubeSource(recording:UUID(),job:nil)
+        let first = job.progress
+        let opening = TubeTransition.change(from:idle,to:active,during:nil,at:0)!
+        let closing = TubeTransition.change(from:active,to:idle,during:nil,at:0)!
+        precondition(closing.closing == first && opening.closing == nil)
+        precondition(opening.beam(at:0) == .off && opening.beam(at:1) == .on)
+        precondition(closing.beam(at:0) == .on && closing.beam(at:1) == .off)
+        precondition(TubeTransition.change(from:active,to:other,during:opening,at:0.1) == nil)
+        precondition(TubeTransition.change(from:other,to:active,during:nil,at:0) == nil)
+        var playback = idle
+        playback.picture = true
+        precondition(TubeTransition.change(from:active,to:playback,during:nil,at:0) == nil)
+        var reduced = active
+        reduced.reduced = true
+        precondition(TubeTransition.change(from:idle,to:reduced,during:nil,at:0) == nil)
+        let reversal = TubeTransition.change(from:idle,to:active,during:closing,at:0.12)!
+        precondition(reversal.beam(at:0.12) == closing.beam(at:0.12))
+        let warm = BeamEnvelope.ignite(0.25), spot = BeamEnvelope.collapse(0.55)
+        precondition(warm.width > 0.8 && warm.height > 0.65 && warm.spark == 0 && spot.spark > 0.9 && spot.width == 0)
+        precondition((1.02...1.03).contains(BeamEnvelope.ignite(0.55).width))
+        precondition(BeamEnvelope.collapse(0.75).spark < spot.spark && BeamEnvelope.on.spark == 0)
+        precondition(TubeChannel.meter(first).smooth(reduced:false) && !TubeChannel.meter(first).smooth(reduced:true))
+        job.cancel()
+        precondition(job.progress.cancelling && !TubeChannel.meter(job.progress).smooth(reduced:false))
+        precondition(job.progress.reelShare == first.reelShare && closing.closing == first)
+        let published = MovieProgress(stage:.published)
+        precondition(!TubeChannel.meter(published).smooth(reduced:false) && published.reelShare == 1)
+        let screen = Screen()
+        precondition(TubeSound.allowed(enabled:true,system:true,visible:true,screen:screen))
+        precondition(!TubeSound.allowed(enabled:false,system:true,visible:true,screen:screen))
+        precondition(!TubeSound.allowed(enabled:true,system:false,visible:true,screen:screen))
+        precondition(!TubeSound.allowed(enabled:true,system:true,visible:false,screen:screen))
+        screen.setReviewAudio(true)
+        precondition(!TubeSound.allowed(enabled:true,system:true,visible:true,screen:screen))
+        screen.setReviewAudio(false)
+        screen.capture = CaptureProgress(phase:.writing)
+        precondition(!TubeSound.allowed(enabled:true,system:true,visible:true,screen:screen))
+
+        // Draw at painting resolution. Even a partially filled first pass
+        // must end in a luminous line across the middle of the glass.
+        func image(_ name: String,_ value: MovieProgress?,_ power: TubeTransition? = nil,
+                   _ phase: Double = 0, strong: Bool = false) throws -> NSBitmapImageRep {
+            let time = phase*(power?.duration ?? 1)
+            let view = ReviewBackdrop(progress:value,transition:power).environment(\.illustrationTime,time)
+                .frame(width:1536,height:1024).offset(x:-244,y:80)
+            return try InterfaceTests.render(view,as:"tube-"+name,width:500,height:382,enhanced:strong)
+        }
+        let base = try image("off",nil)
+        let early = try image("first",first)
+        let stalled = try image("stalled",first)
+        let stopped = try image("cancel",job.progress)
+        let full = try image("published",published)
+        let contrast = try image("contrast",published,strong:true)
+        let line = try image("line",nil,closing,0.24)
+        let point = try image("spot",nil,closing,0.55)
+        let tail = try image("tail",nil,closing,0.75)
+        let end = try image("end",nil,closing,1)
+        let ignition = try image("warm",first,opening,0.25)
+        func rgb(_ image: NSBitmapImageRep,_ x: Int,_ y: Int) -> SIMD3<Double> {
+            let c = image.colorAt(x:x*image.pixelsWide/500,y:y*image.pixelsHigh/382)!.usingColorSpace(.sRGB)!
+            return SIMD3(c.redComponent,c.greenComponent,c.blueComponent)
+        }
+        func lift(_ image: NSBitmapImageRep,_ x: Int,_ y: Int) -> Double {
+            (rgb(image,x,y)-rgb(base,x,y)).sum()/3
+        }
+        for y in stride(from:5,to:382,by:7) {
+            for x in stride(from:5,to:500,by:7) {
+                precondition(rgb(early,x,y) == rgb(stalled,x,y) && rgb(early,x,y) == rgb(stopped,x,y))
+                precondition(lift(end,x,y) == 0)
+                if x < 88 || x > 415 || y < 54 || y > 324 {
+                    precondition(lift(line,x,y) == 0 && lift(full,x,y) == 0)
+                }
+                if x > 202 && (120...265).contains(y) {
+                    precondition(abs(lift(early,x,y)) < 0.03)
+                }
+            }
+        }
+        precondition(lift(early,151,154) > 0.1 && lift(early,204,150) < 0.03)
+        for shot in [full,contrast] {
+            for (i,y) in [148,191,236].enumerated() {
+                let colour = rgb(shot,326,y)
+                precondition(lift(shot,326,y) > 0.16)
+                if i == 0 { precondition(colour.x > colour.y+0.12) }
+                if i == 1 { precondition(colour.x > colour.z+0.12) }
+                if i == 2 { precondition(colour.y > colour.x+0.12) }
+            }
+        }
+        precondition(lift(line,170,194) > 0.21 && lift(line,330,190) > 0.25)
+        precondition(lift(line,250,197) > lift(line,204,198)+0.09)
+        precondition(lift(line,250,201) > 0.06 && lift(line,250,120) < 0.01 && lift(line,250,260) < 0.01)
+        precondition(lift(point,250,192) > 0.45 && lift(point,250,203) > 0.05 && lift(point,170,194) < 0.01)
+        precondition(lift(tail,250,192) > 0.08 && lift(tail,250,192) < lift(point,250,192))
+        precondition(lift(ignition,187,190) > lift(point,187,190) && lift(ignition,250,192) < lift(point,250,192))
+        precondition(lift(ignition,202,193) > lift(ignition,202,186)+0.035)
+        print("PASS CRT warm-up, interrupted power, shutdown line, spot and cooling. Static paint, contrast, cancellation and three published passes checked.")
+    }
+
     private static func chapterScreens(_ model: ShelfModel, _ desk: ReviewDesk) throws {
         let clip = model.take!, prior = model.index, entry = model.ready
         let position = model.player.point, chapter = desk.chapterID
@@ -218,6 +358,8 @@ import AppKit
 
     static func run(_ model: ShelfModel) throws {
         try exportScreen(model)
+        try progressReadings()
+        try tube()
         let draft = model.reviewDraft
         let desk = draft.desk
         let prior = model.take!

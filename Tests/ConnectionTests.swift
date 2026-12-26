@@ -404,7 +404,8 @@ import SwiftUI
         precondition(s.presentation == .needsVideo)
         try InterfaceTests.render(MonitorView(screen:s).environment(\.illustrationTime,1.30),
                                   as:"wait",width:890,height:702)
-        try InterfaceTests.render(MonitorView(screen:s),as:"wait-small",width:540,height:460,enhanced:true)
+        try InterfaceTests.render(MonitorView(screen:s).environment(\.illustrationTime,1.30),
+                                  as:"wait-small",width:540,height:460,enhanced:true)
         // Vary every input independently. A real blue frame with lock, any
         // varying pixel, or unreliable reads must immediately restore video.
         s.state = .stable(.pal)

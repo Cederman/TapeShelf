@@ -105,9 +105,14 @@ struct TapeReview: View {
     @ViewBuilder private func matte(_ clip: TakeLink, height: CGFloat) -> some View {
         ZStack {
             Color.black
-            if model.exportClips.contains(clip.id), let job = model.screen.exportJob {
-                ReviewRoom(model:model,clip:clip,message:nil,height:height,job:job)
-            } else if fromFile, player.message == nil, let master = player.master {
+            let job = model.exportClips.contains(clip.id) ? model.screen.exportJob : nil
+            let master = fromFile && player.message == nil ? player.master : nil
+            let showPicture = job == nil || player.running || player.auditioning
+            let fixture = desk.fixture && !desk.tiles.isEmpty
+            ReviewRoom(model:model,clip:clip,message:player.message,height:height,job:job,
+                       picture:showPicture && (master != nil || fixture))
+                .id(clip.id)
+            if showPicture, let master {
                 if let message = player.tvMessage {
                     VStack(spacing:12) {
                         Image(systemName:"airplayvideo").font(.system(size:36)).foregroundStyle(Enamel.mint)
@@ -134,17 +139,13 @@ struct TapeReview: View {
                 }
             } else {
                 #if PREVIEW_TEST
-                if desk.fixture, !desk.tiles.isEmpty {
+                if showPicture && fixture {
                     AtPlayhead(position:player.position) { ms in
                         if let tile = desk.tiles.min(by:{ abs($0.time-ms) < abs($1.time-ms) }) {
                             Image(decorative:tile.image,scale:1).resizable().aspectRatio(contentMode:.fit)
                         }
                     }
-                } else {
-                    ReviewRoom(model:model,clip:clip,message:player.message,height:height,job:nil)
                 }
-                #else
-                ReviewRoom(model:model,clip:clip,message:player.message,height:height,job:nil)
                 #endif
             }
         }.frame(maxWidth:.infinity).frame(height:height).background(Color.black)

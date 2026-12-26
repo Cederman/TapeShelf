@@ -197,20 +197,24 @@ class BackupTests(unittest.TestCase):
             self.refresh()
         self.assertEqual(backup.checked_zip(self.zip), 11)
 
-    def test_exact_paintings_only(self):
+    def test_exact_paintings_and_sounds_only(self):
         root = self.app / "Contents" / "Resources"
         root.mkdir(exist_ok=True)
-        for name in backup.PAINTINGS:
+        for name in backup.BUNDLED_MEDIA:
             path = root / Path(name).name
             path.write_bytes((ROOT / "Artwork" / path.name).read_bytes())
         self.refresh()
         self.assertEqual(backup.checked_zip(self.zip), 10)
         installer.verify(self.app)
-        (root / "Studio.png").write_bytes(b"synthetic stand-in for an unrelated still")
-        for check in (self.refresh,lambda: installer.verify(self.app)):
-            with self.assertRaisesRegex(SystemExit, "Unrecognized painting"):
-                check()
-        for name in ("Studio.png","Contents/still.png","Contents/Resources/Elsewhere/Studio.png","Contents/Resources/Evening.PNG"):
+        for file in ("Studio.png", "crt_warmup_bloom.wav"):
+            original = (root / file).read_bytes()
+            (root / file).write_bytes(b"unrelated media")
+            for check in (self.refresh, lambda: installer.verify(self.app)):
+                with self.assertRaisesRegex(SystemExit, "Unrecognized artwork or sound"):
+                    check()
+            (root / file).write_bytes(original)
+        for name in ("Studio.png", "Contents/still.png", "Contents/Resources/Elsewhere/Studio.png",
+                     "Contents/Resources/Evening.PNG", "Contents/Resources/tape.wav", "Contents/crt_collapse_short.wav"):
             with self.assertRaisesRegex(SystemExit, "Unexpected item"):
                 backup.validate_name("Tape Shelf.app/"+name)
 

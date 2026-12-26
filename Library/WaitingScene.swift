@@ -161,6 +161,12 @@ struct WaitingScene: View {
             let column = min(w-inset*2,tiny ? w-inset*2 : max(254,min(w*0.47,442)))
             ZStack(alignment:.leading) {
                 SignalArtwork(television:tv)
+                    .onAppear {
+                        if tv, !reduced, sample == nil, !screen.hadPicture, studio?.page == .live,
+                           stage == .acquiring || stage == .needsVideo {
+                            screen.tubeSound.play(.start,screen:screen)
+                        }
+                    }
                     .id(tv)
                     .transition(reduced ? .identity : .opacity)
                     .scaleEffect(settle ? 1.032 : 1,anchor:UnitPoint(x:0.67,y:0.48))
@@ -197,6 +203,7 @@ struct WaitingScene: View {
                 .padding(.leading,inset).padding(.bottom,cinema ? min(260,h*0.33) : 0)
             }.frame(width:w,height:h).clipped()
             .animation(reduced ? nil : .easeInOut(duration:0.38),value:tv)
+            .onDisappear { screen.tubeSound.silence() }
             .onAppear {
                 if settle { withAnimation(.easeOut(duration:0.48)) { entered = true } }
                 else { entered = true }

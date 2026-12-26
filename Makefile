@@ -277,5 +277,5 @@ test-install:
 	mkdir -p $(BUILD)
 	python3 -B Tests/InstallTests.py
 
-personal-app: preview Diagnostics/Info.plist Packaging/build-mac.sh Packaging/build_info.py $(BUILD)/VHS.icns Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png
+personal-app: preview Diagnostics/Info.plist Packaging/build-mac.sh Packaging/build_info.py $(BUILD)/VHS.icns Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png Artwork/crt_warmup_bloom.wav Artwork/crt_collapse_short.wav
 	LIBUSB="$(LIBUSB)" sh Packaging/build-mac.sh

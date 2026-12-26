@@ -17,6 +17,8 @@ import AppKit
     }
 
     func install(in bar: NSMenu, application: NSMenu, name: String) {
+        application.addItem(withTitle:"CRT Sound Effects",action:#selector(toggleSound),keyEquivalent:"").target = self
+        application.addItem(.separator())
         application.addItem(withTitle:"Hide " + name,action:#selector(NSApplication.hide(_:)),keyEquivalent:"h").target = NSApp
         let edit = NSMenu(title:"Edit")
         edit.addItem(withTitle:"Undo",action:#selector(undoEdit),keyEquivalent:"z").target = self
@@ -61,6 +63,10 @@ import AppKit
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleSound) {
+            menuItem.state = studio.screen.tubeSound.enabled ? .on : .off
+            return true
+        }
         if menuItem.action == #selector(undoEdit) {
             if let editor { return editor.undoManager?.canUndo == true }
             return review != nil
@@ -75,6 +81,8 @@ import AppKit
               NSApp.keyWindow?.attachedSheet == nil else { return false }
         return model.inReview ? model.take != nil && !draft.changing : !model.loading
     }
+
+    @objc private func toggleSound() { studio.screen.tubeSound.enabled.toggle() }
 
     @objc func selectTool(_ item: NSMenuItem) {
         guard validateMenuItem(item) else { return }

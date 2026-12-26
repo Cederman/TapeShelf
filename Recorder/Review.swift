@@ -579,8 +579,43 @@ struct MovieProgress: Equatable, Sendable {
 // owner, input profile, volume, masters, capture report or other copies.
 final class ReviewJob: @unchecked Sendable {
     private let lock = NSLock()
-    private var measurement = MovieProgress()
+    private var measurement = MovieProgress() {
+        didSet {
+            guard !readers.isEmpty, measurement != oldValue else { return }
+            if measurement.cancelling || measurement.stage == .published {
+                for reader in readers.values { reader.yield(measurement) }
+            } else if !scheduled {
+                scheduled = true
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.22) { [weak self] in self?.report() }
+            }
+        }
+    }
     var progress: MovieProgress { lock.withLock { measurement } }
+
+    // Both visible meters share one pending update. A stalled export or
+    // a hidden window needs no display timer. Never queue older readings.
+    private var readers = [UUID:AsyncStream<MovieProgress>.Continuation]()
+    private var scheduled = false
+    func readings() -> AsyncStream<MovieProgress> {
+        let id = UUID()
+        return AsyncStream(bufferingPolicy:.bufferingNewest(1)) { reader in
+            reader.onTermination = { [weak self] _ in
+                self?.lock.withLock { self?.readers[id] = nil }
+            }
+            lock.withLock {
+                readers[id] = reader
+                reader.yield(measurement)
+            }
+        }
+    }
+    private func report() {
+        lock.withLock {
+            scheduled = false
+            if !measurement.cancelling && measurement.stage != .published {
+                for reader in readers.values { reader.yield(measurement) }
+            }
+        }
+    }
     func update(_ stage: MovieProgress.Stage, _ amount: Int, _ total: Int, _ detail: String, lossless: Bool = false) {
         lock.withLock {
             guard !cancelled else { return }

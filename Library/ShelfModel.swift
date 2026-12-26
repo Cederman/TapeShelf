@@ -27,6 +27,13 @@ import Combine
     @Published private(set) var reviewDraft = ReviewDraft()
     #if PREVIEW_TEST
     var rehearsalSeed: ((ReviewDesk,TakeLink) -> Void)?
+
+    func rehearseExport(_ job: ReviewJob?) {
+        guard rehearsalSeed != nil, let take else { return }
+        exportClips = job == nil ? [] : [take.id]
+        screen.exportJob = job
+        progress = job == nil ? nil : "Interface rehearsal"
+    }
     #endif
     @Published var transferring = false
     @Published var picks = Set<UUID>()

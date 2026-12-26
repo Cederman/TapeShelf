@@ -9,6 +9,10 @@ struct ReviewRoom: View {
     let message: String?
     let height: CGFloat
     let job: ReviewJob?
+    var picture = false
+    @State private var power: TubeTransition?
+    @Environment(\.studio) private var studio
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.readingStyle) private var style
     private var compact: Bool { height < 240 }
     private var state: TakeState { model.entry(for:clip)?.state ?? .missing }
@@ -50,9 +54,28 @@ struct ReviewRoom: View {
     }
 
     var body: some View {
-        if let job {
-            ExportTimeline(job:job) { value,_ in room(value) }
-        } else { room(nil) }
+        let source = TubeSource(recording:clip.id,job:job,picture:picture,reduced:reduced)
+        ZStack {
+            // Keep the change observer mounted while the player owns the picture.
+            Color.clear.allowsHitTesting(false)
+            if !picture {
+                if let job {
+                    ExportTimeline(job:job) { value,_ in room(value) }
+                } else { room(nil) }
+            }
+        }
+        .onChange(of:source) { old,new in
+            power = TubeTransition.change(from:old,to:new,during:power,at:Date.timeIntervalSinceReferenceDate)
+            if let power, studio?.page == .archive, !model.player.running, !model.player.auditioning {
+                model.screen.tubeSound.play(power.closing == nil ? .start : .stop,screen:model.screen)
+            } else { model.screen.tubeSound.silence() }
+        }
+        .onDisappear { model.screen.tubeSound.silence() }
+        .task(id:power?.start) {
+            guard let power else { return }
+            try? await Task.sleep(for:.seconds(power.duration))
+            if !Task.isCancelled, self.power == power { self.power = nil }
+        }
     }
 
     private func room(_ progress: MovieProgress?) -> some View {
@@ -65,7 +88,7 @@ struct ReviewRoom: View {
             let column = progress == nil ? max(200,w*(narrow ? 0.58 : 0.45)) : w*0.55-inset
             let width = tall ? w - 2*inset : min(column,320)
             ZStack(alignment:.topLeading) {
-                ReviewBackdrop(progress:progress)
+                ReviewBackdrop(progress:progress,transition:power)
                 if !tall {
                     LinearGradient(stops:[
                         .init(color:Enamel.night.opacity(0.94),location:0),
@@ -108,7 +131,8 @@ private struct ExportLegend: View {
     var body: some View {
         let steps = value.lossless ? ["Prepare","Copy tracks","Verify MKV"] :
             ["Make MP4","Check playback","Verify originals"]
-        let title = value.lossless ? "Exporting MKV" : "Exporting MP4"
+        let format = value.lossless ? "MKV" : "MP4"
+        let title = value.stage == .published ? format + " ready" : "Exporting " + format
         Text(value.cancelling ? "Cancelling…" : title)
             .font(Paper.title(compact ? 18 : style.large ? 25 : 23)).tapeHeading()
         VStack(alignment:.leading,spacing:compact ? 5 : 8) {
@@ -137,6 +161,7 @@ private struct ExportLegend: View {
 // Put the caption above the set before the screen would crop off the right.
 struct ReviewBackdrop: View {
     let progress: MovieProgress?
+    var transition: TubeTransition?
 
     static func artHeight(_ size: CGSize) -> CGFloat {
         size.height > size.width ? min(size.width,size.height*0.72) : size.height
@@ -146,7 +171,8 @@ struct ReviewBackdrop: View {
         GeometryReader { geo in
             let tall = geo.size.height > geo.size.width
             let anchor = UnitPoint(x:tall ? 1 : 0.45,y:0.44)
-            Landscape(painting:.room,alignment:anchor,animate:false,export:progress)
+            let meter = progress ?? transition?.closing
+            Landscape(painting:.room,alignment:anchor,animate:false,tube:meter.map(TubeChannel.meter),transition:transition)
                 .overlay {
                     if tall {
                         LinearGradient(stops:[.init(color:Enamel.night,location:0),
@@ -158,86 +184,5 @@ struct ReviewBackdrop: View {
                 .frame(maxHeight:.infinity,alignment:.bottom)
         }
         .background(Enamel.night)
-    }
-}
-
-struct TelevisionProgress: View {
-    let value: MovieProgress
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.readingStyle) private var style
-
-    var body: some View {
-        GeometryReader { geo in
-            // Register the glass in Evening.png before aspect-fill crops it.
-            let scale = geo.size.width/1536
-            TubeMeter(level:value.reelShare,strong:style.strong)
-                .frame(width:344*scale,height:288*scale)
-                .position(x:1012*scale,y:432*scale)
-                .animation(reduced || value.cancelling ? nil : .linear(duration:0.18),value:value.reelShare)
-        }.accessibilityHidden(true)
-    }
-}
-
-// One measured pass per colour. Only interpolate between real readings.
-// A stalled job leaves both the raster and its reflection still.
-private struct TubeMeter: View, Animatable {
-    var level: Double
-    let strong: Bool
-    @Environment(\.displayScale) private var displayScale
-    var animatableData: Double {
-        get { level }
-        set { level = newValue }
-    }
-
-    var body: some View {
-        Canvas { g,size in
-            let scale = size.width/344
-            guard scale > 0 else { return }
-            // The cabinet is seen slightly from the left. The right edge
-            // of the raster is taller. Rows bow away from the tube centre.
-            func point(_ x: Double,_ y: Double) -> CGPoint {
-                let u = 2*x-1
-                let px = 172 + u*(119 - 4*y*y) + y*0.9
-                let py = 145 - 3*u + y*(43 + 2.3*u - 5*u*u)
-                return CGPoint(x:px*scale,y:py*scale)
-            }
-            func band(_ start: Double,_ end: Double,_ row: Double,_ half: Double) -> Path {
-                var path = Path()
-                path.move(to:point(start,row-half))
-                func edge(_ a: Double,_ b: Double,_ y: Double) {
-                    let p = point(a,y), q = point(b,y), mid = point((a+b)/2,y)
-                    path.addQuadCurve(to:q,control:CGPoint(x:2*mid.x-(p.x+q.x)/2,y:2*mid.y-(p.y+q.y)/2))
-                }
-                edge(start,end,row-half)
-                path.addLine(to:point(end,row+half))
-                edge(end,start,row+half)
-                path.closeSubpath()
-                return path
-            }
-            let lines = max(2,Int((23*scale*displayScale/2.5).rounded()))
-            let pitch = 0.54/Double(lines)
-            for i in 0..<3 {
-                let fill = min(1,max(0,level*3-Double(i)))
-                let row = Double(i-1), ink = Enamel.stripe[i]
-                let track = band(0,1,row,0.27)
-                g.fill(track,with:.color(ink.opacity(strong ? 0.13 : 0.065)))
-                guard fill > 0 else { continue }
-                let stripe = band(0,fill,row,0.27)
-                if !strong {
-                    var halo = g
-                    halo.addFilter(.blur(radius:14*scale))
-                    halo.fill(stripe,with:.color(ink.opacity(0.53)))
-                }
-                // Raster lines follow the same curve as the luminous core.
-                // Screen blending keeps the painted window visible in the glass.
-                g.fill(stripe,with:.color(ink.opacity(strong ? 0.82 : 0.52)))
-                for line in 0..<lines {
-                    let y = row - 0.27 + (Double(line)+0.5)*pitch
-                    g.fill(band(0,fill,y,pitch*0.32),with:.color(ink.opacity(0.95)))
-                }
-            }
-        }
-        .saturation(1.35)
-        .blendMode(.screen)
     }
 }

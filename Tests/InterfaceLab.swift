@@ -45,6 +45,7 @@ import SwiftUI
         main.addItem(withTitle:"Simulate device without signal",action:#selector(attach),keyEquivalent:"6").target = self
         main.addItem(withTitle:"Simulate PAL lock",action:#selector(lock),keyEquivalent:"7").target = self
         main.addItem(withTitle:"Simulate interrupted input",action:#selector(interrupt),keyEquivalent:"8").target = self
+        main.addItem(withTitle:"Advance sample export",action:#selector(advanceExport),keyEquivalent:"9").target = self
         readingMenu.add(to:main)
         studioMenu.install(in:menu,application:main,name:"Interface Lab")
         _ = StudioMenu.windowMenu(in:menu,for:window)
@@ -84,6 +85,25 @@ import SwiftUI
     @objc private func interrupt() {
         if screen.capture?.phase == .writing { screen.capture?.phase = .interrupted }
         screen.handleDisconnect(2)
+    }
+    @objc private func advanceExport() {
+        guard studio.page == .archive, model.inReview, window.attachedSheet == nil else { return }
+        if let job = screen.exportJob {
+            let value = job.progress
+            if value.cancelling || value.stage == .published {
+                model.rehearseExport(nil)
+            } else if value.pass == 1 {
+                job.update(.copy,50_600,92_000,"Picture & sound",lossless:true)
+            } else if value.pass == 2 {
+                job.update(.validate,3,4,"Checking chapters",lossless:true)
+            } else {
+                job.update(.published,1,1,"MKV ready",lossless:true)
+            }
+        } else {
+            let job = ReviewJob()
+            job.update(.checkSource,3,20,"Checking capture",lossless:true)
+            model.rehearseExport(job)
+        }
     }
     @objc private func status() {
         switch screen.capture?.phase {

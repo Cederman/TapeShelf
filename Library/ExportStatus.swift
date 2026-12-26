@@ -141,26 +141,46 @@ struct ExportMeter: View {
 // continues independently when the user hides the app.
 struct ExportTimeline<Content: View>: View {
     let job: ReviewJob
+    var showStallTime = false
     @ViewBuilder let content: (MovieProgress,Int) -> Content
-    @State private var lastChange = ProcessInfo.processInfo.systemUptime
+    @State private var reading: (id:ObjectIdentifier,value:MovieProgress)?
     @State private var visible = false
+    @State private var age = 0
 
     var body: some View {
-        TimelineView(.animation(minimumInterval:0.22,paused:!visible)) { _ in
-            let value = job.progress
-            let age = Int(max(0,ProcessInfo.processInfo.systemUptime-lastChange))
-            content(value,age)
-                .onChange(of:value) { _,_ in lastChange = ProcessInfo.processInfo.systemUptime }
-        }
-        .onChange(of:visible) { _,_ in lastChange = ProcessInfo.processInfo.systemUptime }
-        .background(WindowObserver(visible:$visible))
+        let id = ObjectIdentifier(job)
+        let value = visible && reading?.id == id ? reading?.value ?? job.progress : job.progress
+        content(value,age)
+            .background(WindowObserver(visible:$visible))
+            .task(id:visible ? id : nil) {
+                guard visible else { return }
+                for await next in job.readings() {
+                    guard !Task.isCancelled else { break }
+                    if reading?.id != id || reading?.value != next {
+                        age = 0
+                        reading = (id,next)
+                    }
+                    if next.cancelling || next.stage == .published { break }
+                }
+            }
+            .task(id:visible && showStallTime ? value : nil) {
+                guard visible, showStallTime, !value.cancelling, value.stage != .published else { return }
+                let start = ProcessInfo.processInfo.systemUptime
+                do {
+                    try await Task.sleep(for:.seconds(15))
+                    while !Task.isCancelled {
+                        age = Int(ProcessInfo.processInfo.systemUptime-start)
+                        try await Task.sleep(for:.seconds(1))
+                    }
+                } catch {}
+            }
     }
 }
 
 struct ExportStatus: View {
     let job: ReviewJob
     var body: some View {
-        ExportTimeline(job:job) { value,age in
+        ExportTimeline(job:job,showStallTime:true) { value,age in
             HStack(spacing:12) {
                 ExportMeter(value:value,unchanged:age)
                 Button("Cancel Export") { job.cancel() }.fixedSize()

@@ -14,6 +14,7 @@ mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Helpers" "$contents
 python3 -B Packaging/build_info.py > "$contents/Info.plist"
 cp .build/VHS.icns "$contents/Resources/"
 cp Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png "$contents/Resources/"
+cp Artwork/crt_warmup_bloom.wav Artwork/crt_collapse_short.wav "$contents/Resources/"
 mkdir -p "$contents/Resources/Recording Log/Tools"
 cp CAPTURE-LOG.md "$contents/Resources/Recording Log/"
 cp Tools/read_capture_log.py "$contents/Resources/Recording Log/Tools/"

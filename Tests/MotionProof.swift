@@ -62,7 +62,7 @@ import SwiftUI
                 case 9*rate: screen.handleDisconnect(2)
                 default: break
                 }
-                let clock = screen.presentation == .locked ? t-4 : t
+                let clock = t >= 7 ? t-7 : t >= 4 ? t-4 : t >= 2 ? t-2 : t
                 host.rootView = content(clock)
                 window.layoutIfNeeded()
                 host.layoutSubtreeIfNeeded()

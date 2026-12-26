@@ -10,9 +10,11 @@ import subprocess
 import tempfile
 import zipfile
 
-# These are the only PNGs shipped in the app. A user still with a matching
-# basename must also fail the backup and upgrade checks.
-PAINTINGS = {
+# Only these paintings and sound effects ship in the app. Check the
+# contents and location so a personal still or recording cannot slip in.
+BUNDLED_MEDIA = {
+    "Tape Shelf.app/Contents/Resources/crt_warmup_bloom.wav": "13cf9228556e175754740e6762c9adadadc044e8c9c188905cd3999930359448",
+    "Tape Shelf.app/Contents/Resources/crt_collapse_short.wav": "07a21b7966b191550cf78ba392f48624e55b934ae338529ef31221cd49da501a",
     "Tape Shelf.app/Contents/Resources/Summer.png": "48c0815a43d25c7d4d0078b932ff45d1a04ec3741404b579e8321cbac31dfe52",
     "Tape Shelf.app/Contents/Resources/Studio.png": "50eef0867c616ec9ff06d252dd4b6cc11d3641e7781834ff1eb071926cd393c9",
     "Tape Shelf.app/Contents/Resources/Evening.png": "017ed8cff3876ab263463be933b6e719a77e659842d3de5b2272a9531f7b50db",
@@ -33,14 +35,14 @@ def digest(path):
 
 
 def validate_name(name):
-    if name in PAINTINGS:
+    if name in BUNDLED_MEDIA:
         return
     rel = Path(name)
     require(not rel.is_absolute() and ".." not in rel.parts and
             name.startswith("Tape Shelf.app/") and
             (name == "Tape Shelf.app/" or name.startswith("Tape Shelf.app/Contents/")) and
             rel.suffix.lower() not in {".mkv", ".mp4", ".mov", ".csv", ".jpg", ".jpeg", ".heic",
-                                       ".png", ".uyvy", ".s16le", ".json", ".jsonl"},
+                                       ".png", ".wav", ".uyvy", ".s16le", ".json", ".jsonl"},
             "Unexpected item in the app-only backup.")
 
 
@@ -51,10 +53,10 @@ def checked_zip(path):
         for item in members:
             validate_name(item.filename)
             require(not stat.S_ISLNK(item.external_attr >> 16), "Unexpected shortcut in app backup.")
-            if item.filename in PAINTINGS:
+            if item.filename in BUNDLED_MEDIA:
                 require(item.file_size < 8 * 1024 * 1024 and
-                        hashlib.sha256(package.read(item)).hexdigest() == PAINTINGS[item.filename],
-                        "Unrecognized painting in app backup.")
+                        hashlib.sha256(package.read(item)).hexdigest() == BUNDLED_MEDIA[item.filename],
+                        "Unrecognized artwork or sound in app backup.")
         info = plistlib.loads(package.read("Tape Shelf.app/Contents/Info.plist"))
         require(info.get("CFBundleIdentifier") == "local.vhscapture.signalmonitor" and
                 info.get("CFBundleExecutable") == "evc-preview" and
@@ -72,8 +74,8 @@ def inventory(app):
         validate_name(name + ("/" if item.is_dir() else ""))
         if item.is_file():
             files[name] = digest(item)
-            if name in PAINTINGS:
-                require(files[name] == PAINTINGS[name], "Unrecognized painting in Tape Shelf.")
+            if name in BUNDLED_MEDIA:
+                require(files[name] == BUNDLED_MEDIA[name], "Unrecognized artwork or sound in Tape Shelf.")
     return files
 
 

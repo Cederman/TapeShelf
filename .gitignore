@@ -19,6 +19,8 @@ __pycache__/
 *.avi
 *.dv
 *.wav
+!/Artwork/crt_collapse_short.wav
+!/Artwork/crt_warmup_bloom.wav
 *.aiff
 *.heic
 *.uyvy
