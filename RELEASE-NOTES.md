@@ -10,6 +10,8 @@ Clear a title and press **⌘Z** to get the text back. Once you save a change, *
 
 Press **←** or **→** in Archive or Replay to pause and step one frame. Press **←** from Live to see the previous frame while recording continues. **⌘M** minimizes the window.
 
+Switching between Shelf, Sleeves and Catalog keeps the selected tape in view, even at the end of a long archive.
+
 ### Follow an export on the illustrated TV
 
 The TV warms up during setup and shows each export step in red, gold and mint. The bars hold still when progress stops. The picture returns as soon as it’s ready. Reduce Motion skips the animation.

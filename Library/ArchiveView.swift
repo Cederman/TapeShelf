@@ -396,7 +396,11 @@ struct ArchiveView: View {
                                 if !title.isEmpty { Text(title).font(Paper.title(19)).tapeHeading().padding(.top,3) }
                                 group(grouped[title] ?? [],layout:layout,columns:columns,width:width)
                             }
-                        }.padding(.horizontal,20).padding(.vertical,14)
+                        }
+                        // Reusing the previous layout's rows can leave the
+                        // list blank when the last tape has keyboard focus.
+                        .id(model.index.style)
+                        .padding(.horizontal,20).padding(.vertical,14)
                     }
                     .scrollPosition($position)
                     .onChange(of:focused ?? model.index.selected) { _,id in

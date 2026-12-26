@@ -41,6 +41,7 @@ Look for **Interface Lab · Studio** in the window title. This separate test app
 | Input | Press ⌘1, then ⌘5, ⌘6 and ⌘7 in turn. | Look for **Waiting for USB**, **Ready for your tape** and finally **Stable PAL sync** above the test card. |
 | Mute | With a simulated picture and **Mute** showing, press ⇧⌘L, then ⌘5 and ⌘7. | **Listen · Mono** returns. Press ⇧⌘L again to resume listening. The lab stays silent. |
 | Focus | Visit Archive (⌘2), Guide (⌘3) and Viewfinder (⌘1). Use Tab and Shift-Tab to reach the input menu. Open it with Space and dismiss it with Escape. | Focus stays on the menu button. A gold outline follows keyboard focus. A click hides it unless VoiceOver is on. |
+| Archive layouts | In Archive press ⌘F, ↓, then End (Fn–→). Switch to Sleeves with ⌥⌘2, press ←, switch to Catalog with ⌥⌘3 and press ↑. Repeat with Larger Text. | Tape 125 stays in view in Sleeves. The selection moves to 124, stays there in Catalog and moves to 123 with ↑. |
 | Minimize | Press ⌘M, then restore Interface Lab from the Dock. | The window minimizes and returns to the same page. |
 | Recording | From idle with a picture, press ⌘4, then ⌘8. Press ⌘4 twice more. | The lab simulates a recording, then shows **Recording paused**, **Verified** and **Preview only**. No movie is written. |
 | Chapter titles | In Archive open the first sample, press ⌥⌘3 and choose **Find Scenes**. Click the first title, press ⌘A, Delete, then ⌘Z. | The text returns. Both cards stay visible. |

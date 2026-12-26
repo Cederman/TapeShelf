@@ -92,10 +92,69 @@ import SwiftUI
         precondition(cues.keyboard)
     }
 
+    // Exercise the same mounted list throughout. Fresh windows can't catch
+    // an arrow key handled by a button from the previous layout.
+    private static func changeLayoutAtEnd() throws {
+        let bounds = NSRect(x:0,y:0,width:1110,height:760)
+        let window = StudioWindow(contentRect:bounds,styleMask:[.titled,.resizable,.closable,.miniaturizable],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.appearance = NSAppearance(named:.darkAqua)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Switch-\(UUID().uuidString)")
+        let model = ShelfModel(screen:SilentOutput.screen(),store:CatalogStore(directory:root),movies:root)
+        model.screen.handleDisconnect(1)
+        model.screen.backgroundWork = "Fixture"
+        model.blocked = true
+        InterfaceLab.populate(model,root:root)
+        let state = StudioState(library:model)
+        window.studio = state
+        let cards = model.visible
+        state.priorTape = cards[0].id
+        precondition(state.select(.archive))
+        let host = NSHostingView(rootView:TapeStudio(state:state).tapeAppearance(ReadingStyle(large:false,strong:false))
+            .frame(width:bounds.width,height:bounds.height))
+        host.frame = bounds
+        window.contentView = host
+        func settle() {
+            for _ in 0..<4 {
+                layout(host,window)
+                RunLoop.main.run(until:Date().addingTimeInterval(0.024))
+            }
+        }
+        func press(_ key: NSEvent.SpecialKey, _ code: UInt16) {
+            let text = String(UnicodeScalar(key.rawValue)!)
+            let input = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[.function],
+                        timestamp:0,windowNumber:window.windowNumber,context:nil,characters:text,
+                        charactersIgnoringModifiers:text,isARepeat:false,keyCode:code)!
+            window.sendEvent(input)
+            settle()
+        }
+        settle()
+        for style in [ShelfStyle.grid,.shelf] {
+            press(.end,119)
+            guard model.index.selected == cards.last?.id else { throw ArchiveError("End missed the last tape.") }
+            model.index.style = style
+            settle()
+            press(.leftArrow,123)
+            guard model.index.selected == cards[123].id else { throw ArchiveError("Left missed tape 124 in \(style.rawValue).") }
+            model.index.style = .list
+            settle()
+            guard let image = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ArchiveError("Missing Catalog image.") }
+            host.cacheDisplay(in:bounds,to:image)
+            try ScreenProof.check(image,named:"ui-end-Catalog")
+            press(.upArrow,126)
+            guard model.index.selected == cards[122].id else {
+                throw ArchiveError("Up in Catalog should move from tape 124 to 123 after \(style.rawValue).")
+            }
+        }
+        print("PASS End, Left and Up keep focus on the right tape across Sleeves, Shelf and Catalog.")
+    }
+
     // Measure the actual tab fill after the first synchronous layout. Reading
     // the model alone wouldn't catch a delayed animation or a second highlight
     // left behind on the previous tab. No sleep or run-loop turn between taps.
     static func firstMenuUpdate() throws {
+        try changeLayoutAtEnd()
         for top in [false,true] {
             let bounds = NSRect(origin:.zero,size:top ? StudioState.minimum : NSSize(width:1110,height:760))
             let window = NSWindow(contentRect:bounds,styleMask:.borderless,backing:.buffered,defer:false)
