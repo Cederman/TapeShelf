@@ -61,7 +61,16 @@ For example, run this once on the base revision and once on your branch in separ
 TAPESHELF_SNAPSHOTS=ui-review-regular,ui-review-large make test-interface
 ```
 
-Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then compare `ui-review-large.png`, which uses larger text and increased contrast. For the chapter sheet use `ui-chapters,ui-chapters-large,ui-chapter-long-large,ui-chapter-mkv,ui-chapter-stale,ui-chapter-missing`. For the export TV use `ui-tv-1,ui-tv-2,ui-tv-3,ui-tv-detail,ui-tv-tall,ui-tv-wide`. See [the review fixtures](Tests/ReviewDeskTests.swift). For other screens, find the relevant `as:` name in [the interface tests](Tests/InterfaceTests.swift) and add the `ui-` prefix. Check modification times. Older renders may still be in the folder. The motion test writes `.build/Viewfinder-Motion.mp4`. Attach the relevant synthetic evidence to the PR and leave it out of Git.
+Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then compare `ui-review-large.png`, which uses larger text and increased contrast. Check modification times. Older renders may still be in the folder.
+
+| What to inspect | Set `TAPESHELF_SNAPSHOTS` to |
+| --- | --- |
+| Chapter titles and the detected count | `ui-chapters,ui-chapters-large,ui-chapter-detected-large,ui-chapter-medium,ui-chapter-long-large` |
+| A saved MKV, changed chapters or a missing original | `ui-chapter-mkv,ui-chapter-stale,ui-chapter-missing` |
+| The three export passes and the TV at different widths | `ui-tv-1,ui-tv-2,ui-tv-3,ui-tv-detail,ui-tv-tall,ui-tv-wide` |
+| Power, progress and cancellation on the TV | `ui-tube-off,ui-tube-warm,ui-tube-first,ui-tube-stalled,ui-tube-cancel,ui-tube-published,ui-tube-line,ui-tube-spot,ui-tube-tail,ui-tube-end` |
+
+See [the review fixtures](Tests/ReviewDeskTests.swift). For other screens, find the relevant `as:` name in [the interface tests](Tests/InterfaceTests.swift) and add the `ui-` prefix. The motion test writes `.build/Viewfinder-Motion.mp4`. Attach the relevant synthetic evidence to the PR and leave it out of Git.
 
 ### Say what you tested
 

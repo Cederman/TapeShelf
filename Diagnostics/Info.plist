@@ -26,8 +26,8 @@
             <key>LSItemContentTypes</key><array><string>local.vhscapture.tapeshelf.recording</string></array>
         </dict>
     </array>
-    <key>CFBundleVersion</key><string>28</string>
-    <key>CFBundleShortVersionString</key><string>0.25</string>
+    <key>CFBundleVersion</key><string>29</string>
+    <key>CFBundleShortVersionString</key><string>0.26</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>TapeShelfUpdatePublicKey</key><string>bQunzjks1PzoVLV76+TCwRIVLShOfYvNABnxaAlR4k0=</string>
     <key>NSLocalNetworkUsageDescription</key>
