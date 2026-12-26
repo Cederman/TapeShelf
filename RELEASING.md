@@ -16,6 +16,12 @@ The build checks the downloads for FFmpeg, FFprobe and GitHub CLI, then bundles 
 
 The disk image builder downloads two Python packages, `ds_store` and `mac_alias`. It checks both against pinned SHA-256 digests and keeps them in the build cache. Neither package ships in Tape Shelf.
 
+### Compare a local build with GitHub
+
+Choose **Tape Shelf → Check for Updates…**. The app compares the installed build with the signed release on GitHub. A higher local build number shows **Local build ahead**. When the numbers match, the same badge appears for local changes on the release commit or for a later commit that includes it.
+
+`make personal-app` records the source commit, whether the app files have local changes and up to 128 recent ancestors. A source archive without Git history can only report the build number. If the app can’t establish which commit came first, it won’t claim to be ahead. Published apps carry only the reviewed commit and a release flag. The app never sends local history to GitHub.
+
 ## Publish the next version
 
 1. Choose a version higher than the current one and run `make version VERSION=0.23`, replacing `0.23` with your version. The command also increments the build number.

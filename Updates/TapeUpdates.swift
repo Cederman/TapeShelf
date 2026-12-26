@@ -4,7 +4,8 @@ import SwiftUI
 
 @MainActor final class TapeUpdates: NSObject, ObservableObject {
     enum Phase: Equatable {
-        case idle, setup, installGuide, checking, signIn, authorizing(String?), available(String,Int), downloading(Double), current, ready(String), help(String), reconnect(String)
+        case idle, setup, installGuide, checking, signIn, authorizing(String?), available(String,Int), downloading(Double)
+        case current, local(UpdateInstall.Difference), ready(String), help(String), reconnect(String)
     }
     enum Preference: String, CaseIterable {
         case manual = "Check manually"
@@ -13,6 +14,8 @@ import SwiftUI
     }
     static let preferenceKey = "TapeShelf.updatePreference"
     static let checkedKey = "TapeShelf.lastReleaseCheck"
+    static let releaseKey = "TapeShelf.lastSignedRelease"
+    private var needsComparison = false
     static let releases = URL(string:"https://github.com/" + SignedRelease.repository + "/releases/latest")!
     static let authorize = URL(string:"https://github.com/login/device")!
     private let studio: StudioState
@@ -48,13 +51,19 @@ import SwiftUI
         }
     }
     var automatic: Bool { preference == .install }
+    var emphasizeCheck: Bool {
+        switch phase {
+        case .local, .current: return true
+        default: return false
+        }
+    }
     var checked: String {
         guard let date = defaults.object(forKey:Self.checkedKey) as? Date else { return "Checked just now" }
         return "Last checked " + date.formatted(date:.abbreviated,time:.standard)
     }
     private let defaults: UserDefaults
     #if PREVIEW_TEST
-    var simulatedCheck: Result<UpdateInstall.Offer?,Error>?
+    var simulatedCheck: Result<UpdateInstall.Selection,Error>?
     func simulateTimer() { backgroundCheck() }
     func fixture(_ state: Phase, pending: UpdateInstall.Pending? = nil) {
         self.pending = pending
@@ -63,18 +72,16 @@ import SwiftUI
     }
     #endif
     var version: String {
-        if let distribution { return "Version \(distribution.version)  ·  Build \(distribution.installed)" }
-        #if PREVIEW_TEST
-        return "Version 0.22.1  ·  Build 24"
-        #else
-        return "Local build"
-        #endif
+        guard let distribution else { return "Local build" }
+        let label = distribution.isLocal ? "Local" : "Version"
+        return "\(label) \(distribution.version)  ·  Build \(distribution.installed)"
     }
-    init(studio: StudioState, defaults: UserDefaults = .standard) {
+    init(studio: StudioState, defaults: UserDefaults = .standard,
+         distribution: UpdateInstall? = try? UpdateInstall(app:Bundle.main.bundleURL)) {
         self.studio = studio
         self.defaults = defaults
         preference = Preference(rawValue:defaults.string(forKey:Self.preferenceKey) ?? "") ?? .manual
-        distribution = try? UpdateInstall(app:Bundle.main.bundleURL)
+        self.distribution = distribution
     }
 
     static func canUpdate(_ studio: StudioState) -> Bool {
@@ -99,6 +106,13 @@ import SwiftUI
         item.target = self
         if let reason = defaults.string(forKey:UpdateInstall.problem) {
             phase = .help(reason)
+        } else if let distribution, distribution.isLocal {
+            let latest = distribution.cachedRelease(defaults.data(forKey:Self.releaseKey),
+                checked:defaults.object(forKey:Self.checkedKey) as? Date)
+            needsComparison = latest == nil
+            if let latest, let difference = distribution.difference(from:latest) {
+                phase = .local(difference)
+            }
         }
         let event = Timer(timeInterval:900,repeats:true) { [weak self] _ in
             Task { @MainActor in self?.backgroundCheck() }
@@ -162,20 +176,22 @@ import SwiftUI
     // A titlebar accessory leaves the preview, navigation and record controls
     // in the same place. It never replaces the recording status or takes focus.
     private func reflectStatus() {
-        let version: String, ready: Bool, label: String
+        let version: String, symbol: String, label: String
         switch phase {
-        case .available(let v,_): version = v; ready = false; label = "Update available"
-        case .ready(let v): version = v; ready = true; label = "Update ready"
+        case .available(let v,_): version = v; symbol = "arrow.down.circle.fill"; label = "Update available"
+        case .ready(let v): version = v; symbol = "checkmark.circle.fill"; label = "Update ready"
+        case .local(let difference) where difference.ahead:
+            version = ""; symbol = "arrow.up.circle"; label = "Local build ahead"
         case .signIn where preference != .manual:
-            version = ""; ready = false; label = "Connect GitHub"
+            version = ""; symbol = "person.crop.circle"; label = "Connect GitHub"
         case .idle where needsSetup && distribution != nil:
-            version = ""; ready = false; label = "Set up updates"
+            version = ""; symbol = "person.crop.circle"; label = "Set up updates"
         default:
             if let notice { notice.removeFromParent(); self.notice = nil }
             return
         }
         guard let panel else { return }
-        let view = NSHostingView(rootView:UpdateNotice(label:label,version:version,ready:ready) { [weak self] in
+        let view = NSHostingView(rootView:UpdateNotice(label:label,version:version,symbol:symbol) { [weak self] in
             self?.show()
         }.tapeAppearance())
         view.setFrameSize(view.fittingSize)
@@ -190,7 +206,7 @@ import SwiftUI
     private func backgroundCheck() {
         let last = defaults.object(forKey:Self.checkedKey) as? Date ?? .distantPast
         guard preference != .manual, holdsLock, sheet == nil, !quitting, client == nil, pending == nil,
-              last.timeIntervalSinceNow < -43200 || last > Date() || (automatic && offer != nil),
+              last.timeIntervalSinceNow <= -UpdateInstall.checkInterval || last > Date() || needsComparison || (automatic && offer != nil),
               panel?.attachedSheet == nil, Self.canUpdate(studio) else { return }
         check()
     }
@@ -220,7 +236,7 @@ import SwiftUI
         }
         switch phase {
         case .idle, .current: check()
-        case .available, .ready, .signIn, .reconnect:
+        case .local, .available, .ready, .signIn, .reconnect:
             if checkImmediately { check() }
         case .help:
             if defaults.string(forKey:UpdateInstall.problem) != nil {
@@ -250,7 +266,7 @@ import SwiftUI
         start(signIn:false,download:offer)
     }
     private enum Response {
-        case checked(UpdateInstall.Offer?)
+        case checked(UpdateInstall.Selection,Data?)
         case ready(UpdateInstall.Pending)
     }
     private func start(signIn: Bool, download: UpdateInstall.Offer?) {
@@ -262,7 +278,7 @@ import SwiftUI
         #if PREVIEW_TEST
         if let simulatedCheck, download == nil {
             phase = .checking
-            complete(simulatedCheck.map(Response.checked),signIn:signIn)
+            complete(simulatedCheck.map { .checked($0,nil) },signIn:signIn)
             return
         }
         #endif
@@ -288,7 +304,10 @@ import SwiftUI
                         if self?.client === job { self?.phase = .checking }
                     }
                 }
-                guard let download else { return .checked(try distribution.offer(job)) }
+                guard let download else {
+                    let (selection,metadata) = try distribution.check(job)
+                    return .checked(selection,metadata)
+                }
                 let pending = try distribution.download(download,job) { fraction in
                     DispatchQueue.main.async { [weak self] in
                         if self?.client === job { self?.phase = .downloading(fraction) }
@@ -315,10 +334,13 @@ import SwiftUI
             return
         }
         switch result {
-        case .success(.checked(let latest)):
+        case .success(.checked(let selection,let metadata)):
+            needsComparison = false
+            if let metadata { defaults.set(metadata,forKey:Self.releaseKey) }
             defaults.set(Date(),forKey:Self.checkedKey)
             if let pending {
-                if latest?.item.build == pending.release.build && latest?.item.sha256 == pending.release.sha256 {
+                if case .available(let latest) = selection,
+                   latest.item.build == pending.release.build && latest.item.sha256 == pending.release.sha256 {
                     phase = .ready(pending.release.version)
                     return
                 }
@@ -326,9 +348,14 @@ import SwiftUI
                 pending.discard()
                 self.pending = nil
             }
-            offer = latest
-            if let latest, automatic, !blocked { start(signIn:false,download:latest) }
-            else { phase = latest.map { .available($0.item.version,$0.item.bytes) } ?? .current }
+            switch selection {
+            case .available(let latest):
+                offer = latest
+                if automatic, !blocked { start(signIn:false,download:latest) }
+                else { phase = .available(latest.item.version,latest.item.bytes) }
+            case .current: phase = .current
+            case .local(let difference): phase = .local(difference)
+            }
         case .success(.ready(let ready)):
             pending = ready
             phase = .ready(ready.release.version)

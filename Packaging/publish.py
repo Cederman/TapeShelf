@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 
+import build_info
 import installer_image
 import personal_backup as backup
 
@@ -151,14 +152,15 @@ def release():
             'https://github.com/' + REPO + '/blob/' + tag + '/README.md#install-on-a-mac' in content,
             'Update the download link in RELEASE-NOTES.md for ' + tag + '.')
     run('make', 'test-updates', 'test-install', capture=False)
-    run('make', '-B', 'personal-app', '.build/release-signer', capture=False)
+    run('make', '-B', 'personal-app', '.build/release-signer', 'TAPESHELF_RELEASE_COMMIT=' + commit, capture=False)
     signer = BUILD / 'release-signer'
     require(run(signer, 'public') == app_info.get('TapeShelfUpdatePublicKey'), 'Publisher key does not match the app.')
     run('python3', '-B', 'Packaging/fetch-tools.py', '--sources', capture=False)
     pointer = (BUILD / 'prepared-path').read_text().strip()
     stage = (ROOT / pointer).resolve()
     require(stage.is_relative_to(BUILD.resolve()) and stage.name == 'Tape Shelf.app' and stage.is_dir(), 'Invalid prepared app.')
-    require(info(stage / 'Contents/Info.plist') == app_info, 'Prepared app plist does not match the reviewed source.')
+    expected = {**app_info, build_info.SOURCE: {'release': True, 'commit': commit}}
+    require(info(stage / 'Contents/Info.plist') == expected, 'Prepared app does not match the reviewed commit.')
     backup.verify(stage)
     original = backup.inventory(stage)
     with tempfile.TemporaryDirectory(prefix='publish-', dir=BUILD) as directory:

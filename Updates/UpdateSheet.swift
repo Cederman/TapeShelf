@@ -5,7 +5,7 @@ import AppKit
 struct UpdateNotice: View {
     let label: String
     let version: String
-    let ready: Bool
+    let symbol: String
     let show: () -> Void
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -15,7 +15,7 @@ struct UpdateNotice: View {
     var body: some View {
         Button(action:show) {
             HStack(spacing:5) {
-                Image(systemName:version.isEmpty ? "person.crop.circle" : ready ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                Image(systemName:symbol)
                     .accessibilityHidden(true)
                 Text(label)
             }
@@ -32,7 +32,7 @@ struct UpdateNotice: View {
         .animation(reduced ? nil : .easeOut(duration:0.12),value:hovered)
         .accessibilityLabel(version.isEmpty ? label : label + ", Tape Shelf " + version)
         .accessibilityHint("Show update options")
-        .help(version.isEmpty ? label : "Tape Shelf " + version + " · Show update options")
+        .help((version.isEmpty ? label : "Tape Shelf " + version) + " · Show update options")
         .fixedSize().padding(.horizontal,9).frame(height:28)
     }
 }
@@ -60,7 +60,7 @@ struct UpdateSheet: View {
             explanation(model.checkNote ?? model.checked)
             Spacer(minLength:0)
             Button("Check Now") { model.check() }
-                .buttonStyle(PaperKey(compact:true,emphasized:model.phase == .current)).fixedSize()
+                .buttonStyle(PaperKey(compact:true,emphasized:model.emphasizeCheck)).fixedSize()
                 .accessibilityHint("Check GitHub again without changing your update settings")
                 .help("Check GitHub for a newer version now")
         }
@@ -79,7 +79,26 @@ struct UpdateSheet: View {
             title("Checking GitHub…","arrow.triangle.2.circlepath")
             explanation("Looking for a new version of Tape Shelf.")
         case .current:
-            title("Tape Shelf is up to date","checkmark.circle.fill")
+            title("Matches the latest GitHub release","checkmark.circle.fill")
+            lastCheck
+        case .local(let difference):
+            let latest = "Latest on GitHub  ·  \(difference.version)  ·  Build \(difference.build)"
+            switch difference.reason {
+            case .higherBuild, .changes:
+                title("Local build ahead","arrow.up.circle")
+                explanation(latest)
+                if difference.reason == .changes {
+                    explanation("Same build number, with newer changes on this Mac.")
+                }
+            case .different:
+                title("Different local build","arrow.triangle.branch")
+                explanation(latest)
+                explanation("The build numbers match, but the code differs.")
+            case .unknown:
+                title("Same build number","info.circle")
+                explanation(latest)
+                explanation("This copy has no source history to compare.")
+            }
             lastCheck
         case .signIn:
             title("Sign in to get private updates","person.crop.circle")

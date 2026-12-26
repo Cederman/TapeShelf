@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -48,6 +49,43 @@ class PublisherTests(unittest.TestCase):
                 publisher.private_repo()
         with patch.object(publisher, 'gh_api', side_effect=[{'login':'other'}, good]), self.assertRaises(SystemExit):
             publisher.private_repo()
+
+    def test_build_identifies_local_changes_and_release_source(self):
+        source = publisher.build_info.source
+        self.assertEqual(source(self.root), {'release': False})
+        with self.assertRaises(SystemExit):
+            source(self.root, 'a' * 40)
+
+        def git(*args):
+            return subprocess.check_output(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                                            '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null', *args],
+                                           cwd=self.root, text=True).strip()
+
+        git('init', '-q')
+        git('add', 'Info.plist')
+        git('commit', '-qm', 'Fixture')
+        base = git('rev-parse', 'HEAD')
+        self.assertEqual(source(self.root, base), {'release': True, 'commit': base})
+        self.assertEqual(source(self.root), {'release': False, 'commit': base, 'modified': False, 'ancestors': []})
+        folder = self.root / 'Library'
+        folder.mkdir()
+        self.assertEqual(source(folder), {'release': False})
+        path = folder / 'Player.swift'
+        path.write_text('fixture')
+        self.assertTrue(source(self.root)['modified'])
+        git('add', 'Library')
+        self.assertTrue(source(self.root)['modified'])
+        with self.assertRaises(SystemExit):
+            source(self.root, base)
+        git('commit', '-qm', 'Add player')
+        tip = git('rev-parse', 'HEAD')
+        self.assertEqual(source(self.root), {'release': False, 'commit': tip, 'modified': False, 'ancestors': [base]})
+        with self.assertRaises(SystemExit):
+            source(self.root, base)
+        path.write_text('changed')
+        self.assertTrue(source(self.root)['modified'])
+        self.assertNotIn('Player.swift', str(source(self.root)))
+        self.assertNotIn(str(self.root), str(source(self.root)))
 
     def test_preflight_fails_closed(self):
         base = {('git','branch','--show-current'): 'main',
@@ -97,7 +135,9 @@ class PublisherTests(unittest.TestCase):
         build = self.root / '.build'; build.mkdir()
         stage = build / 'prepared' / 'Tape Shelf.app'
         (stage / 'Contents').mkdir(parents=True)
-        (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps(self.data))
+        commit = 'a' * 40
+        info = {**self.data, 'TapeShelfSource': {'release': True, 'commit': commit}}
+        (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         (build / 'prepared-path').write_text(str(stage))
         notes = ('https://github.com/Cederman/TapeShelf/releases/download/v0.21/TapeShelf.dmg\n'
                  'https://github.com/Cederman/TapeShelf/blob/v0.21/README.md#install-on-a-mac')
@@ -105,7 +145,6 @@ class PublisherTests(unittest.TestCase):
         calls = []
         uploaded = {}
         broken = [False]
-        commit = 'a' * 40
         def execute(*args, **kwargs):
             args = tuple(map(str, args)); calls.append(args)
             if args[0].endswith('release-signer'):
@@ -146,12 +185,18 @@ class PublisherTests(unittest.TestCase):
              patch.object(publisher.installer_image, 'create', side_effect=lambda app, dest: dest.write_bytes(b'dmg')), \
              patch.object(publisher.backup, 'checked_zip'):
             publisher.release()
+            self.assertTrue(any('TAPESHELF_RELEASE_COMMIT=' + commit in c for c in calls if c[0] == 'make'))
             self.assertTrue(any(c[:3] == ('gh', 'release', 'edit') for c in calls))
             self.assertTrue(any(c[-1] == commit + ':refs/heads/main' for c in calls if c[0] == 'git'))
             calls.clear(); broken[0] = True
             with self.assertRaisesRegex(SystemExit, 'checksum'):
                 publisher.release()
             self.assertFalse(any(c[:3] == ('gh', 'release', 'edit') for c in calls))
+            calls.clear()
+            (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps(self.data))
+            with self.assertRaisesRegex(SystemExit, 'reviewed commit'):
+                publisher.release()
+            self.assertFalse(any('push' in c for c in calls))
 
 
 if __name__ == '__main__':

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Identify the source of a packaged app without shipping a checkout."""
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = 'TapeShelfSource'
+
+
+def source(root, release_commit=None):
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+
+    # A source archive can be unpacked inside a different Git repository.
+    if not (root / '.git').exists():
+        if release_commit:
+            raise SystemExit('Build releases from the reviewed checkout.')
+        return {'release': False}
+    history = git('rev-list', '--max-count=129', 'HEAD').splitlines()
+    if not history or not all(re.fullmatch('[a-f0-9]{40}', sha) for sha in history):
+        raise SystemExit('Cannot identify the app’s source commit.')
+    if release_commit:
+        if history[0] != release_commit or git('status', '--porcelain', '--untracked-files=all'):
+            raise SystemExit('The checkout changed during the release build.')
+        return {'release': True, 'commit': release_commit}
+
+    # Only local builds carry recent ancestry. The installed app never runs
+    # Git or sends local commits, paths or filenames to GitHub.
+    changes = git('status', '--porcelain', '--untracked-files=all', '--',
+                  'Diagnostics', 'Library', 'Recorder', 'Updates', 'Vendor',
+                  'Packaging', 'Artwork', 'Tools/read_capture_log.py', 'CAPTURE-LOG.md', 'Makefile')
+    return {'release': False, 'commit': history[0], 'modified': bool(changes), 'ancestors': history[1:]}
+
+
+if __name__ == '__main__':
+    info = plistlib.loads((ROOT / 'Diagnostics/Info.plist').read_bytes())
+    info[SOURCE] = source(ROOT, os.environ.get('TAPESHELF_RELEASE_COMMIT'))
+    plistlib.dump(info, sys.stdout.buffer, sort_keys=False)

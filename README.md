@@ -2,7 +2,7 @@
 
 # Tape Shelf
 
-Tape Shelf records VHS and 8 mm tapes on your Mac. Watch the tape as it plays, then skim the recording to find the scene you remember. Save the full recording as a lossless MKV with chapters, or trim gaps for a smaller MP4.
+Tape Shelf records VHS and 8 mm tapes on your Mac. Drag back to replay a scene while the tape keeps recording, or watch on your TV with AirPlay. Play the original in Archive whenever you like. Export a lossless MKV with chapters or trim gaps for a smaller MP4.
 
 [**Download TapeShelf.dmg**](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg)  ·  [Install](#install-on-a-mac)  ·  [Hardware](#what-to-plug-in)  ·  [First recording](#your-first-recording)  ·  [Updates](#automatic-updates)  ·  [How to contribute](#how-to-contribute)
 
@@ -54,7 +54,7 @@ A different USB adapter needs a driver. The [driver checklist](HARDWARE.md#addin
 
 1. Open Viewfinder on the Mac with **⌘1** and select **Composite**. Check the recording folder and the estimate for how much will fit.
 2. Press **Play** on the player. Look for a moving picture and watch the audio meters. You’ll hear the white input in mono. Press **⇧⌘L** to mute or listen again. Tape Shelf remembers your choice and still records both channels.
-3. Press **⌘R** on the Mac. Choose **AirPlay → Start AirPlay** in Viewfinder to watch on TV. [Drag back to replay](RECORDING.md#watch-while-recording) while recording continues. Try a short recording first. Choose **Stop Recording** and confirm. Stop the tape on the player too.
+3. As soon as you see a picture, you can choose **AirPlay → Start AirPlay** in Viewfinder to watch on TV. Press **⌘R** on the Mac to record. [Drag back to replay](RECORDING.md#watch-while-recording) while recording continues. Try a short recording first. Choose **Stop Recording…** and confirm. Stop the tape on the player too.
 4. Press **⌘2** to play and scrub the original in Archive. Choose **Chapters → Find Scenes** to name scenes and export one MKV. Use **Smart Trim** to preview cuts for an MP4. **⌘3** opens the illustrated player guide.
 
 [Player controls](PLAYBACK.md) · [Recording and storage](RECORDING.md) · [Archive and AirPlay](ARCHIVE.md) · [Smart Trim and Chapters](SMART-TRIM.md)
@@ -65,7 +65,9 @@ A different USB adapter needs a driver. The [driver checklist](HARDWARE.md#addin
 
 On each Mac, choose **Enable Automatic Updates** the first time you open Tape Shelf. If you see **Sign In with GitHub**, click it, then choose **Copy Code & Open GitHub**. Paste the code with **⌘V** and approve GitHub CLI using the account that accepted the invitation. Return to Tape Shelf to see the result.
 
-**Want to check now?** Choose **Tape Shelf → Check for Updates…**. If the update window is already showing a result, click **Check Now**. The time beside the button shows the last successful check. You can check again right away without changing the setting under **On this Mac**.
+Choose **Tape Shelf → Check for Updates…** to see how your copy compares with the latest release on GitHub. Click **Check Now** to refresh the result. The time beside the button shows the last successful check.
+
+If you see **Local build ahead** in the title bar, click it to compare the versions and build numbers. A local build can include changes since the last release even if both numbers match. Tape Shelf only offers to install a higher build number.
 
 | Setting | What happens |
 | --- | --- |

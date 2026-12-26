@@ -13,7 +13,19 @@ extension InterfaceTests {
         let shelf = ShelfModel(screen:screen,store:CatalogStore(directory:root.appendingPathComponent("Index")),
                                movies:root.appendingPathComponent("Movies"))
         let studio = StudioState(library:shelf)
-        let updates = TapeUpdates(studio:studio,defaults:defaults)
+        let bundle = root.appendingPathComponent("Tape Shelf.app",isDirectory:true)
+        try LocalStore.directory(bundle)
+        try LocalStore.directory(bundle.appendingPathComponent("Contents"))
+        let info: [String:Any] = [
+            "CFBundleIdentifier":SignedRelease.identifier,"CFBundleName":"Tape Shelf","CFBundleExecutable":"evc-preview",
+            "CFBundleVersion":"27","CFBundleShortVersionString":"0.24",
+            SignedRelease.keyName:Data(repeating:0,count:32).base64EncodedString(),
+            "TapeShelfSource":["release":false,"modified":true,"commit":String(repeating:"a",count:40)] as [String:Any]]
+        try PropertyListSerialization.data(fromPropertyList:info,format:.xml,options:0)
+            .write(to:bundle.appendingPathComponent("Contents/Info.plist"))
+        let local = try UpdateInstall(app:bundle)
+        let updates = TapeUpdates(studio:studio,defaults:defaults,distribution:local)
+        precondition(updates.version == "Local 0.24  ·  Build 27")
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:900,height:600),styleMask:[.titled,.closable,.resizable],
                               backing:.buffered,defer:false)
         window.isReleasedWhenClosed = false
@@ -74,14 +86,18 @@ extension InterfaceTests {
         let states: [(String,TapeUpdates.Phase)] = [
             ("install-guide",.installGuide),
             ("setup",.setup), ("current",.current),("sign-in",.signIn),("code",.authorizing("DEMO-CODE")),
-            ("updates",.available("0.23",78_390_000)), ("downloading",.downloading(0.54)),
-            ("ready",.ready("0.23")), ("update-help",.help(UpdateInstall.locationIssue.reason)),
+            ("local-ahead",.local(.init(reason:.higherBuild,version:"0.23",build:26))),
+            ("local-changes",.local(.init(reason:.changes,version:"0.24",build:27))),
+            ("local-different",.local(.init(reason:.different,version:"0.24",build:27))),
+            ("local-unknown",.local(.init(reason:.unknown,version:"0.24",build:27))),
+            ("updates",.available("0.25",78_390_000)), ("downloading",.downloading(0.54)),
+            ("ready",.ready("0.25")), ("update-help",.help(UpdateInstall.locationIssue.reason)),
             ("reconnect",.reconnect("Check your internet connection and try again. If your GitHub session expired, sign in again."))]
         for (name,phase) in states {
             updates.fixture(phase)
             if name == "ready" { updates.preference = .install }
             window.layoutIfNeeded()
-            let visible = ["ready","updates","sign-in"].contains(name)
+            let visible = ["ready","updates","sign-in","local-ahead","local-changes"].contains(name)
             precondition(menu.items.first?.title == "Check for Updates…" && menu.items.first?.target === updates)
             precondition(window.titlebarAccessoryViewControllers.count == (visible ? 1 : 0))
             precondition(window.contentView!.frame == before && window.attachedSheet == nil)
@@ -98,8 +114,12 @@ extension InterfaceTests {
                 try render(sheet,as:name + (large ? "-large" : ""),width:size.width,height:size.height,enhanced:large)
             }
         }
-        try render(UpdateNotice(label:"Update available",version:"0.23",ready:false,show:{}).background(Enamel.night),
+        try render(UpdateNotice(label:"Update available",version:"0.25",symbol:"arrow.down.circle.fill",show:{}).background(Enamel.night),
                    as:"notice",width:184,height:28)
+        try render(UpdateNotice(label:"Local build ahead",version:"",symbol:"arrow.up.circle",show:{}).background(Enamel.night),
+                   as:"local-notice",width:184,height:28)
+        try render(UpdateNotice(label:"Local build ahead",version:"",symbol:"arrow.up.circle",show:{}).background(Enamel.night),
+                   as:"local-notice-large",width:190,height:28,enhanced:true)
         // A window that has never been ordered on screen queues its sheets.
         // Verify the live sheet separately in the installed application.
         updates.fixture(.current)
@@ -109,7 +129,7 @@ extension InterfaceTests {
 
     private static func checkOnDemand(_ updates: TapeUpdates,defaults: UserDefaults,screen: Screen) throws {
         let item = SignedRelease(format:1,repository:SignedRelease.repository,bundle:SignedRelease.identifier,
-            version:"0.23",build:25,minimum:"26.0",bytes:120,sha256:"test",commit:"")
+            version:"0.25",build:28,minimum:"26.0",bytes:120,sha256:"test",commit:"")
         let latest = UpdateInstall.Offer(item:item,metadata:Data(),asset:.init(id:1,name:SignedRelease.archive,
             size:item.bytes,state:"uploaded"))
         let pending = UpdateInstall.Pending(id:UUID(),release:item)
@@ -117,11 +137,26 @@ extension InterfaceTests {
         defer { pending.discard(); updates.simulatedCheck = nil; updates.holdsLock = false }
         updates.holdsLock = true
         updates.fixture(.current)
+        let comparison = UpdateInstall.Difference(reason:.changes,version:"0.24",build:27)
+        updates.preference = .install
+        defaults.set(Date(),forKey:TapeUpdates.checkedKey)
+        updates.simulatedCheck = .success(.local(comparison))
+        screen.capture = CaptureProgress(phase:.writing)
+        updates.simulateTimer()
+        precondition(updates.phase == .current)
+        screen.capture = nil
+        updates.simulateTimer()
+        precondition(updates.phase == .local(comparison) && !updates.mayInstallOnQuit)
+        updates.download()
+        precondition(updates.phase == .local(comparison))
+        updates.simulatedCheck = .failure(GitHubIssue.offline)
+        updates.check()
+        guard case .reconnect = updates.phase else { preconditionFailure("An offline check claimed a match.") }
         for preference in TapeUpdates.Preference.allCases {
             updates.preference = preference
             let recent = Date().addingTimeInterval(-2)
             defaults.set(recent,forKey:TapeUpdates.checkedKey)
-            updates.simulatedCheck = .success(nil)
+            updates.simulatedCheck = .success(.current)
             updates.simulateTimer()
             precondition(defaults.object(forKey:TapeUpdates.checkedKey) as? Date == recent)
             updates.check()
@@ -130,19 +165,19 @@ extension InterfaceTests {
         }
         // Even in automatic mode, a check during capture can only show the offer.
         screen.capture = CaptureProgress(phase:.writing)
-        updates.simulatedCheck = .success(latest)
+        updates.simulatedCheck = .success(.available(latest))
         updates.check()
         precondition(updates.phase == .available(item.version,item.bytes) && updates.blocked)
         try render(UpdateSheet(model:updates),as:"updates-busy-large",width:517,height:508,enhanced:true)
         updates.download()
         precondition(!updates.mayInstallOnQuit && updates.phase == .available(item.version,item.bytes))
-        updates.simulatedCheck = .success(nil)
+        updates.simulatedCheck = .success(.current)
         updates.simulateTimer()
         precondition(updates.phase == .available(item.version,item.bytes))
         screen.capture = nil
         updates.simulateTimer()
         precondition(updates.phase == .current)
-        updates.simulatedCheck = .success(latest)
+        updates.simulatedCheck = .success(.available(latest))
         updates.fixture(.ready(item.version),pending:pending)
         updates.check()
         precondition(updates.phase == .ready(item.version) && updates.mayInstallOnQuit)
@@ -153,12 +188,12 @@ extension InterfaceTests {
         precondition(defaults.object(forKey:TapeUpdates.checkedKey) as? Date == lastSuccess)
         precondition(FileManager.default.fileExists(atPath:pending.root.path))
         try render(UpdateSheet(model:updates),as:"ready-offline-large",width:517,height:508,enhanced:true)
-        updates.simulatedCheck = .success(nil)
+        updates.simulatedCheck = .success(.local(comparison))
         updates.check()
-        precondition(updates.phase == .current && updates.checkNote == nil && !updates.mayInstallOnQuit)
+        precondition(updates.phase == .local(comparison) && updates.checkNote == nil && !updates.mayInstallOnQuit)
         precondition(!FileManager.default.fileExists(atPath:pending.root.path))
         updates.preference = .notify
-        updates.simulatedCheck = .success(latest)
+        updates.simulatedCheck = .success(.available(latest))
         updates.check()
         precondition(updates.phase == .available(item.version,item.bytes) && !updates.blocked)
         updates.simulatedCheck = .failure(GitHubIssue.signIn)

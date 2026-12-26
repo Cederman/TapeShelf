@@ -11,7 +11,7 @@ parent=$(mktemp -d .build/prepared-XXXXXXXX)
 bundle="$parent/Tape Shelf.app"
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Helpers" "$contents/Resources/Notices"
-cp Diagnostics/Info.plist "$contents/"
+python3 -B Packaging/build_info.py > "$contents/Info.plist"
 cp .build/VHS.icns "$contents/Resources/"
 cp Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png "$contents/Resources/"
 mkdir -p "$contents/Resources/Recording Log/Tools"

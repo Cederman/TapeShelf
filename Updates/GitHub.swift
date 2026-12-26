@@ -23,14 +23,12 @@ struct GitHubRelease: Decodable {
         return asset
     }
 
-    func resolve(_ metadata: Data, key: Data, installed: Int, os: OperatingSystemVersion) throws -> (SignedRelease,Asset)? {
+    func verified(_ metadata: Data, key: Data) throws -> (SignedRelease,Asset) {
         let manifest = try asset(SignedRelease.metadata,maximum:SignedRelease.maxEnvelope)
         guard metadata.count == manifest.size else { throw SignedRelease.invalid }
         let item = try SignedRelease.verify(metadata,key:key)
         let archive = try asset(SignedRelease.archive,maximum:SignedRelease.maxArchive)
         guard item.tag == tag_name, item.bytes == archive.size else { throw SignedRelease.invalid }
-        guard item.build > installed else { return nil }
-        guard item.supports(os) else { throw UpdateIssue("Tape Shelf \(item.version) needs macOS \(item.minimum) or later. You can keep using this version.") }
         return (item,archive)
     }
 }

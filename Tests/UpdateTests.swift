@@ -71,31 +71,39 @@ enum UpdateTests {
         try expect(process.terminationStatus == 0,"Test fixture command failed: " + executable)
     }
 
-    private static func mockApp(_ app: URL,build: Int,version: String,minimum: String,key: Data) throws {
-        let executable = app.appendingPathComponent(UpdateInstall.executable)
-        try fm.createDirectory(at:executable.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try Data(contentsOf:URL(fileURLWithPath:"/usr/bin/true")).write(to:executable)
-        try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:executable.path)
-        let info: [String:Any] = [
+    private static func mockInfo(_ app: URL,build: Int,version: String,minimum: String,key: Data,
+                                 source: [String:Any]? = nil) throws {
+        var info: [String:Any] = [
             "CFBundleIdentifier":SignedRelease.identifier,"CFBundleName":"Tape Shelf",
             "CFBundleExecutable":"evc-preview","CFBundlePackageType":"APPL",
             "CFBundleVersion":String(build),"CFBundleShortVersionString":version,
             "LSMinimumSystemVersion":minimum,SignedRelease.keyName:key.base64EncodedString()
         ]
+        info["TapeShelfSource"] = source
         let plist = try PropertyListSerialization.data(fromPropertyList:info,format:.xml,options:0)
         try plist.write(to:app.appendingPathComponent("Contents/Info.plist"))
+    }
+
+    private static func mockApp(_ app: URL,build: Int,version: String,minimum: String,key: Data,
+                                source: [String:Any]? = nil) throws {
+        let executable = app.appendingPathComponent(UpdateInstall.executable)
+        try fm.createDirectory(at:executable.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Data(contentsOf:URL(fileURLWithPath:"/usr/bin/true")).write(to:executable)
+        try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:executable.path)
+        try mockInfo(app,build:build,version:version,minimum:minimum,key:key,source:source)
         try command("/usr/bin/codesign",["--force","--sign","-",app.path])
     }
 
     private static func package(_ app: URL,to zip: URL,build: Int,version: String,key: Data) throws -> SignedRelease {
         let minimum = "14.0"
-        try mockApp(app,build:build,version:version,minimum:minimum,key:key)
+        let commit = String(repeating:"a",count:40)
+        try mockApp(app,build:build,version:version,minimum:minimum,key:key,source:["release":true,"commit":commit])
         try command("/usr/bin/ditto",["-c","-k","--norsrc","--keepParent",app.path,zip.path])
         let bytes = try zip.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
         let digest = try SignedRelease.digest(zip,bytes:bytes)
         return SignedRelease(format:1,repository:SignedRelease.repository,bundle:SignedRelease.identifier,
                              version:version,build:build,minimum:minimum,bytes:bytes,
-                             sha256:digest,commit:String(repeating:"a",count:40))
+                             sha256:digest,commit:commit)
     }
 
     private static func asset(_ name: String,id: Int,size: Int,state: String = "uploaded") -> [String:Any] {
@@ -107,7 +115,7 @@ enum UpdateTests {
         try JSONSerialization.data(withJSONObject:["tag_name":tag,"draft":draft,"prerelease":prerelease,"assets":assets])
     }
 
-    private static func signatureAndSelection(_ item: SignedRelease,metadata: Data,
+    private static func signatureAndSelection(_ root: URL,item: SignedRelease,metadata: Data,
                                               key: Curve25519.Signing.PrivateKey) throws {
         let trusted = key.publicKey.rawRepresentation
         let signed = try SignedRelease.verify(metadata,key:trusted)
@@ -143,13 +151,59 @@ enum UpdateTests {
             return try JSONDecoder().decode(GitHubRelease.self,from:data)
         }
         let release = try read()
-        let resolved = try release.resolve(metadata,key:trusted,installed:item.build-1,os:supported)
-        try expect(resolved?.0.build == item.build && resolved?.1.id == 102,"Valid release was not selected")
-        try expect(try release.resolve(metadata,key:trusted,installed:item.build,os:supported) == nil,"Equal build selected")
-        try expect(try release.resolve(metadata,key:trusted,installed:item.build+1,os:supported) == nil,"Downgrade selected")
+        let app = root.appendingPathComponent("comparison/Tape Shelf.app",isDirectory:true)
+        try fm.createDirectory(at:app.appendingPathComponent("Contents"),withIntermediateDirectories:true)
+        func installed(_ build: Int, source: [String:Any]? = nil) throws -> UpdateInstall {
+            try mockInfo(app,build:build,version:item.version,minimum:item.minimum,key:trusted,source:source)
+            return try UpdateInstall(app:app)
+        }
+        let prior = try installed(item.build-1)
+        guard case .available(let offer) = try prior.select(release,metadata:metadata,os:supported) else {
+            throw Failure("Valid release was not selected")
+        }
+        try expect(offer.item.build == item.build && offer.asset.id == 102,"Wrong update offered")
+        let local: [String:Any] = ["release":false,"commit":item.commit,"modified":false]
+        let tip = String(repeating:"b",count:40)
+        let cases: [(Int,[String:Any]?,UpdateInstall.Difference.Reason?)] = [
+            (item.build,["release":true,"commit":item.commit],nil),
+            (item.build,local,nil),
+            (item.build,["release":false,"commit":item.commit,"modified":true],.changes),
+            (item.build,["release":false,"commit":tip,"ancestors":[item.commit]],.changes),
+            (item.build,["release":false,"commit":tip,"modified":true],.different),
+            (item.build,["release":false],.unknown),
+            (item.build,nil,.unknown),
+            (item.build+1,local,.higherBuild)]
+        for (build,source,reason) in cases {
+            let copy = try installed(build,source:source)
+            switch try copy.select(release,metadata:metadata,os:supported) {
+            case .available: throw Failure("Equal or older build selected for download")
+            case .current: try expect(reason == nil,"Local changes were reported as current")
+            case .local(let difference):
+                try expect(reason == difference.reason && difference.version == item.version && difference.build == item.build,
+                           "Incorrect local build comparison")
+                try expect(difference.ahead == (reason == .changes || reason == .higherBuild),"Incorrect title bar status")
+            }
+            try reject("A local comparison accepted unsigned metadata") {
+                _ = try copy.select(release,metadata:Data(repeating:0,count:metadata.count),os:supported)
+            }
+        }
+        let now = Date()
+        let newer = try installed(item.build+1,source:local)
+        let recent = now.addingTimeInterval(-30)
+        let expired = now.addingTimeInterval(-UpdateInstall.checkInterval)
+        try expect(newer.cachedRelease(metadata,checked:recent,now:now)?.commit == item.commit,
+                   "A fresh verified comparison was lost after relaunch")
+        try expect(newer.cachedRelease(metadata,checked:expired,now:now) == nil &&
+                   newer.cachedRelease(metadata,checked:now.addingTimeInterval(1),now:now) == nil &&
+                   newer.cachedRelease(metadata.dropLast(),checked:recent,now:now) == nil,
+                   "An expired, future or invalid result survived relaunch")
+        let published = try installed(item.build+1,source:["release":true,"commit":tip])
+        try expect(published.cachedRelease(metadata,checked:recent,now:now) == nil,
+                   "Old release details put an ahead badge on a new release")
+        print("PASS matching, modified, descendant, divergent, unknown and higher local builds with signed GitHub metadata")
         let unsupported = OperatingSystemVersion(majorVersion:13,minorVersion:6,patchVersion:9)
         try reject("Newer release with an unsupported minimum system version was selected") {
-            _ = try release.resolve(metadata,key:trusted,installed:item.build-1,os:unsupported)
+            _ = try prior.select(release,metadata:metadata,os:unsupported)
         }
         let invalid = try [
             read(draft:true),read(prerelease:true),read("v99.1"),
@@ -161,7 +215,7 @@ enum UpdateTests {
         ]
         for (index,release) in invalid.enumerated() {
             try reject("Invalid release fixture \(index) was selected") {
-                _ = try release.resolve(metadata,key:trusted,installed:item.build-1,os:supported)
+                _ = try prior.select(release,metadata:metadata,os:supported)
             }
         }
         print("PASS signed payload, exact repository and assets, minimum macOS and build ordering")
@@ -247,11 +301,14 @@ enum UpdateTests {
         for (draft,prerelease) in [(true,false),(false,true)] {
             let assets = [asset(SignedRelease.metadata,id:101,size:metadata.count),asset(SignedRelease.archive,id:102,size:item.bytes)]
             try releaseData(item.tag,assets:assets,draft:draft,prerelease:prerelease).write(to:latestURL)
-            try reject("A draft or prerelease was offered") { _ = try updater.offer(client) }
+            try reject("A draft or prerelease was offered") { _ = try updater.check(client) }
             try expect(!fm.fileExists(atPath:manifestRequest.path),"Checking a draft or prerelease requested its manifest")
         }
         try visibleRelease.write(to:latestURL)
-        guard let offer = try updater.offer(client) else { throw Failure("No release from the offline GitHub fixture") }
+        let (selection,envelope) = try updater.check(client)
+        guard case .available(let offer) = selection, envelope == metadata else {
+            throw Failure("No release from the offline GitHub fixture")
+        }
         let fetchedArchive = root.appendingPathComponent("archive-requested")
         try expect(offer.metadata == metadata && offer.item.build == item.build && offer.asset.id == 102,
                    "GitHub helper changed the selected manifest or asset")
@@ -352,7 +409,7 @@ enum UpdateTests {
         let zip = root.appendingPathComponent("fixture.zip")
         let item = try package(source.appendingPathComponent("Tape Shelf.app"),to:zip,build:12,version:"1.2",key:trusted)
         let metadata = try item.signed(by:key)
-        try signatureAndSelection(item,metadata:metadata,key:key)
+        try signatureAndSelection(root,item:item,metadata:metadata,key:key)
         try download(root,item:item,metadata:metadata,zip:zip,key:trusted)
         try install(root,item:item,metadata:metadata,zip:zip,key:trusted)
     }
@@ -363,9 +420,9 @@ enum UpdateTests {
         let latest = try client.latest()
         let metadata = try client.metadata(latest)
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        let newer = try latest.resolve(metadata,key:current.key,installed:current.installed,os:os)
-        guard let (item,asset) = try latest.resolve(metadata,key:current.key,installed:0,os:os),
-              item.build > 1 else { throw Failure("This release has no eligible prior build for the installation rehearsal") }
+        let selection = try current.select(latest,metadata:metadata,os:os)
+        let (item,asset) = try latest.verified(metadata,key:current.key)
+        guard item.build > 1, item.supports(os) else { throw Failure("This release has no eligible prior build for the installation rehearsal") }
         let pending = try stage(item,metadata:metadata) { zip in
             try client.download(asset,to:zip) { _ in }
             try item.checkArchive(zip)
@@ -376,7 +433,12 @@ enum UpdateTests {
         let installed = try UpdateInstall(app:mock).install(pending.id)
         try expect(installed == item.build && (try UpdateInstall(app:mock).installed) == item.build,"Release install rehearsal failed")
         print("PASS signed GitHub release \(item.version) (build \(item.build)) and install rehearsal")
-        print(newer == nil ? "Installed Tape Shelf is up to date (build \(current.installed))." :
-              "Build \(item.build) is available for installed build \(current.installed).")
+        switch selection {
+        case .current: print("Installed Tape Shelf matches the release (build \(current.installed)).")
+        case .available: print("Build \(item.build) is available for installed build \(current.installed).")
+        case .local(let difference):
+            let status = difference.ahead ? "Local build ahead" : "No verified match"
+            print("\(status). Installed build \(current.installed), GitHub build \(item.build).")
+        }
     }
 }

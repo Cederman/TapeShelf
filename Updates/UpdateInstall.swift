@@ -11,6 +11,16 @@ struct UpdateInstall {
     let key: Data
     let installed: Int
     let version: String
+    private let source: Source?
+
+    private struct Source: Decodable {
+        let release: Bool
+        let commit: String?
+        let modified: Bool?
+        let ancestors: [String]?
+    }
+
+    var isLocal: Bool { source?.release == false }
 
     init(app: URL) throws {
         self.app = app.standardizedFileURL
@@ -22,6 +32,12 @@ struct UpdateInstall {
         self.key = key
         self.installed = build
         self.version = version
+        if let stamp = info["TapeShelfSource"] {
+            let data = try PropertyListSerialization.data(fromPropertyList:stamp,format:.binary,options:0)
+            source = try PropertyListDecoder().decode(Source.self,from:data)
+        } else {
+            source = nil // Older installations have only a version and build number.
+        }
     }
 
     private static func info(_ app: URL) throws -> [String:Any] {
@@ -81,16 +97,64 @@ struct UpdateInstall {
         let metadata: Data
         let asset: GitHubRelease.Asset
     }
-    func offer(_ client: PrivateGitHub) throws -> Offer? {
-        let release = try client.latest(), meta = try client.metadata(release)
-        guard let (item,asset) = try release.resolve(meta,key:key,installed:installed,
-                                                    os:ProcessInfo.processInfo.operatingSystemVersion)
-        else { return nil }
-        return Offer(item:item,metadata:meta,asset:asset)
+    struct Difference: Equatable {
+        enum Reason { case higherBuild, changes, different, unknown }
+        let reason: Reason
+        let version: String
+        let build: Int
+        var ahead: Bool { reason == .higherBuild || reason == .changes }
+    }
+    enum Selection {
+        case available(Offer), current, local(Difference)
+    }
+
+    static let checkInterval: TimeInterval = 12 * 60 * 60
+
+    // A cached result belongs to the last check, which might have run in
+    // an older app. Never put its "ahead" badge on a newly installed release.
+    func cachedRelease(_ data: Data?, checked: Date?, now: Date = Date()) -> SignedRelease? {
+        guard isLocal, let data, let checked,
+              (0..<Self.checkInterval).contains(now.timeIntervalSince(checked)) else { return nil }
+        return try? SignedRelease.verify(data,key:key)
+    }
+
+    // Build numbers decide eligibility. Commit history only explains a local
+    // build, including previews that still use the released build number.
+    func difference(from item: SignedRelease) -> Difference? {
+        func result(_ reason: Difference.Reason) -> Difference {
+            Difference(reason:reason,version:item.version,build:item.build)
+        }
+        if installed > item.build { return result(.higherBuild) }
+        guard installed == item.build else { return nil }
+        guard let source, let commit = source.commit else { return result(.unknown) }
+        if commit == item.commit {
+            if source.modified == true { return result(.changes) }
+            return version == item.version ? nil : result(.different)
+        }
+        if source.ancestors?.contains(item.commit) == true { return result(.changes) }
+        return result(.different)
+    }
+
+    func select(_ release: GitHubRelease, metadata: Data, os: OperatingSystemVersion) throws -> Selection {
+        let (item,asset) = try release.verified(metadata,key:key)
+        if item.build > installed {
+            guard item.supports(os) else {
+                throw UpdateIssue("Tape Shelf \(item.version) needs macOS \(item.minimum) or later. You can keep using this version.")
+            }
+            return .available(Offer(item:item,metadata:metadata,asset:asset))
+        }
+        if let difference = difference(from:item) { return .local(difference) }
+        return .current
+    }
+
+    func check(_ client: PrivateGitHub) throws -> (Selection,Data) {
+        let release = try client.latest(), metadata = try client.metadata(release)
+        return (try select(release,metadata:metadata,os:ProcessInfo.processInfo.operatingSystemVersion),metadata)
     }
 
     func download(_ offer: Offer, _ client: PrivateGitHub, progress: (Double) -> Void) throws -> Pending {
         let item = offer.item, asset = offer.asset, meta = offer.metadata
+        guard item.build > installed else { throw SignedRelease.invalid }
         try checkLocation()
         let update = Pending(id:UUID(),release:item)
         let available = try app.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
@@ -137,6 +201,10 @@ struct UpdateInstall {
 
     private func verify(_ candidate: URL, _ item: SignedRelease) throws {
         let next = try Self.info(candidate)
+        if let stamp = next["TapeShelfSource"] {
+            guard let source = stamp as? [String:Any], source["release"] as? Bool == true,
+                  source["commit"] as? String == item.commit else { throw SignedRelease.invalid }
+        }
         guard next["CFBundleVersion"] as? String == String(item.build),
               next["CFBundleShortVersionString"] as? String == item.version,
               next["LSMinimumSystemVersion"] as? String == item.minimum,
