@@ -80,8 +80,7 @@ import AVFoundation
     }
     // Normalized correlation across +/- 32 ms including one AAC priming
     // packet. A speed error moves the best match as elapsed time grows.
-    static func match(_ raw:[Double], _ coded:[Double], _ at:Int, expected: Int) -> (Int,Double) {
-        let n = 4800
+    static func match(_ raw:[Double], _ coded:[Double], _ at:Int, expected: Int, count n: Int = 4800) -> (Int,Double) {
         var best = -2.0, shift = 0, power = 0.0, xSum = 0.0
         for i in at..<at+n { let x = raw[i]; xSum += x; power += x*x }
         for lag in (expected-1536)...(expected+1536) {
@@ -188,7 +187,69 @@ import AVFoundation
         for delay in [0,-300,300,-20,20] {
             try verify(video:video,sound:sound,rows:rows,delay:delay)
         }
+        if !local { try verifyArchive(video:video,sound:sound) }
     }
+
+    // Decode the actual VOD fragments across both a continuous boundary
+    // and a cut. Counting AAC packets alone cannot detect a silent overlap.
+    static func verifyArchive(video: Data, sound: Data) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("AirSamples-\(UUID().uuidString)")
+        try LocalStore.directory(folder)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let tools = try MediaTools.locate()
+        let writer = try SegmentWriter(folder:folder,id:1,start:0)
+        var session = ArchiveSession(profile:CaptureProfile())
+        for ms in stride(from:0,to:6240,by:8) {
+            if ms%40 == 0 {
+                let frame = IncomingBlock(video:true,hostNS:UInt64(ms+40)*1_000_000,payload:video,intact:true)
+                try writer.write(TimestampedBlock(source:frame,ms:ms))
+            }
+            let bytes = sound.subdata(in:ms*192..<(ms+8)*192)
+            let pcm = IncomingBlock(video:false,hostNS:UInt64(ms+8)*1_000_000,payload:bytes,intact:true)
+            try writer.write(TimestampedBlock(source:pcm,ms:ms))
+        }
+        session.segments = [try tools.finalize(writer.finish(),folder:folder)]
+        session.closed = Date()
+        try session.save(folder)
+        let archive = ArchiveStream(origin:.archive(folder,session),ranges:[0..<3840,4320..<6240],
+                                    start:3840,audio:.mono,wide:false)
+        let raw = left(sound.prefix(3840*192)+sound[4320*192..<6240*192])
+        try verifyJoins(archive,raw:raw,tools:tools,span:1920)
+
+        // The growing playlist uses shorter fragments. Check both joins
+        // inside and between encoder runs and the last published segment.
+        let source = ReplaySource(RecordedMedia(id:session.id,folder:folder,sealed:session.segments,
+            current:nil,priority:RecordingPriority(),growing:true,lastVideoMS:6200))
+        let event = ArchiveStream(origin:.recording(source),ranges:[],start:0,audio:.mono,wide:false)
+        let list = String(decoding:event.resource("index.m3u8")?.bytes ?? Data(),as:UTF8.self)
+        guard list.contains("#EXT-X-START:TIME-OFFSET=0.000"), list.contains("#EXT-X-TARGETDURATION:1"),
+              list.contains("5.m4s"), !list.contains("6.m4s"), !list.contains("ENDLIST") else {
+            throw ArchiveError("Unexpected Replay timeline.")
+        }
+        try verifyJoins(event,raw:left(sound.prefix(5760*192)),tools:tools,span:960)
+        print("PASS original sound over Archive edits and growing Replay joins. No movie file or hardware output.")
+    }
+
+    private static func verifyJoins(_ deck: ArchiveStream, raw: [Double], tools: MediaTools, span: Int) throws {
+        defer { deck.clear() }
+        var media = Data()
+        let count = raw.count / (48*span)
+        for name in ["init.mp4"] + (0..<count).map({ "\($0).m4s" }) {
+            guard let resource = deck.resource(name) else { throw ArchiveError(deck.problem ?? "Missing TV fragment.") }
+            media.append(resource.bytes)
+        }
+        let args = MediaTools.base + ["-protocol_whitelist","pipe","-i","pipe:0","-map","0:a:0","-f","s16le","pipe:1"]
+        let coded = left(try transform(tools.ffmpeg,args,media))
+        guard coded.count == raw.count else { throw ArchiveError("Extra or missing sound at an AirPlay boundary.") }
+        for index in 1..<count {
+            let ms = index*span
+            // Include the first complete AAC packet after the join.
+            let (delta,score) = match(raw,coded,ms*48-512,expected:0,count:1536)
+            print(String(format:"AirPlay %d ms   lag %+5d samples   r %.5f",ms,delta,score))
+            guard abs(delta) <= 3, score > 0.985 else { throw ArchiveError("Sound changed at an AirPlay boundary.") }
+        }
+    }
+
     static func verify(video:Data,sound:Data,rows:[Block],delay:Int) throws {
         print("Comparing the white input with the TV encode. Sound delay \(delay) ms.")
         let media = try stream(video,sound,rows,delay:delay)

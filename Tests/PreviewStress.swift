@@ -49,6 +49,40 @@ import AVFoundation
         precondition(job.progress.stage == .published && job.progress.fraction == 1)
         print("PASS measured export conversion, playback check, verification and matching 50p MP4 checksum.")
     }
+    // Send a burst to a deliberately slow writer. The TV must yield long
+    // before the capture queue fills. Continue delivering after it stops.
+    static func priority(_ root: URL, frames: [Data], pcm: Data) throws {
+        let screen = Screen()
+        let encoder = try AirEncoder(wide:false,stereo:false)
+        screen.airFeed.attach(encoder)
+        defer { screen.airFeed.attach(nil); encoder.stop() }
+        let watch = ProgressWatch()
+        let options = WriteOptions(memoryLimit:12*1024*1024,simulatedDelayUS:5_000)
+        let writer = CaptureWriter(destination:root,profile:CaptureProfile(),title:"Admission test",options:options,
+                                   update:{ watch.notice($0) })
+        writer.begin()
+        _ = try watch.wait(done:false)
+        screen.writerLock.withLock { screen.writer = writer }
+        for i in 1...60 {
+            let time = UInt64(1_000_000_000+i*8_000_000)
+            pcm.withUnsafeBytes { screen.archive(video:false,time:time,bytes:$0.baseAddress!,length:$0.count,intact:true) }
+            if i%5 == 0 {
+                frames[i/5].withUnsafeBytes {
+                    screen.archive(video:true,time:time,bytes:$0.baseAddress!,length:$0.count,intact:true)
+                }
+            }
+            if i == 40 {
+                precondition(encoder.problem?.contains("recording queue") == true && writer.recording)
+                screen.airFeed.attach(nil)
+                encoder.stop()
+            }
+        }
+        writer.finish()
+        let result = try watch.wait(done:true)
+        precondition(result.video == 12 && result.audio == 23040 && result.verifiedMS == 480 && result.pendingMS == 0)
+        print("PASS forced backlog stopped AirPlay first. All 12 video frames and 23,040 PCM frames verified.")
+    }
+
     static func main() throws {
         setbuf(stdout,nil)
         let together = CommandLine.arguments.contains("--loopback")
@@ -64,8 +98,20 @@ import AVFoundation
         }
         let frames = (0..<50).map(Endurance.image)
         let zeros = Data(repeating:0,count:384*4)
+        if together { try priority(root,frames:frames,pcm:zeros) }
         let screen = Screen()
         screen.beginSession()
+        if together {
+            precondition(!screen.canStreamLive)
+            frames[0].withUnsafeBytes {
+                screen.submit($0.bindMemory(to:UInt8.self).baseAddress!,width:720,height:576)
+            }
+            try wait { screen.picture != nil }
+            precondition(screen.canStreamLive && !screen.readyForInput)
+            screen.air.start(on:.loopback)
+            precondition(screen.air.phase == .preparing && screen.air.player != nil)
+            print("PASS AirPlay is selectable on the first picture, before the signal report.")
+        }
         screen.state = .stable(.pal)
         screen.levels = PictureValues(contrast:112)
         screen.decoder = DecoderTiming(values:evc_timing(htl:0x802,pll:0x161f1000,alternative:1))
@@ -75,10 +121,7 @@ import AVFoundation
         screen.destination = root
         let navigation = navigating ? StressNavigation(screen:screen,root:root) : nil
         defer { navigation?.close() }
-        if together {
-            screen.air.start(on:.loopback)
-            precondition(screen.air.phase == .preparing)
-        } else if !navigating {
+        if !together && !navigating {
             screen.recordingSetup()
             try wait { !screen.capacityPending }
         }

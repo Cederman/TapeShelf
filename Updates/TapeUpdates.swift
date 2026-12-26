@@ -85,7 +85,7 @@ import SwiftUI
             !s.routing && !s.switching && s.scan == nil && !s.changingLevels &&
             !lib.fileBusy && lib.archiveSaved && !lib.inReview && !draft.changing && draft.movie == nil &&
             draft.desk.scanProgress == nil && !draft.desk.readingLog && !draft.desk.loadingFilm &&
-            !draft.desk.findingScenes && !player.running && !player.auditioning && !player.checkingCopy
+            !draft.desk.findingScenes && !player.running && !player.auditioning && !player.checkingTV
     }
     var mayInstallOnQuit: Bool {
         holdsLock && pending != nil && (automatic || requestedRestart) &&

@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import Foundation
+
+// A PAL picture becomes two progressive fields. Sound and picture share
+// one interval, including partial fields at the playhead and the last sample.
+struct MasterField {
+    let timeMS: Int
+    let endMS: Int
+    let sourceMS: Int
+    let location: FrameLocation?
+    let pixels: Data
+    let sound: Data
+}
+
+enum MasterSource: Sendable {
+    case archive(URL,ArchiveSession)
+    case recording(ReplaySource)
+
+    var replay: ReplaySource? {
+        if case .recording(let value) = self { return value }
+        return nil
+    }
+    func open(check: () throws -> Void) throws -> MasterReader {
+        switch self {
+        case .archive(let folder,let session): return try MasterReader(folder:folder,session:session,check:check)
+        case .recording(let source): return try MasterReader(replay:source)
+        }
+    }
+}
+
+// Used on one decoder queue per open recording. Keep the two packet indexes
+// around a join and a small file identity for each part already checked.
+final class MasterReader {
+    private let folder: URL
+    private let segments: [SegmentInfo]
+    private let replay: ReplaySource?
+    private let tools: MediaTools
+    private var verified = [Int:MediaStamp]()
+    private var indexes = [(id:Int, stamp:MediaStamp, rows:[PacketInfo])]()
+
+    init(folder: URL, session: ArchiveSession, check: () throws -> Void) throws {
+        self.folder = folder
+        segments = try TapeScanner.verifiedSource(folder,session,check:check).segments
+        replay = nil
+        tools = try MediaTools.locate()
+    }
+
+    init(replay: ReplaySource) throws {
+        self.replay = replay
+        folder = replay.folder
+        segments = []
+        tools = try MediaTools.locate()
+    }
+
+    private func packets(_ url: URL, part: SegmentInfo) throws -> [PacketInfo] {
+        let stamp = try MediaStamp(url)
+        if let hit = indexes.first(where:{ $0.id == part.id && $0.stamp == stamp }) { return hit.rows }
+        let rows = try PacketInfo.checkedRows(url,part:part)
+        guard try MediaStamp(url) == stamp else { throw ArchiveError("The packet index has changed.") }
+        if indexes.count == 2 { indexes.removeFirst() }
+        indexes.append((part.id,stamp,rows))
+        return rows
+    }
+
+    func fields(_ ranges: [Range<Int>], sound: Bool, startingAt: Int = 0, check: () throws -> Void,
+                emit: (MasterField) throws -> Void) throws {
+        var offset = 0
+        for range in ranges {
+            try read(range,sound:sound,check:check) { index,tick in
+                try autoreleasepool {
+                    let frame = index*40
+                    // A join must never borrow a picture from the exclusion.
+                    let skip = offset > 0 && frame == range.lowerBound && tick.hold
+                    let picture = skip ? nil : tick.pixels
+                    for field in 0...1 {
+                        let start = frame + field*20
+                        let span = (start..<(start+20)).clamped(to:range)
+                        guard !span.isEmpty else { continue }
+                        try check()
+                        let local = startingAt + offset + span.lowerBound-range.lowerBound
+                        let byte = field*PALTransport.videoSize
+                        let pixels = picture?[byte..<(byte+PALTransport.videoSize)] ?? ReviewTick.black
+                        let audio = (span.lowerBound-frame)*192..<(span.upperBound-frame)*192
+                        try emit(MasterField(timeMS:local,endMS:local+span.count,sourceMS:span.lowerBound,
+                            location:skip ? nil : tick.location,pixels:pixels,sound:sound ? tick.sound[audio] : Data()))
+                    }
+                }
+            }
+            offset += range.count
+        }
+    }
+
+    // Keep a small margin for packets still arriving from the other track.
+    // Once a reader reaches the end of a snapshot it can take another one,
+    // with no discontinuity in the presentation clock. Closing the recorder
+    // publishes the last partial tick and allows the player to drain.
+    func follow(_ source: ReplaySource, from start: Int, check: () throws -> Void,
+                emit: (MasterField) throws -> Void) throws -> Int {
+        var cursor = start
+        while true {
+            try check()
+            let media = source.snapshot
+            let end = media.growing ? (media.end-80)/40*40 : media.end
+            if media.growing && end-cursor < 200 {
+                usleep(20_000)
+                continue
+            }
+            guard cursor < end else { return cursor-start }
+            // Limit how long a retiring spool can be held by its own reader.
+            // Checked parts already have permanent file descriptors.
+            var through = end
+            if let rawStart = media.sealed.first(where:{ !$0.verified && $0.endMS > cursor })?.startMS ?? media.current?.startMS {
+                through = min(end,(max(cursor,rawStart)+1920)/40*40)
+            }
+            try fields([cursor..<through],sound:true,startingAt:cursor-start,check:check,emit:emit)
+            cursor = through
+        }
+    }
+
+    // Only the parts touching this range can contribute packets. Include a
+    // neighbour at each edge for the recorder's occasional 41 ms interval.
+    func read(_ range: Range<Int>, sound: Bool, check: () throws -> Void,
+              emit: (Int,ReviewTick) throws -> Void) throws {
+        let grid = ReviewGrid(from:range.lowerBound/40,until:(range.upperBound+39)/40)
+        try replay?.check()
+        let media = replay?.snapshot
+        let sealed = media?.sealed ?? segments
+        func visit(_ part: SegmentInfo) throws {
+            if part.endMS <= grid.from*40-40 || part.startMS >= grid.until*40+40 { return }
+            try check()
+            try grid.flush(before:(part.startMS-120)/40,emit:emit)
+            try autoreleasepool {
+                try decode(part,grid:grid,sound:sound,check:check,emit:emit)
+            }
+        }
+        for part in sealed {
+            if part.startMS >= grid.until*40+40 { break }
+            try visit(part)
+        }
+        if let current = media?.current { try visit(current) }
+        try grid.flush(before:grid.until,emit:emit)
+    }
+
+    private func decode(_ item: SegmentInfo, grid: ReviewGrid, sound: Bool,
+                        check: () throws -> Void, emit: (Int,ReviewTick) throws -> Void) throws {
+        let (part,raw) = try replay?.open(item,check:check) ?? (item,nil)
+        let files = SegmentPaths(folder,part)
+        let rows = try raw?.packets() ?? packets(files.journal,part:part)
+        let pictures = rows.filter(\.video)
+        // The only earlier picture that can carry into this interval
+        // is exactly 20 ms before its first tick (a 41 ms cadence hold).
+        let first = pictures.firstIndex { $0.sessionMS >= grid.from*40-20 } ?? pictures.count
+        let end = pictures[first...].firstIndex { ($0.sessionMS+19)/40 >= grid.until } ?? pictures.count
+        let needsAudio = sound && part.soundFrames > 0
+        if first == end && !needsAudio {
+            if first < pictures.count { try grid.receive(pictures[first],data:nil,emit:emit) }
+            return
+        }
+        let input: MasterInput?
+        let video: MasterDecoder?
+        var pcm: MasterDecoder?
+        if let raw {
+            input = nil
+            video = first < end ? try raw.video(tools,pictures:pictures,frames:first..<end) : nil
+        } else {
+            let file = try MasterInput(files.master,part:part,verified:verified[part.id],check:check)
+            input = file
+            verified[part.id] = file.stamp
+            video = first < end ? try videoDecoder(file,part:part,pictures:pictures,frames:first..<end) : nil
+            if needsAudio {
+                let args = MediaTools.base + ["-protocol_whitelist","fd","-f","matroska","-i","fd:",
+                    "-map","0:a:0","-c:a","copy","-f","s16le","pipe:1"]
+                pcm = try MasterDecoder(tools.ffmpeg,arguments:args,source:file.secondTrack(),part:part,background:replay != nil)
+            }
+        }
+        var frame = 0, samples = 0
+        for row in rows {
+            if row.sessionMS >= grid.until*40+120 { break }
+            if row.video {
+                defer { frame += 1 }
+                guard frame >= first && frame <= end else { continue }
+                // The next timestamp alone can confirm a cadence hold.
+                let pixels = frame < end ? try video?.read(PALTransport.videoSize*2,check:check) : nil
+                let location = FrameLocation(host:row.host,part:part.id,frame:frame+1,time:row.sessionMS,damaged:!row.complete)
+                try grid.receive(row,data:pixels,location:location,emit:emit)
+            } else if needsAudio, let raw {
+                // Older timestamps still establish the PCM clock. Read the
+                // payload only if the packet can reach the requested range.
+                let reaches = row.sessionMS+row.length/192+2 >= grid.from*40
+                try grid.receive(row,data:reaches ? raw.read(row) : nil,emit:emit)
+            } else if let pcm {
+                let bytes = try pcm.read(row.length,check:check)
+                try grid.receive(row,data:bytes,emit:emit)
+                samples += row.length/4
+            }
+        }
+        try video?.finish(check:check)
+        if samples == part.soundFrames { try pcm?.finish(check:check) }
+        try input?.confirm()
+    }
+
+    private func videoDecoder(_ input: MasterInput, part: SegmentInfo, pictures: [PacketInfo],
+                              frames: Range<Int>) throws -> MasterDecoder {
+        // Seek to a keyframe, then select by the original millisecond PTS.
+        // Give bwdif the preceding frame so a seek agrees with playing through.
+        let start = max(0,frames.lowerBound-1)
+        let pts = pictures[start].pts
+        var args = MediaTools.base + ["-copyts","-filter_threads","2","-c:v","ffv1","-max_pixels","414720"]
+        // The recorder writes eight independently coded FFV1 slices.
+        // On a seek, decode those in parallel without starting extra frames.
+        if frames.count <= 2 {
+            args += ["-threads:v",replay == nil ? "8" : "4","-thread_type:v","slice"]
+        } else { args += ["-threads:v","4"] }
+        if pts > 0 { args += ["-seek_timestamp","1","-noaccurate_seek","-ss","\(pts)ms"] }
+        let skip = 2*(frames.lowerBound-start)
+        let filter = "trim=start_pts=\(pts),bwdif=mode=send_field:parity=tff:deint=all,trim=start_frame=\(skip)"
+        args += ["-protocol_whitelist","fd","-f","matroska","-i","fd:","-map","0:v:0",
+                 "-vf",filter,"-fps_mode:v","passthrough","-enc_time_base:v","1/1000",
+                 "-frames:v",String(frames.count*2),"-threads:v","1","-c:v","rawvideo",
+                 "-pix_fmt","uyvy422","-f","rawvideo","pipe:1"]
+        return try MasterDecoder(tools.ffmpeg,arguments:args,source:input.source,part:part,background:replay != nil)
+    }
+}

@@ -19,7 +19,7 @@ After evidence of moving video and sound, a steady idle signal with low sound fo
 
 Click the timeline to seek. **Z** changes the scale. **⌥⌘←** and **⌥⌘→** visit the previous and next item in the selected tool. Use **⌥←** and **⌥→** for 40 ms steps. The back and forward five-second buttons move the playhead independently of the selected item.
 
-Click a chapter flag to jump to it. Closely spaced flags appear as short ticks. Zoom in to separate them. For continuous playback and Smart Trim previews, choose **… → Make Full Viewing Copy…**. Chapter previews also work directly from the capture.
+Click a chapter flag to jump to it. Closely spaced flags appear as short ticks. Zoom in to separate them. Playback and all previews read the original parts directly.
 
 ## Review a cut
 
@@ -40,7 +40,7 @@ If footage repeats, mark the repeated section with **New Cut…**. Compare **Ori
 
 1. Open **Chapters** (⌥⌘3) and choose **Find Scenes**. The scan reads the original pictures on this Mac. Cancelling leaves your saved chapters in place.
 2. Review the pictures in time order. Each card shows the start time and a picture from just after the break when one is available. Click the title to rename it. **Tab** saves and moves to the next title. **Shift-Tab** goes back. Leave a name such as **Chapter 2** if you’re unsure.
-3. Choose **Preview** to play a few seconds on either side. The playhead and keyboard focus return to that chapter. Without a viewing copy, Tape Shelf prepares a short temporary clip.
+3. Choose **Preview** to play a few seconds on either side. The playhead and keyboard focus return to that chapter.
 4. Drag the playhead to a scene and choose **Add at Playhead**. To move an existing chapter, open the sliders on its card and choose **Move to Playhead** or **Adjust Time…**. The latter lets you step one frame at a time.
 5. Click the bin to remove a false break. **Undo** (⌘Z) restores it. **Scan Again** keeps your names, moves and removals. **Restore Removed Suggestions** brings back suggestions from the current scan. Archive search includes saved chapter titles.
 
@@ -60,7 +60,7 @@ Compatible players can navigate the [Matroska chapters](https://www.rfc-editor.o
 
 ## Check the exported movie
 
-For a smaller viewing copy, choose **MP4…** (⌘E) in Chapters. The reviewed MP4 removes the chosen time from both picture and sound. It keeps both tracks aligned across input gaps. Chapter times move with the edits. For example, cutting 0:22–0:41 from a 1:32 recording leaves 1:13. A chapter at 1:04 then starts at 0:45. When needed, the MP4 starts with an **Opening** chapter. The accompanying JSON lists source cuts and mapped chapter positions. Keep it with the MP4.
+For a smaller movie, choose **MP4…** (⌘E) in Chapters. The reviewed MP4 removes the chosen time from both picture and sound. It keeps both tracks aligned across input gaps. Chapter times move with the edits. For example, cutting 0:22–0:41 from a 1:32 recording leaves 1:13. A chapter at 1:04 then starts at 0:45. When needed, the MP4 starts with an **Opening** chapter. The accompanying JSON lists source cuts and mapped chapter positions. Keep it with the MP4.
 
 A separately saved **In** and **Out** range belongs to **… → Export a Range…**. The reviewed export uses the full source with only the cuts you selected. Keep a backup of the complete capture folders and the [shelf index](ARCHIVE.md#move-or-back-up).
 

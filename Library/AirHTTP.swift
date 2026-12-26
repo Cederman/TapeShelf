@@ -50,10 +50,24 @@ struct AirAddress: Equatable, Sendable {
     }
 }
 
+// Both live and recorded playback expose a closed set of media resources.
+// The server serializes reads. Cancellation can arrive on the network queue.
+protocol AirResources: Sendable {
+    var entryPoint: String { get }
+    func resource(_ name: String) -> AirResource?
+    func clear()
+}
+
+extension AirResources {
+    var entryPoint: String { "index.m3u8" }
+}
+
+extension AirWindow: AirResources {}
+
 struct AirHTTP: Sendable {
     private let prefix = "/" + UUID().uuidString + UUID().uuidString + "/"
-    let window: AirWindow
-    var path: String { prefix + "index.m3u8" }
+    let window: any AirResources
+    var path: String { prefix + window.entryPoint }
     static let maxRequest = 8192
     private func header(_ status: String, _ type: String, _ length: Int, extra: String = "") -> Data {
         Data(("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(length)\r\n" +
@@ -101,12 +115,13 @@ struct AirHTTP: Sendable {
 
 final class AirServer: @unchecked Sendable {
     private let work = DispatchQueue(label:"vhs.air.local",qos:.userInitiated)
+    private let replies = DispatchQueue(label:"vhs.air.resources",qos:.utility)
     private let listener: NWListener
     private let address: AirAddress
     private let http: AirHTTP
     private var connections = [UUID:NWConnection]()
     private var closed = false
-    init(address: AirAddress, window: AirWindow) throws {
+    init(address: AirAddress, window: any AirResources) throws {
         #if AIR_TEST || PREVIEW_TEST
         guard address == .loopback else { throw ArchiveError("Test requires loopback.") }
         #else
@@ -156,14 +171,22 @@ final class AirServer: @unchecked Sendable {
         guard prefix.count < AirHTTP.maxRequest else { close(id); return }
         client.receive(minimumIncompleteLength:1,maximumLength:AirHTTP.maxRequest-prefix.count) {
             [weak self] part,_,complete,error in
-            guard let self, !self.closed, let conn = self.connections[id] else { return }
+            guard let self, !self.closed, self.connections[id] != nil else { return }
             guard error == nil, let part, !part.isEmpty else { self.close(id); return }
             let bytes = prefix+part
             if bytes.range(of:Data("\r\n\r\n".utf8)) == nil {
                 if complete { self.close(id) } else { self.read(id,bytes) }
                 return
             }
-            conn.send(content:self.http.reply(bytes),completion:.contentProcessed { [weak self] _ in self?.close(id) })
+            // Seeking may require decoding a new fragment. Keep admission,
+            // timeouts and Stop responsive even when the drive is slow.
+            self.replies.async { [weak self] in
+                guard let self, self.work.sync(execute:{ self.connections[id] != nil }) else { return }
+                let data = autoreleasepool { self.http.reply(bytes) }
+                self.work.async { [weak self] in
+                    self?.connections[id]?.send(content:data,completion:.contentProcessed { [weak self] _ in self?.close(id) })
+                }
+            }
         }
     }
     func stop() {

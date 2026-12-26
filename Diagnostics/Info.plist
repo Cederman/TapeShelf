@@ -31,7 +31,7 @@
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>TapeShelfUpdatePublicKey</key><string>bQunzjks1PzoVLV76+TCwRIVLShOfYvNABnxaAlR4k0=</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Let your AirPlay TV receive the live VHS picture and sound when you choose AirPlay.</string>
+    <string>Stream live video or a saved recording to the TV you choose with AirPlay.</string>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>CFBundleIconFile</key><string>VHS.icns</string>

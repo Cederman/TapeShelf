@@ -59,13 +59,29 @@ import AppKit
 
 struct EndPolicyPicker: View {
     @ObservedObject var screen: Screen
+    @State private var proposed: Int?
+    private func select(_ value: Int) {
+        guard screen.choice.countdown != value else { return }
+        if screen.watchingReplay && screen.hasCapture && value != 0 { proposed = value }
+        else { screen.selectEndPolicy(value) }
+    }
     var body: some View {
         VStack(alignment:.leading,spacing:6) {
-            Picker("After a gap",selection:Binding(get:{screen.choice.countdown},set:screen.selectEndPolicy)) {
+            Picker("After a gap",selection:Binding(get:{screen.choice.countdown},set:select)) {
                 Text("Alert only · keep recording").tag(0)
                 ForEach(EndWatch.limits,id:\.self) { s in Text("Finish after \(s/60) min idle").tag(s) }
                 Divider()
                 ForEach(EndWatch.shortLimits,id:\.self) { s in Text("Short test · \(s) s idle").tag(s-20) }
+            }
+            .alert("Change the recording’s idle limit?",isPresented:Binding(
+                get:{ proposed != nil },set:{ if !$0 { proposed = nil } }),presenting:proposed) { value in
+                Button("Keep Current Setting",role:.cancel) {}.keyboardShortcut(.defaultAction)
+                Button("Set Idle Limit") {
+                    if screen.capture?.phase == .writing { screen.selectEndPolicy(value) }
+                }
+            } message: { value in
+                let time = value < 120 ? "\(20+value) seconds" : "\(value/60) minutes"
+                Text("If the live input stays idle for \(time), Tape Shelf will finish recording even while you watch Replay.")
             }
             if let limit = screen.choice.smartLimit {
                 let grace = screen.choice.shortCountdown ?? EndWatch.grace

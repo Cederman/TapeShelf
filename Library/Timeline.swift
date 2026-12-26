@@ -156,7 +156,7 @@ struct PreservationStamp: View {
                 .overlay(RoundedRectangle(cornerRadius:4).inset(by:3).stroke(Sleeve.teal.opacity(0.7),lineWidth:0.6))
                 .rotationEffect(.degrees(-2))
                 .reading("Files verified",date.formatted(date:.long,time:.omitted))
-                .help("Tape Shelf checked these files against the incoming samples. Play the viewing copy to check the captured picture and sound.")
+                .help("Tape Shelf checked these files against the incoming samples. Play the recording to check the picture and sound.")
         }
     }
 }

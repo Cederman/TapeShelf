@@ -269,6 +269,29 @@ import SwiftUI
         screen.rehearseFrame(card,kind:.picture)
         precondition(!screen.presentation.waiting && screen.picture === card)
         print("PASS newest of 32 pending pictures, still adjacency, stale epoch, 125 blue bursts and immediate picture return.")
+        let bars = Screen()
+        bars.beginSession()
+        let stride = 720*2
+        var signal = Data(repeating:0,count:stride*576)
+        let stripe: [UInt8] = [128,16,128,235,90,81,240,81,240,41,110,41]
+        for row in Swift.stride(from:0,to:576,by:2) {
+            let at = row*stride
+            signal.replaceSubrange(at..<(at+stripe.count),with:stripe)
+        }
+        signal.withUnsafeBytes { bars.submit($0.bindMemory(to:UInt8.self).baseAddress!,width:720,height:576) }
+        bars.finishPreviewConversion()
+        let until = Date().addingTimeInterval(2)
+        while bars.picture == nil && Date() < until { RunLoop.main.run(until:Date().addingTimeInterval(0.002)) }
+        let picture = bars.picture!
+        precondition(picture.width == 720 && picture.height == 288 && bars.displayedPAL == signal)
+        let rgb = picture.dataProvider!.data! as Data
+        for row in 0..<288 {
+            let i = row*picture.bytesPerRow
+            precondition(rgb[i..<(i+3)].allSatisfy { $0 == 0 } && rgb[(i+4)..<(i+7)].allSatisfy { $0 >= 254 })
+            precondition(rgb[i+8] >= 253 && rgb[i+9] < 3 && rgb[i+10] < 3)
+            precondition(rgb[i+16] < 3 && rgb[i+17] < 3 && rgb[i+18] >= 253)
+        }
+        print("PASS BT.601 black, white, red and blue in each preview row, original interlaced bytes unchanged.")
     }
 
     static func run() throws {
@@ -519,6 +542,19 @@ import SwiftUI
         s.confirmStop(ask)
         precondition(s.stopRequest != nil && s.stopRequest != ask)
         s.stopRequest = nil
+        for (stage,name) in [(CaptureProgress.Phase.writing,"recording"),(.paused,"paused"),(.armed,"armed")] {
+            s.capture?.phase = stage
+            s.requestQuit()
+            let request = s.stopRequest!
+            precondition(request.quitting && request.disarm == (stage == .armed))
+            s.requestQuit()
+            precondition(s.stopRequest == request)
+            try InterfaceTests.render(StopConfirmation(screen:s,request:request),as:"quit-"+name,width:446,height:225,enhanced:true)
+            s.stopRequest = nil
+            s.confirmStop(request)
+            precondition(!s.quitAfterCapture)
+        }
+        s.capture = p
         try InterfaceTests.render(MonitorView(screen:s),as:"live",width:880,height:670)
         try InterfaceTests.render(MonitorView(screen:s),as:"live-small",width:540,height:460,enhanced:true)
         s.capture?.remainingSeconds = 48

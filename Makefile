@@ -81,11 +81,18 @@ $(BUILD)/evc-preview: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnos
 test-preview: $(BUILD)/preview-tests $(BUILD)/VHS.icns
 	$(BUILD)/preview-tests
 
-.PHONY: test-interface interface-lab test-motion test-quit
+.PHONY: test-interface interface-lab test-motion test-quit test-replay
+test-replay: $(BUILD)/interface-tests
+	$(BUILD)/interface-tests --test-replay
+
 test-quit: $(BUILD)/interface-tests
 	$(BUILD)/interface-tests --test-quit idle
 	$(BUILD)/interface-tests --test-quit input-first
 	$(BUILD)/interface-tests --test-quit shelf-first
+	$(BUILD)/interface-tests --test-quit recording
+	$(BUILD)/interface-tests --test-quit recording-retry
+	$(BUILD)/interface-tests --test-quit index-retry
+	$(BUILD)/interface-tests --test-quit save-retry
 	$(BUILD)/interface-tests --test-quit restart
 
 test-motion: $(BUILD)/interface-tests
@@ -103,7 +110,7 @@ interface-lab: $(BUILD)/interface-tests
 	cp Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png "$(BUILD)/Interface Lab.app/Contents/Resources/"
 	codesign --force --sign - "$(BUILD)/Interface Lab.app"
 
-INTERFACE_SRC := Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift Tests/InterfaceTests.swift Tests/InteractionTests.swift Tests/QuitTests.swift Tests/ConnectionTests.swift Tests/MotionProof.swift Tests/ScreenProof.swift Tests/EditorHandoffTests.swift Tests/ReviewDeskTests.swift Tests/InterfaceLab.swift Tests/FixtureShelf.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
+INTERFACE_SRC := Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift Tests/InterfaceTests.swift Tests/InteractionTests.swift Tests/QuitTests.swift Tests/ReplayTests.swift Tests/Endurance.swift Tests/ConnectionTests.swift Tests/MotionProof.swift Tests/ScreenProof.swift Tests/EditorHandoffTests.swift Tests/ReviewDeskTests.swift Tests/InterfaceLab.swift Tests/FixtureShelf.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 
 INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift
 .PHONY: test-navigation test-responsiveness test-long-review
@@ -194,7 +201,7 @@ test-airplay-audio: $(BUILD)/air-samples
 test-airplay-samples: $(BUILD)/air-samples
 	$(BUILD)/air-samples --replay-local
 
-$(BUILD)/air-samples: Tests/AirSamples.swift Diagnostics/LiveAudio.swift Library/AirMedia.swift Library/AirTiming.swift $(ARCHIVE)
+$(BUILD)/air-samples: Tests/AirSamples.swift Diagnostics/LiveAudio.swift Library/AirMedia.swift Library/AirTiming.swift Library/AirHTTP.swift Library/ArchiveStream.swift Library/MasterReader.swift $(ARCHIVE)
 	mkdir -p $(BUILD)
 	swiftc -O -D AIR_TEST -module-cache-path $(BUILD)/module-cache $^ -o $@
 

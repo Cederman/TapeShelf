@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
 import Darwin
+import Synchronization
 
 // The live stream is a disposable derivative. It shares the input clock,
 // never the recorder's queue, raw files, working directory or child processes.
@@ -77,7 +78,7 @@ final class AirWindow: @unchecked Sendable {
     private var changed = ProcessInfo.processInfo.systemUptime
     static let advertised = 10
     static let retained = 22
-    static let minimum = 5
+    static let minimum = 3
     let width: Int
     init(wide: Bool) { width = wide ? 1024 : 768 }
     func setOrigin(_ date:Date) {
@@ -155,52 +156,88 @@ final class AirFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var encoder: AirEncoder?
     func attach(_ value: AirEncoder?) { lock.withLock { encoder = value } }
-    func send(video: Bool,time: UInt64,bytes: UnsafeRawPointer,length: Int,intact: Bool) {
-        guard let output = lock.withLock({encoder}) else { return }
-        guard intact, length > 0, (video ? length == PALTransport.videoSize : length%4 == 0 && length <= 65536) else { return }
-        output.offer(IncomingBlock(video:video,hostNS:time,payload:Data(bytes:bytes,count:length),intact:true))
+    func send(video: Bool,time: UInt64,bytes: UnsafeRawPointer,length: Int,intact: Bool,
+              admission: CaptureWriter.Admission = .idle) {
+        // Never wait behind a TV attach or detach on the USB callback.
+        guard lock.try() else { return }
+        let output = encoder
+        lock.unlock()
+        guard let output else { return }
+        if case .busy = admission { output.yieldToRecorder(); return }
+        guard intact, length > 0, video ? length == PALTransport.videoSize : length%4 == 0 && length <= 65536 else { return }
+        if case .accepted(let packet) = admission { output.offer(packet) }
+        else { output.offer(IncomingBlock(video:video,hostNS:time,payload:Data(bytes:bytes,count:length),intact:true)) }
     }
 }
 
 final class AirEncoder: @unchecked Sendable {
     let window: AirWindow
     private let child = Process()
-    private let mux = DispatchQueue(label:"vhs.air.clock",qos:.userInitiated)
-    private let lock = NSLock()
-    private var pending = 0
-    private var packets = 0
-    private var stopped = false
-    private var failure: String?
+    private let mux = DispatchQueue(label:"vhs.air.clock",qos:.utility)
+    private enum State: Int, AtomicRepresentable { case open, recording, overloaded, failed, stopped }
+    private let state = Atomic<State>(.open)
+    private let pending = Atomic<Int>(0)
+    private let packets = Atomic<Int>(0)
+    private let failure = Mutex<String?>(nil)
     private var timeline = PacketTimeline()
     private var alignment = AirAlignment()
     private var anchored = false
-    private var delayMS = 0
-    func setSoundDelay(_ ms:Int) { lock.withLock { delayMS = AirAlignment.clamp(ms) } }
+    private let delayMS = Atomic<Int>(0)
+    func setSoundDelay(_ ms:Int) { delayMS.store(AirAlignment.clamp(ms),ordering:.relaxed) }
     private let input = Pipe(), output = Pipe()
     private let finished = DispatchGroup()
     private var lastPacket: UInt64?
-    var problem: String? { lock.withLock { failure } }
-    var queued: Int { lock.withLock { pending } }
-    private var accepting: Bool { lock.withLock { !stopped && failure == nil } }
+    var problem: String? {
+        switch state.load(ordering:.relaxed) {
+        case .recording: return "AirPlay stopped to keep the recording queue clear."
+        case .overloaded: return "The Mac could not keep up with AirPlay. Local capture has priority."
+        case .failed: return failure.withLock { $0 }
+        case .open, .stopped: return nil
+        }
+    }
+    var queued: Int { pending.load(ordering:.relaxed) }
+    private var accepting: Bool { state.load(ordering:.relaxed) == .open }
+
+    // The Archive reader already supplies progressive fields on the PAL
+    // playback clock. Only the live input needs deinterlacing and drift repair.
+    static func arguments(width: Int, stereo: Bool, archive: (lead: Int, span: Int, batch: Int)? = nil) -> [String] {
+        let archived = archive != nil
+        let leadSamples = (archive?.lead ?? 0)*48
+        let scale = "scale=\(width):576:flags=bicubic,setsar=1,format=yuv420p"
+        let filter = archived ? "setpts=PTS-STARTPTS,"+scale : "bwdif=mode=send_field:parity=tff:deint=all,"+scale+",fps=50:start_time=0"
+        let sound = (stereo ? "" : "pan=stereo|c0=c0|c1=c0,") +
+            (archived ? "asetpts=(N-\(leadSamples))/SR/TB" : "aresample=48000:async=1:min_hard_comp=0.010:first_pts=0")
+        // The live encoder must handle bursts while the disk is busy.
+        // Keep two threads, 50 fields/s and the same bitrate ceiling.
+        let key = archive.map { String($0.span/20) } ?? "50"
+        var args = MediaTools.base + [
+            "-protocol_whitelist","pipe","-probesize","65536","-analyzeduration","100000",
+            "-filter_threads","2","-f","matroska","-i","pipe:0","-map","0:v:0","-map","0:a:0",
+            "-vf",filter,"-af",sound,"-c:v","libx264","-profile:v","main","-level:v","3.2",
+            "-threads:v","2","-preset",archived ? "veryfast" : "superfast","-tune","zerolatency",
+            "-crf",archived ? "20" : "19",
+            "-maxrate","4300k","-bufsize","4300k","-color_range","tv","-colorspace","bt470bg",
+            "-bf","0","-g",key,"-keyint_min",key,"-sc_threshold","0",
+            "-c:a","aac","-b:a","160k","-ar","48000","-ac","2"]
+        // Drop the priming packet and the overlap from both ends.
+        // Each interior fragment spans a whole number of AAC packets.
+        if let archive {
+            let warm = leadSamples/1024
+            let packets = archive.span*archive.batch*48/1024
+            args += ["-r:v","50","-bsf:a","noise=drop=lt(n\\,\(1+warm))+gt(n\\,\(packets+warm))"]
+        }
+        args += ["-f","mp4","-movflags","+delay_moov+default_base_moof+frag_keyframe+skip_trailer",
+            "-use_editlist",archived ? "0" : "1","-avoid_negative_ts","disabled",
+            "-video_track_timescale","90000","-flush_packets","1","pipe:1"]
+        return args
+    }
 
     init(wide: Bool, stereo: Bool) throws {
         let tools = try MediaTools.locate()
         window = AirWindow(wide:wide)
-        let filter = "bwdif=mode=send_field:parity=tff:deint=all,scale=\(window.width):576:flags=bicubic,setsar=1,format=yuv420p,fps=50:start_time=0"
-        let sound = (stereo ? "" : "pan=stereo|c0=c0|c1=c0,") +
-            "aresample=48000:async=1:min_hard_comp=0.010:first_pts=0"
+        child.qualityOfService = .utility
         child.executableURL = tools.ffmpeg
-        child.arguments = MediaTools.base + [
-            "-protocol_whitelist","pipe","-probesize","65536","-analyzeduration","100000",
-            "-filter_threads","2","-f","matroska","-i","pipe:0","-map","0:v:0","-map","0:a:0",
-            "-vf",filter,"-af",sound,"-c:v","libx264","-profile:v","main","-level:v","3.2",
-            "-threads:v","2","-preset","veryfast","-tune","zerolatency","-crf","20",
-            "-maxrate","4300k","-bufsize","4300k","-color_range","tv","-colorspace","bt470bg",
-            "-bf","0","-g","50","-keyint_min","50","-sc_threshold","0",
-            "-c:a","aac","-b:a","160k","-ar","48000","-ac","2",
-            "-f","mp4","-movflags","+delay_moov+default_base_moof+frag_keyframe+skip_trailer",
-            "-use_editlist","1","-avoid_negative_ts","disabled",
-            "-video_track_timescale","90000","-flush_packets","1","pipe:1"]
+        child.arguments = Self.arguments(width:window.width,stereo:stereo)
         child.standardInput = input
         child.standardOutput = output
         child.standardError = FileHandle.nullDevice
@@ -209,7 +246,7 @@ final class AirEncoder: @unchecked Sendable {
         }
         try child.run()
         finished.enter()
-        DispatchQueue.global(qos:.userInitiated).async { [self] in
+        DispatchQueue.global(qos:.utility).async { [self] in
             defer { finished.leave() }
             var stream = AirFragments()
             do {
@@ -236,23 +273,38 @@ final class AirEncoder: @unchecked Sendable {
     }
 
     private func fail(_ message: String) {
-        lock.withLock { if !stopped && failure == nil { failure = message } }
-    }
-    func offer(_ block: IncomingBlock) {
-        let count = block.payload.count
-        let admitted = lock.withLock { () -> Bool in
-            guard !stopped, failure == nil else { return false }
-            guard count <= 16*1024*1024-pending, packets < 256 else {
-                failure = "The Mac could not keep up with AirPlay. Local capture has priority."
-                return false
-            }
-            pending += count
-            packets += 1
-            return true
+        failure.withLock { issue in
+            if state.compareExchange(expected:.open,desired:.failed,ordering:.relaxed).exchanged { issue = message }
         }
-        guard admitted else { return }
+    }
+
+    #if PREVIEW_TEST
+    // Reproduce a blocked encoder without touching a process or device.
+    func holdEncoding(until gate: DispatchSemaphore) {
+        mux.async { _ = gate.wait(timeout:.now()+7) }
+    }
+    #endif
+
+    func yieldToRecorder() {
+        _ = state.compareExchange(expected:.open,desired:.recording,ordering:.relaxed)
+    }
+
+    // Only the USB producer adds work. Independent counters keep it from
+    // waiting on the TV encoder or losing PCM while the encoder drains.
+    func offer(_ block: IncomingBlock) {
+        guard accepting else { return }
+        let count = block.payload.count
+        guard count <= 16*1024*1024-queued, packets.load(ordering:.relaxed) < 256 else {
+            _ = state.compareExchange(expected:.open,desired:.overloaded,ordering:.relaxed)
+            return
+        }
+        pending.add(count,ordering:.relaxed)
+        packets.add(1,ordering:.relaxed)
         mux.async { [self] in
-            defer { lock.withLock { pending -= count; packets -= 1 } }
+            defer {
+                pending.subtract(count,ordering:.relaxed)
+                packets.subtract(1,ordering:.relaxed)
+            }
             guard accepting else { return }
             if let lastPacket, block.hostNS > lastPacket && block.hostNS-lastPacket > 2_000_000_000 {
                 fail("The video source paused for too long. Prepare a fresh AirPlay stream.")
@@ -261,7 +313,7 @@ final class AirEncoder: @unchecked Sendable {
             lastPacket = block.hostNS
             timeline.append(block)
             do {
-                let delay = lock.withLock { delayMS }
+                let delay = delayMS.load(ordering:.relaxed)
                 let handle = input.fileHandleForWriting
                 while let packet = timeline.next() {
                     if !anchored, let clock = timeline.clock {
@@ -281,8 +333,7 @@ final class AirEncoder: @unchecked Sendable {
     }
 
     func stop() {
-        let first = lock.withLock { let active = !stopped; stopped = true; return active }
-        guard first else { return }
+        guard state.exchange(.stopped,ordering:.relaxed) != .stopped else { return }
         window.clear()
         if child.isRunning { child.terminate() }
         mux.async { [self] in try? input.fileHandleForWriting.close() }

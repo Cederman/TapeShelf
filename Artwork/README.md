@@ -6,12 +6,12 @@ These three original illustrations were generated for Tape Shelf with OpenAI Ima
 |---|---|---|
 | Summer.png | Archive | Wide lakeside scene at sunset, a red timber cottage, birch trees, a wooden dock and a rowboat reflected in the water. Keep room for type on the left. |
 | Studio.png | Tape guide and waiting for USB | An analog camcorder and a quiet workspace in the same evening light. Keep the subject out from under the heading. |
-| Evening.png | Viewing copy prompt and waiting for video | A cottage living room and CRT television. The first viewing copy belongs to this tape. Only actual conversion progress lights the three stripes. |
+| Evening.png | Exports and waiting for video | A cottage living room and CRT television. The three stripes show export progress. |
 
 Keep artwork off the video, waveform and evidence. The waiting scenes yield to the first real picture. Arrival light stays in unused margins. The recorded image and the still export use only the source pixels. Shelf covers, control diagrams, the three-stripe icon and keyboard illustrations are native drawing code. The Panasonic PLAY and STOP diagram follows the supplied device photos. The cassette drawings show inspection points. They do not prove write protection for a particular cassette.
 
 Native [SwiftUI animation](https://developer.apple.com/videos/play/wwdc2023/10157/), AppKit and Canvas handle state changes and small moving details. [Rive](https://github.com/rive-app/rive-ios) and [Lottie](https://github.com/airbnb/lottie-ios) are alternatives for authored sequences. The current effects depend on live signal timing and use the exact available letterbox area, so they need no animation runtime or network service. Reduce Motion freezes decorative motion. Hidden windows stop decorative updates.
 
-Use `make test-interface` for dark, compact, increased-contrast, reduced-motion and larger-type fixtures. Check the artwork between titles and controls and check the same scenes with no recordings, a long title, a missing copy and a running export.
+Use `make test-interface` for dark, compact, increased-contrast, reduced-motion and larger-type fixtures. Check the artwork between titles and controls and check the same scenes with no recordings, a long title, an unavailable recording and a running export.
 
 Use `make test-motion` for a 10-second synthetic rehearsal in `.build/Viewfinder-Motion.mp4`. The test compares the center of the test picture and the unused borders separately.

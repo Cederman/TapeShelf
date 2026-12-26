@@ -64,7 +64,7 @@ struct GapReview: View {
     @ViewBuilder private func review(_ list: [ReviewSlice], _ gap: ReviewSlice) -> some View {
         let item = choice(gap)
         let cut = item?.cut
-
+        let start = cut?.startMS ?? gap.start, end = cut?.endMS ?? gap.end
 
         FindingPicker(noun:"section",list:list,selected:gap,description:{
             let state = $0.omission != nil ? "Cut" : plan.kept.contains($0.start) ? "Kept" : $0.title
@@ -84,9 +84,9 @@ struct GapReview: View {
             }.buttonStyle(.plain)
                 .accessibilityLabel("Jump to "+Spoken.time(gap.start,precise:true)+" through "+Spoken.time(gap.end,precise:true))
         }
-        if player.url != nil || player.message != nil, let pair = desk.comparison(for:clip) {
-            EvidencePair(desk:desk,model:model,clip:clip,before:pair.before,after:pair.after,compact:compact)
-        }
+        EvidencePair(desk:desk,model:model,clip:clip,
+                     before:start == 0 ? -1 : max(0,start-1_500),
+                     after:end >= clip.duration ? clip.duration : min(clip.duration-1,end+1_500),compact:compact)
         if let cut, player.available {
             HStack(spacing:7) {
                 Button("Original") { player.preview(cut:cut,skip:false) }

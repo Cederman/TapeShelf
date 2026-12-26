@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import AVFoundation
 import SwiftUI
+import Synchronization
+import UniformTypeIdentifiers
 
-// AirPlay sends the player's video to the TV. A label over the Mac's
-// player layer would stay on the Mac.
-final class AirPlayCard: Sendable {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("TapeShelf-\(UUID()).mp4")
+// Until Play, the only media the receiver can request is a silent title.
+// Keep it in memory like the live and Archive streams.
+final class AirPlayCard: NSObject, AVAssetWriterDelegate, AirResources, @unchecked Sendable {
     private static let size = CVImageSize(width:1920,height:1080)
+    let entryPoint = "title.mp4"
+    private let data = Mutex(Data())
 
-    deinit { try? FileManager.default.removeItem(at:url) }
+    func assetWriter(_ writer: AVAssetWriter, didOutputSegmentData bytes: Data, segmentType: AVAssetSegmentType) {
+        data.withLock { $0.append(bytes) }
+    }
+
+    func resource(_ name: String) -> AirResource? {
+        guard name == entryPoint else { return nil }
+        return data.withLock { $0.isEmpty ? nil : AirResource(type:"video/mp4",bytes:$0) }
+    }
+
+    func clear() { data.withLock { $0 = Data() } }
 
     @MainActor private static func artwork() throws -> CGImage {
         guard let file = Bundle.main.url(forResource:"VHS",withExtension:"icns"),
@@ -48,9 +60,14 @@ final class AirPlayCard: Sendable {
         }
         let frame = CVReadOnlyPixelBuffer(buffer)
         let card = AirPlayCard()
-        let writer = try AVAssetWriter(outputURL:card.url,fileType:.mp4)
+        let writer = AVAssetWriter(contentType:.mpeg4Movie)
+        writer.outputFileTypeProfile = .mpeg4AppleHLS
+        writer.preferredOutputSegmentInterval = CMTime(value:6,timescale:1)
+        writer.initialSegmentStartTime = .zero
+        writer.delegate = card
         let input = AVAssetWriterInput(mediaType:.video,outputSettings:[
-            AVVideoCodecKey:AVVideoCodecType.h264,AVVideoWidthKey:size.width,AVVideoHeightKey:size.height
+            AVVideoCodecKey:AVVideoCodecType.h264,AVVideoWidthKey:size.width,AVVideoHeightKey:size.height,
+            AVVideoCompressionPropertiesKey:[AVVideoMaxKeyFrameIntervalKey:6, AVVideoAllowFrameReorderingKey:false]
         ])
         let video = writer.inputPixelBufferReceiver(for:input,pixelBufferAttributes:attributes)
         let duration: Int64 = 90
@@ -64,7 +81,7 @@ final class AirPlayCard: Sendable {
             writer.endSession(atSourceTime:CMTime(value:duration,timescale:1))
             video.finish()
             await writer.finishWriting()
-            guard writer.status == .completed else { throw ArchiveError("Couldn’t finish the AirPlay title card.") }
+            guard writer.status == .completed, card.resource(card.entryPoint) != nil else { throw ArchiveError("Couldn’t finish the AirPlay title card.") }
             return card
         } catch {
             if writer.status == .writing { writer.cancelWriting() }

@@ -125,12 +125,9 @@ struct RangeEditor: View {
 struct MovieChoices: Identifiable {
     let id = UUID()
     let sources: [TakeLink]
-    var full = false
     var highlight: ClipRange?
-    var forReview = false
     var reviewed = false
     var heading: String {
-        if forReview { return "Make viewing copy" }
         if highlight != nil { return "Clip highlight" }
         return sources.count == 1 ? "Export clip" : "Combined movie"
     }
@@ -177,16 +174,11 @@ struct MovieSheet: View {
                 Toggle("Use the saved in and out points",isOn:$edits)
             } else if let one = ranks.first {
                 Text(one.title).font(.headline).lineLimit(1).help(one.title)
-                if choice.forReview {
-                    Text("Use a full viewing copy to play, scrub or mark moments. Keep the movie and its timing notes in the same folder.")
-                        .fixedSize(horizontal:false,vertical:true)
-                } else {
-                    RangeEditor(duration:one.duration,trim:$selection)
-                    HStack {
-                        Text("Only this copy uses the selected range.").font(.callout).foregroundStyle(Sleeve.muted)
-                        Spacer()
-                        Button("Full Clip") { selection = ClipRange() }
-                    }
+                RangeEditor(duration:one.duration,trim:$selection)
+                HStack {
+                    Text("Only the export uses the selected range.").font(.callout).foregroundStyle(Sleeve.muted)
+                    Spacer()
+                    Button("Full Clip") { selection = ClipRange() }
                 }
             }
             Divider()
@@ -201,10 +193,8 @@ struct MovieSheet: View {
             Picker("Sound",selection:$options.audio) {
                 ForEach(ReviewOptions.Audio.allCases,id:\.self) { Text($0.rawValue).tag($0) }
             }
-            if !choice.forReview {
-                Picker("Gaps",selection:$options.gaps) {
-                    ForEach(ReviewOptions.Gaps.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }
+            Picker("Gaps",selection:$options.gaps) {
+                ForEach(ReviewOptions.Gaps.allCases,id:\.self) { Text($0.rawValue).tag($0) }
             }
             Text(options.gaps == .maintain ? "Black replaces missing picture and silence replaces missing sound. The other track keeps playing." : "The export skips any 40 ms interval missing picture or sound, including the other track for that interval.")
                 .fixedSize(horizontal:false,vertical:true).foregroundStyle(options.gaps == .maintain ? Sleeve.muted : Sleeve.red)
@@ -224,7 +214,7 @@ struct MovieSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Export MP4") {
                     var jobs = model.options(for:ranks,useEdits:edits)
-                    if jobs.count == 1 { jobs[0].range = choice.forReview ? ClipRange() : selection }
+                    if jobs.count == 1 { jobs[0].range = selection }
                     guard !jobs.isEmpty, jobs.count == ranks.count else { model.notice = "Locate all selected clips first."; dismiss(); return }
                     dismiss()
                     model.makeMovie(jobs,options:options)
@@ -236,8 +226,7 @@ struct MovieSheet: View {
             ranks = choice.sources
             options.destination = choice.sources.count == 1 ? choice.sources.first?.exports : model.movies
             options.shape = model.screen.wide ? .wide : .standard
-            edits = !choice.full
-            selection = choice.highlight ?? (choice.full ? ClipRange() : choice.sources.first?.trim ?? ClipRange())
+            selection = choice.highlight ?? choice.sources.first?.trim ?? ClipRange()
         }
     }
 }

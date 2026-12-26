@@ -68,7 +68,7 @@ struct PALScan {
 
     private func route(to input: PALConnector) {
         guard !hasCapture, !routing, !archiveWindow else { return }
-        air.stop(message:"AirPlay closed when you changed inputs.",restoreSound:false)
+        air.liveInputEnded("AirPlay closed when you changed inputs.")
         if connector == .composite { compositeOptions = RestoreOptions(adjusted:decoder.active,levels:levels) }
         pendingRestore = (input == .composite ? compositeOptions : nil) ?? RestoreOptions(adjusted:false,levels:nil)
         endMonitorInput()

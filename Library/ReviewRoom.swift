@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import SwiftUI
 
-// Only appears in the absence of a playable copy. This scene must never
-// obscure actual media or stand in for a frame of the recording.
+// Status for an export or an unavailable recording. Keep the illustration
+// separate from the picture shown during playback.
 struct ReviewRoom: View {
     @ObservedObject var model: ShelfModel
     let clip: TakeLink
     let message: String?
     let height: CGFloat
     let job: ReviewJob?
-    let makeCopy: () -> Void
     @Environment(\.readingStyle) private var style
     private var compact: Bool { height < 240 }
     private var state: TakeState { model.entry(for:clip)?.state ?? .missing }
@@ -19,7 +18,7 @@ struct ReviewRoom: View {
         case .changed: return "Find this recording"
         case .unfinished,.incomplete: return "Recover this clip"
         case .busy: return "Saving this clip"
-        case .review,.ready: return message == nil ? "Watch this tape" : "Check the viewing copy"
+        case .review,.ready: return "Check the recording"
         }
     }
     private var detail: String {
@@ -29,7 +28,7 @@ struct ReviewRoom: View {
         case .changed: return "Choose the recording folder containing the matching originals."
         case .unfinished,.incomplete: return "Open the recovery tools or locate a complete recording folder."
         case .busy: return "Refresh Archive once the file checks finish."
-        case .review,.ready: return message ?? (compact ? "Create a viewing copy to play, scrub and save stills." : "Make a full viewing copy to play, scrub and save stills. Your original stays intact.")
+        case .review,.ready: return message ?? "Connect the drive with the original files and try again."
         }
     }
 
@@ -45,10 +44,8 @@ struct ReviewRoom: View {
             Button("Locate Recording…") { model.locate(clip) }.buttonStyle(DeckButton(compact:true))
         case .busy: EmptyView()
         case .review,.ready:
-            Button(action:makeCopy) {
-                Label(message == nil ? "Make Viewing Copy…" : "Make New Copy…",systemImage:"play.fill")
-            }
-            .help("Make a complete 50p MP4 from the saved master files")
+            Button("Try Again") { model.refresh() }
+            Button("Locate Recording…") { model.locate(clip) }
         }
     }
 

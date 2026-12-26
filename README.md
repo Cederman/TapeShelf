@@ -54,8 +54,8 @@ A different USB adapter needs a driver. The [driver checklist](HARDWARE.md#addin
 
 1. Open Viewfinder on the Mac with **⌘1** and select **Composite**. Check the recording folder and the estimate for how much will fit.
 2. Press **Play** on the player. Look for a moving picture and watch the audio meters. You’ll hear the white input in mono. Press **⇧⌘L** to mute or listen again. Tape Shelf remembers your choice and still records both channels.
-3. Press **⌘R** on the Mac. Try a short recording first. Choose **Stop** and confirm. Stop the tape on the player too.
-4. Press **⌘2** to check the recording in Archive. Choose **Chapters → Find Scenes** to name scenes and export one MKV. Use **Smart Trim** to preview cuts for an MP4. **⌘3** opens the illustrated player guide.
+3. Press **⌘R** on the Mac. Choose **AirPlay → Start AirPlay** in Viewfinder to watch on TV. [Drag back to replay](RECORDING.md#watch-while-recording) while recording continues. Try a short recording first. Choose **Stop Recording** and confirm. Stop the tape on the player too.
+4. Press **⌘2** to play and scrub the original in Archive. Choose **Chapters → Find Scenes** to name scenes and export one MKV. Use **Smart Trim** to preview cuts for an MP4. **⌘3** opens the illustrated player guide.
 
 [Player controls](PLAYBACK.md) · [Recording and storage](RECORDING.md) · [Archive and AirPlay](ARCHIVE.md) · [Smart Trim and Chapters](SMART-TRIM.md)
 

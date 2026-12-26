@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import AppKit
-import AVFoundation
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -76,17 +75,12 @@ struct StillFrame: Sendable {
 
 enum StillSource: @unchecked Sendable {
     case live(StillFrame)
-    case recording(AVAsset, Int)
+    case recording(@Sendable () throws -> CGImage)
 
     func image() async throws -> CGImage {
         switch self {
         case .live(let frame): return try frame.image()
-        case .recording(let asset,let ms):
-            let generator = AVAssetImageGenerator(asset:asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-            return try await generator.image(at:CMTime(value:Int64(ms),timescale:1000)).image
+        case .recording(let read): return try read()
         }
     }
 
@@ -277,14 +271,21 @@ struct StillReceipt: View {
 
 @MainActor extension Screen {
     var canTakeStill: Bool {
-        !routing && interruption == nil && picture != nil && lastFrameAge == nil &&
+        if watchingReplay { return replay.visible?.location != nil }
+        return !routing && interruption == nil && picture != nil && lastFrameAge == nil &&
         displayedPAL != nil && Date().timeIntervalSince(lastPicture) < 1
     }
     func freezeStill() -> StillFrame? {
-        guard canTakeStill, let displayedPAL else { return nil }
+        guard !watchingReplay, canTakeStill, let displayedPAL else { return nil }
         return StillFrame(source:displayedPAL,previous:precedingPAL,wide:wide)
     }
     func takeStill(_ ask: Bool) {
+        if watchingReplay {
+            guard let field = replay.visible, field.location != nil else { return }
+            let name = StillSource.filename(title:captureTitle,ms:field.stamp)
+            stills.save(.recording { [wide] in try field.image(wide:wide) },name:name,ask:ask)
+            return
+        }
         guard let still = freezeStill() else { return }
         let name = StillSource.filename(title:hasCapture ? captureTitle : "VHS",ms:nil)
         stills.save(.live(still),name:name,ask:ask)

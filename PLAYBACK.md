@@ -60,7 +60,7 @@ Open **Diagnostics**. Start with **Neutral** for an unfamiliar tape. Check a bri
 - Test timing straightened a severe diagonal slant on one source. Noise already present in an earlier copy remained visible.
 - Colour can look correct with the decoder’s colour-lock flag off. Check the picture itself.
 
-**[Save a recording and make a viewing copy](RECORDING.md)**. The Mac controls its files. The Panasonic controls the cassette. While stopped, the Panasonic can show its lens view. A manual recording includes everything arriving from the camera.
+**[Save and review a recording](RECORDING.md)**. The Mac controls its files. The Panasonic controls the cassette. While stopped, the Panasonic can show its lens view. A manual recording includes everything arriving from the camera.
 
 ## How to read the result
 

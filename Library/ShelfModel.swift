@@ -41,6 +41,8 @@ import Combine
     @Published private(set) var alternate: OpenedProject? { didSet { cachedNotes = nil } }
     private var afterShelfWrites: (() -> Void)?
     private var saveFailed = false
+    private var showLastReview = false
+    private(set) var quitSaveError: String?
     // An idle interface alone doesn't mean the last recording is filed.
     var archiveSaved: Bool {
         booted && !saveFailed && !busy && pending.isEmpty && documents.isEmpty && locations.isEmpty &&
@@ -96,6 +98,7 @@ import Combine
         self.store = store
         self.movies = movies ?? FileManager.default.urls(for:.moviesDirectory,in:.userDomainMask)[0]
         self.player.live = screen
+        screen.$wide.removeDuplicates().sink { [weak self] wide in self?.player.wide = wide }.store(in:&listeners)
         screen.titleOnShelf = { [weak self] clip in
             guard let self, let (index,_) = self.index.positions(clip) else { return nil }
             return self.index.tapes[index].label.name
@@ -114,7 +117,7 @@ import Combine
         screen.$capture.map { $0?.done == false }.removeDuplicates()
             .sink { [weak self] value in
                 self?.transferring = value
-                if value { self?.player.pause() }
+                self?.player.captureChanged(value)
             }.store(in:&listeners)
         screen.$backgroundWork.map { $0 != nil }.removeDuplicates()
             .sink { [weak self] value in self?.blocked = value }.store(in:&listeners)
@@ -126,13 +129,91 @@ import Combine
         refresh(fromDisk:true)
     }
 
+    // Defer all media access until Archive is requested. Opening Tape
+    // Shelf for capture must never start playback or reconnect a TV.
+    func resumeReview() {
+        guard !busy else { showLastReview = true; return }
+        showLastReview = false
+        guard !inReview, !transferring, alternate == nil, let saved = index.review,
+              let tape = current, let clip = take, saved.matches(clip),
+              ready?.state.canReview == true else { return }
+        select(tape,take:clip.id)
+        restoreReview()
+    }
+
+    private func restoreReview() {
+        guard inReview, let clip = take, player.link == clip.id, let saved = index.review,
+              saved.matches(clip), ready?.state.canReview == true else { return }
+        player.muted = saved.muted
+        player.audio = saved.stereo ? .stereo : .mono
+        player.seek(saved.time)
+        let desk = reviewDraft.desk
+        desk.page = ReviewPage(rawValue:saved.page) ?? .notes
+        desk.zoomed = saved.zoomed
+        desk.centerMS = max(0,min(clip.duration,saved.center))
+        desk.chapterID = saved.chapter
+        desk.gapID = saved.gap
+        reviewDraft.showNotes = saved.notesExpanded
+        if let note = saved.note, reviewNotes.contains(where:{ $0.id == note && $0.time == player.point }) {
+            reviewDraft.selectedNote = note
+        }
+        picks = Set((current?.takes ?? []).filter {
+            saved.included.contains($0.id) && entry(for:$0)?.state.canReview == true
+        }.map(\.id))
+        if let range = saved.trimDraft, (try? range.checked(clip.duration)) != nil {
+            reviewDraft.trim = range
+            reviewDraft.changing = true
+            desk.page = .notes
+        }
+    }
+
+    func leaveArchive() {
+        showLastReview = false
+        player.pause()
+        player.stopTV()
+    }
+
+    private func rememberWorkspace() {
+        index.search = search.isEmpty ? nil : search
+        index.filter = filter == .all ? nil : filter.rawValue
+        guard inReview, let clip = take, let key = clip.key, player.link == clip.id,
+              ready?.state.canReview == true else { return }
+        let desk = reviewDraft.desk
+        index.review = ReviewLocation(clip:clip.id,key:key,path:clip.document?.path ?? clip.path,
+            time:player.point,page:desk.page.rawValue,
+            zoomed:desk.zoomed,center:desk.centerMS,chapter:desk.chapterID,gap:desk.gapID,
+            note:reviewDraft.selectedNote,notesExpanded:reviewDraft.showNotes,included:picks,
+            trimDraft:reviewDraft.changing ? reviewDraft.trim : nil,muted:player.muted,stereo:player.audio == .stereo)
+    }
+
+    private func rememberReplay() {
+        guard let source = screen.replay.source, source.snapshot.final,
+              let (i,j) = index.positions(source.id) else { return }
+        let tape = index.tapes[i], clip = tape.takes[j]
+        guard let key = clip.key, clip.folder.standardizedFileURL.path == source.folder.standardizedFileURL.path,
+              entries[clip.id]?.state.canReview == true else { return }
+        let position = ReviewLocation(clip:clip.id,key:key,path:clip.document?.path ?? clip.path,
+            time:screen.replay.time,page:ReviewPage.notes.rawValue,zoomed:false,center:0,
+            chapter:nil,gap:nil,note:nil,notesExpanded:false,included:[],trimDraft:nil,
+            muted:screen.replay.muted,stereo:screen.air.stereo)
+        if inReview {
+            // Keep the open editing desk, including unsaved trim choices.
+            if take?.id != clip.id { index.replay = position }
+        } else {
+            index.selected = tape.id
+            index.focused = clip.id
+            index.review = position
+            index.replay = nil
+        }
+    }
+
     private func settle() {
         if !busy, booted, !locations.isEmpty {
             let roots = locations
             locations.removeAll()
             for root in roots { remember(root) }
         }
-        if let action = pending.first, !busy {
+        if booted, let action = pending.first, !busy {
             pending.removeFirst()
             receive(action.0,copy:action.1,open:action.2)
         }
@@ -141,6 +222,7 @@ import Combine
             if booted { openProject(request.file,locating:request.locating) }
             else { documents.removeAll() }
         }
+        if !busy, showLastReview { resumeReview() }
         if !busy, let finished = afterShelfWrites {
             afterShelfWrites = nil
             finishForQuit(finished)
@@ -152,7 +234,25 @@ import Combine
     // Snapshot the final layout only after their catalog revisions arrive.
     func finishForQuit(_ completion: @escaping () -> Void) {
         guard !busy else { afterShelfWrites = completion; return }
-        guard booted, !index.tapes.isEmpty else { completion(); return }
+        let retry = quitSaveError != nil
+        if let prior = quitSaveError, notice == prior { notice = nil }
+        quitSaveError = nil
+        guard booted else {
+            // Never replace an unreadable index with an empty one. Keep
+            // queued registrations until a retry can load the real shelf.
+            if !pending.isEmpty || !locations.isEmpty {
+                if retry {
+                    afterShelfWrites = completion
+                    boot()
+                    return
+                }
+                quitSaveError = notice ?? "Open Archive and check the shelf before quitting."
+            }
+            completion()
+            return
+        }
+        rememberWorkspace()
+        rememberReplay()
         let db = store, snapshot = index
         loading = true
         DispatchQueue.global(qos:.userInitiated).async {
@@ -160,9 +260,12 @@ import Combine
             DispatchQueue.main.async { [self] in
                 loading = false
                 switch result {
-                case .success(let committed): index = committed
+                case .success(let committed):
+                    index = committed
+                    saveFailed = false
                 case .failure(let issue):
                     saveFailed = true
+                    quitSaveError = issue.localizedDescription
                     notice = issue.localizedDescription
                 }
                 // A just-finished take can arrive while the final layout
@@ -204,6 +307,8 @@ import Combine
                     merged.revision = committed.revision
                     self.index = merged
                 case .failure(let error):
+                    // Keep the destination in the next snapshot for retry.
+                    if !self.index.roots.contains(path) { self.index.roots.append(path) }
                     self.saveFailed = true
                     self.notice = error.localizedDescription
                 }
@@ -279,13 +384,18 @@ import Combine
                     self.inReview = true
                     self.bindPlayer()
                     self.reviewDraft.desk.page = .chapters
+                    self.restoreReview()
                 }
             }
         }
     }
 
     func receive(_ folder: URL, copy: URL? = nil, open: Bool = false) {
-        if busy { pending.append((folder,copy,open)); return }
+        guard booted, !busy else {
+            pending.append((folder,copy,open))
+            if !booted { boot() }
+            return
+        }
         let source = RecordingFolder.capture(in:folder)
         if open, source != folder, let project = try? FileManager.default.contentsOfDirectory(at:folder,
                 includingPropertiesForKeys:nil,options:[.skipsHiddenFiles]).filter({ $0.pathExtension.lowercased() == "tapeshelf" }),
@@ -302,7 +412,7 @@ import Combine
         let root = movies
         let db = store
         DispatchQueue.global(qos:.utility).async { [weak self] in
-            let result: Result<ShelfSnapshot,Error> = Result {
+            let result: Result<(ShelfSnapshot,String?),Error> = Result {
                 var old = readIndex ? try db.load() : snapshot
                 if let new = addRoot?.standardizedFileURL, !old.roots.contains(new.path), new.path != root.path {
                     _ = try LocalStore.free(new)
@@ -323,9 +433,14 @@ import Combine
                     }
                 }
                 if !refreshed.catalog.tapes.isEmpty || !refreshed.catalog.roots.isEmpty {
-                    refreshed.catalog = try db.commit(refreshed.catalog)
+                    do { refreshed.catalog = try db.commit(refreshed.catalog) }
+                    catch {
+                        // A completed take is already safe on disk. Keep its
+                        // registration in memory so the final save can retry.
+                        return (refreshed,error.localizedDescription)
+                    }
                 }
-                return refreshed
+                return (refreshed,nil)
             }
             let rescue = Self.rescueRevision(after:result,readIndex:readIndex,store:db)
             DispatchQueue.main.async { [weak self] in
@@ -339,12 +454,17 @@ import Combine
                         self.booted = false
                         self.previousIndex = rescue
                     }
-                case let .success(data):
+                case let .success((data,issue)):
                     self.booted = true
+                    self.saveFailed = issue != nil
                     self.previousIndex = nil
                     self.index = data.catalog
                     self.entries = data.entries
-                    self.notice = data.notes.isEmpty ? nil : data.notes.prefix(2).joined(separator:" ")
+                    if readIndex && !open && self.search.isEmpty && self.filter == .all {
+                        self.search = data.catalog.search ?? ""
+                        self.filter = ShelfFilter(rawValue:data.catalog.filter ?? "") ?? .all
+                    }
+                    self.notice = issue ?? (data.notes.isEmpty ? nil : data.notes.prefix(2).joined(separator:" "))
                     if open && self.alternate != nil { self.back() }
                     if open, let url = specific.first,
                        self.take?.folder.standardizedFileURL.path == url.standardizedFileURL.path {
@@ -360,15 +480,21 @@ import Combine
         }
     }
 
-    private nonisolated static func rescueRevision(after result: Result<ShelfSnapshot,Error>,readIndex: Bool,
+    private nonisolated static func rescueRevision<Value>(after result: Result<Value,Error>,readIndex: Bool,
                                                    store: CatalogStore) -> UUID? {
         guard readIndex, case .failure = result, (try? store.load()) == nil else { return nil }
         return (try? store.previous())?.revision
     }
 
-    func persist() {
-        guard booted, !busy, !index.tapes.isEmpty else { return }
-        do { index = try store.commit(index) } catch { notice = error.localizedDescription }
+    @discardableResult
+    func persist() -> Bool {
+        guard booted, !busy else { return false }
+        rememberWorkspace()
+        do {
+            index = try store.commit(index)
+            saveFailed = false
+            return true
+        } catch { notice = error.localizedDescription; return false }
     }
 
     @discardableResult
@@ -415,7 +541,7 @@ import Combine
     }
 
     func bindPlayer() {
-        let media = ready?.state.canReview == true ? ready?.copy : nil
+        let media = ready?.state.canReview == true && ready?.session?.finished == true ? take?.folder : nil
         if take?.id != player.link {
             reviewDraft.desk.cancelIfNeeded()
             reviewDraft = ReviewDraft()
@@ -423,14 +549,21 @@ import Combine
             if let take { rehearsalSeed?(reviewDraft.desk,take) }
             #endif
         }
-        if media == player.url && take?.id == player.link { return }
-        player.load(clip:take?.id,copy:media,duration:take?.duration ?? 0,session:ready?.session)
+        if media == player.folder && take?.id == player.link && player.message == nil { return }
+        player.load(clip:take?.id,folder:media,duration:take?.duration ?? 0,session:ready?.session)
+        if media != nil, let clip = take, let saved = index.replay, saved.matches(clip) {
+            index.replay = nil
+            player.muted = saved.muted
+            player.audio = saved.stereo ? .stereo : .mono
+            player.seek(saved.time)
+        }
     }
 
     func back() {
         guard reviewDraft.desk.saveName(self) else { return }
         reviewDraft.desk.cancelIfNeeded()
         reviewDraft = ReviewDraft()
+        if alternate == nil || take.map({ index.review?.matches($0) == true }) == true { index.review = nil }
         player.clear()
         inReview = false
         if alternate != nil { alternate = nil; notice = nil }
@@ -506,8 +639,7 @@ import Combine
     func mark(name: String, at time: Int) {
         guard let take, let session = ready?.session, session.finished else { return }
         do {
-            let held = player.link == take.id && player.holds.contains(time/40*40)
-            let item = try SavedMoment(name:name,at:time,in:session,folder:take.folder,heldPicture:held)
+            let item = try SavedMoment(name:name,at:time,in:session,folder:take.folder)
             changeRecording(take.id) { $0.moments.append(item) }
         } catch { notice = error.localizedDescription }
     }

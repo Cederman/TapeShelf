@@ -58,7 +58,6 @@ struct EvidencePair: View {
     let before: Int
     let after: Int
     let compact: Bool
-    var displayHeight: CGFloat? = nil
     @Environment(\.readingStyle) private var style
     private var times: [Int] {
         [before,after].filter { (0..<clip.duration).contains($0) }
@@ -89,13 +88,11 @@ struct EvidencePair: View {
                     Image(systemName:valid ? "photo" : "arrow.right.to.line")
                         .foregroundStyle(Enamel.muted).frame(maxWidth:.infinity,maxHeight:.infinity)
                 }
-                if displayHeight == nil {
                 Text(valid ? name : ms < 0 ? "Start" : "End")
                     .font(style.note.bold()).foregroundStyle(.white).padding(.horizontal,6).padding(.vertical,2)
                     .background(Enamel.night.opacity(0.9),in:RoundedRectangle(cornerRadius:4))
                     .padding(4)
-                }
-            }.frame(maxWidth:.infinity).frame(height:displayHeight ?? (compact ? 62 : 87))
+            }.frame(maxWidth:.infinity).frame(height:compact ? 62 : 87)
                 .clipShape(RoundedRectangle(cornerRadius:7))
                 .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(style.edge,lineWidth:style.stroke))
                 .contentShape(Rectangle())

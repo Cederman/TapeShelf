@@ -39,13 +39,14 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | Layout or motion | `make test-interface test-motion` | Compare the affected screen at regular and large text sizes. Check keyboard focus and Reduce Motion where relevant. |
 | Capture or reconnection | `make test-recorder test-reconnect test-capture-navigation` | Compare frame and audio counts. Check the log and what happens after a dropout. |
 | Capture logs | `make test-preview test-log-reader test-log-duration` | Check the generated recording log, frame references and three hours of simulated readings. |
-| Sound timing | `make test-airplay-audio` | Compare generated audio at 44.1 and 48 kHz and check five encoded delays. |
-| AirPlay | `make test-airplay test-airplay-player test-combined` | Check local playback, delay changes and recording counts. Measure TV latency separately. |
-| Review or export | `make test-preview test-review-export test-long-review` | Check cut boundaries and confirm the original stays intact. |
+| Sound timing | `make test-airplay-audio` | Compare generated audio at 44.1 and 48 kHz and check five live delays and the sound across Archive AirPlay joins. |
+| Replay during recording | `make test-replay` | Check scrubs, marks, stills, pause and resume, TV handoff, a stalled TV encoder, reconnecting AirPlay, final file counts and playback yielding to recording. |
+| AirPlay | `make test-airplay test-airplay-player test-combined` | Check loopback playback, delay changes, TV shutdown under load and recording counts. Measure TV latency separately. |
+| Review or export | `make test-preview test-review-export test-long-review` | Play and scrub before export. Check cut boundaries, restored drafts and the original media inventory. |
 | Recording folders or Finder | `make test-projects test-recorder test-reconnect` | Check one Archive entry after a move, explicit relinking for copies, missing media, project saves and recovery. |
 | Lossless MKV | `make test-mkv test-projects` | Check the chapter structure, PNGs, packet times, decoded picture and sound, cancellation and replacement. Check seeking in two players separately. |
 | Performance | `make test-responsiveness` | Use the same Mac, window size and fixture. Report median and p95 before and after. |
-| Installation or updates | `make test-updates test-install test-publisher test-quit` | Exercise rejection, recovery and a clean quit. The last test needs a logged-in Mac session. |
+| Installation or updates | `make test-updates test-install test-publisher test-quit` | Check cancellation during capture, verification, save failure, retry and restart. The last test needs a logged-in Mac session. |
 | Documentation | Check links, commands and control names against the app. | Say which instructions you followed. |
 
 Use a logged-in Mac for AppKit and media tests. Run related targets in one `make` invocation without `-j` so they can share generated files. For longer reconnect tests, `make test-reconnect-soak` needs more than 15 GB free. See [local fixtures](DEVELOPMENT.md#local-fixtures) before using any tests that read past captures.

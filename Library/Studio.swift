@@ -49,12 +49,35 @@ enum StudioPage: String, CaseIterable {
 
     init(library: ShelfModel) { self.library = library }
 
+    // Only restore display and listening preferences. A recording, an
+    // external route or an input change always requires a fresh action.
+    private static let layoutKey = "TapeShelfStudioLayout"
+    func saveLayout(to defaults: UserDefaults) {
+        defaults.set(["instrument":instrument.rawValue,"expanded":expanded,"wide":screen.wide,
+                      "chapter":chapter.rawValue,"camera":camera.rawValue,
+                      "tvSound":screen.air.sound,"tvStereo":screen.air.stereo],forKey:Self.layoutKey)
+    }
+
+    func restoreLayout(from defaults: UserDefaults) {
+        guard let values = defaults.dictionary(forKey:Self.layoutKey) else { return }
+        instrument = InstrumentPage(rawValue:values["instrument"] as? String ?? "") ?? .video
+        expanded = values["expanded"] as? Bool ?? false
+        chapter = TapeGuide.Page(rawValue:values["chapter"] as? String ?? "") ?? .play
+        camera = TapeGuide.Device(rawValue:values["camera"] as? String ?? "") ?? .panasonic
+        screen.wide = values["wide"] as? Bool ?? false
+        screen.air.sound = values["tvSound"] as? Bool ?? true
+        screen.air.stereo = values["tvStereo"] as? Bool ?? false
+    }
+
     @discardableResult func select(_ destination: StudioPage) -> Bool {
         guard destination != page else { return true }
         guard !screen.archiveWindow, screen.stopRequest == nil else { return false }
         let leavingArchive = page == .archive
         page = destination
-        if leavingArchive { library.player.pause() }
+        if leavingArchive {
+            library.leaveArchive()
+        }
+        if destination == .archive { library.resumeReview() }
         return true
     }
 
@@ -98,8 +121,9 @@ extension EnvironmentValues {
     }
 }
 
-// Keep one host per visited page. SwiftUI can retain window shortcuts after
-// removal. Disable a page before detaching it and keep one active host.
+// Keep one active host. Park the two static pages in the window so that
+// switching back does not lay out the entire shelf a second time. Remove
+// a hidden viewfinder or review to release its media surfaces and tasks.
 private struct StudioPageRoot: View {
     let state: StudioState
     let page: StudioPage
@@ -144,12 +168,10 @@ private struct StudioDeck: NSViewRepresentable {
             let host = host(for:root)
             host.frame = bounds
             host.isHidden = true
-            // A detached layout gets discarded on first attachment. Measure
-            // inside this exact window with the page hidden, disabled and
-            // accessibility-hidden, then detach it just like a visited page.
+            // Measure in the actual window with controls and accessibility
+            // disabled. A detached layout is discarded on attachment.
             addSubview(host,positioned:.below,relativeTo:hosts[.live])
             host.layoutSubtreeIfNeeded()
-            host.removeFromSuperview()
             if destination == .guide { savedChapter = active.state.chapter }
         }
         func host(for root: StudioPageRoot) -> NSHostingView<StudioPageRoot> {
@@ -178,12 +200,14 @@ private struct StudioDeck: NSViewRepresentable {
             if let outgoing = view.hosts[old] {
                 outgoing.rootView.parked = true
                 outgoing.isHidden = true
-                outgoing.removeFromSuperview()
+                if old == .live || (old == .archive && (state.library.inReview || state.library.busy)) {
+                    outgoing.removeFromSuperview()
+                }
             }
         }
         if page == .guide && view.current != page && view.savedChapter != state.chapter {
             // The live Setup Guide button always opens Connect.
-            view.hosts.removeValue(forKey:.guide)
+            view.hosts.removeValue(forKey:.guide)?.removeFromSuperview()
         }
         let host: NSHostingView<StudioPageRoot>
         if let cached = view.hosts[page], cached.rootView.state === state {
@@ -192,11 +216,9 @@ private struct StudioDeck: NSViewRepresentable {
         } else {
             host = view.host(for:root)
         }
-        if host.superview !== view {
-            host.isHidden = false
-            host.frame = view.bounds
-            view.addSubview(host)
-        }
+        if host.frame != view.bounds { host.frame = view.bounds }
+        if host.superview !== view { view.addSubview(host) }
+        if host.isHidden { host.isHidden = false }
         view.current = page
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: Holder, context: Context) -> CGSize? {
@@ -375,6 +397,7 @@ private struct InputGlance: View {
         if screen.lastFrameAge != nil { return "Last live frame" }
         if screen.snapshot == nil { return "Connecting" }
         if let headline = screen.visibleHint?.headline { return headline }
+        if screen.watchingReplay { return screen.airExternal ? "Replay on TV" : "Replay" }
         if screen.airExternal { return "Live AirPlay" }
         return screen.state == .stable(.pal) ? "PAL preview" : "Check signal"
     }

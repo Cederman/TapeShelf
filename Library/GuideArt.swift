@@ -128,13 +128,15 @@ struct KeyReference: View {
         group("Viewfinder",[
             ("⌘R","Command R","Start recording immediately"),
             ("⇧⌘R","Shift Command R","Plan storage and options"),
-            ("⇧⌘M","Shift Command M","Mark a moment while saving"),
+            ("Space","Space","Pause or play Replay during recording"),
+            ("←  →","Left or Right arrow","Move five seconds on the Replay timeline"),
+            ("⇧⌘M","Shift Command M","Mark the picture you’re watching"),
             ("⇧⌘K","Shift Command K","Keep recording during countdown"),
             ("⇧⌘↩","Shift Command Return","Ask to finish recording"),
             ("⌘O","Command O","Open a capture"),
             ("⇧⌘L","Shift Command L","Listen or mute on the Mac"),
             ("⇧⌘S","Shift Command S","Save the current picture"),
-            ("⇧⌘A","Shift Command A","Live AirPlay options"),
+            ("⇧⌘A","Shift Command A","Live or Replay AirPlay options"),
             ("⌘D","Command D","Show or hide diagnostics"),
             ("⇧⌘H","Shift Command H","Signal history")
         ])
@@ -160,7 +162,8 @@ struct KeyReference: View {
             ("⌥⌘←  ⌥⌘→","Option Command Left or Right arrow","Previous or next item in the active tool"),
             ("I  O","I or O","Set in or out point"),
             ("⇧⌘M","Shift Command M","Add a moment"),
-            ("⇧⌘S","Shift Command S","Save a still")
+            ("⇧⌘S","Shift Command S","Save a still"),
+            ("⇧⌘A","Shift Command A","Open AirPlay options")
         ])
     }
 }

@@ -174,7 +174,26 @@ struct CaptureEvidence: Codable, Equatable {
     }
 }
 
+// This identity lives only in the open recorder. It lets a separate reader
+// reopen an already-written prefix without inheriting the writer's file offset.
+struct SpoolIdentity: Sendable {
+    let device: dev_t
+    let inode: ino_t
+    var journalBytes: Int
+
+    init?(_ handle: FileHandle, journalBytes: Int) {
+        var info = stat()
+        guard fstat(handle.fileDescriptor,&info) == 0 else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        self.journalBytes = journalBytes
+    }
+}
+
 struct SegmentInfo: Codable, Identifiable {
+    // Excluded from CodingKeys, so a saved project can never request access
+    // to unfinished media.
+    var spool: SpoolIdentity?
     var id: Int
     var startMS: Int
     var endMS: Int

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
 import CryptoKit
+import Darwin
 
 struct IncomingBlock {
     var video: Bool
@@ -237,7 +238,9 @@ struct PacketInfo {
     }
 
     static func checkedRows(_ url: URL, part: SegmentInfo) throws -> [PacketInfo] {
-        let data = try LocalStore.readIndex(url,limit:8*1024*1024)
+        try checkedRows(LocalStore.readIndex(url,limit:8*1024*1024),part:part)
+    }
+    static func checkedRows(_ data: Data, part: SegmentInfo) throws -> [PacketInfo] {
         var digest = SHA256()
         digest.update(data:data)
         guard LocalStore.digest(digest) == part.indexSHA256,
@@ -306,6 +309,15 @@ final class SegmentWriter {
         let header = Data(PacketInfo.header.utf8)
         try index.write(contentsOf:header)
         journal.update(data:header)
+        part.spool = SpoolIdentity(raw,journalBytes:header.count)
+    }
+
+    // Snapshot the running digest. No flush, disk read or new media.
+    var written: SegmentInfo? {
+        guard part.videoFrames + part.audioPackets > 0 else { return nil }
+        var copy = part
+        copy.indexSHA256 = LocalStore.digest(journal)
+        return copy
     }
 
     func write(_ block: TimestampedBlock) throws {
@@ -322,6 +334,7 @@ final class SegmentWriter {
         try raw.write(contentsOf:b.payload)
         try index.write(contentsOf:line)
         journal.update(data:line)
+        part.spool?.journalBytes += line.count
         part.endMS = max(part.endMS,block.end)
         part.bytes = entry.end
         if b.video {

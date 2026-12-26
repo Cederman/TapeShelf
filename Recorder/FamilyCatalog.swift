@@ -82,26 +82,31 @@ struct SavedMoment: Codable, Identifiable, Equatable {
     var part: Int?
     var frame: Int?
     var uncertain = false
-    init(name: String, at time: Int, in session: ArchiveSession, folder: URL, heldPicture: Bool = false) throws {
+    init(name: String, at time: Int, in session: ArchiveSession, folder: URL) throws {
         guard (0..<session.lengthMS).contains(time) else { throw ArchiveError("Choose a time inside the recording.") }
         atMS = time
         let text = name.trimmingCharacters(in:.whitespacesAndNewlines)
         self.name = text.isEmpty ? "Moment" : String(text.prefix(160))
-        // Ordinals are one based within the original master part. Gaps do
-        // not become fake frame references just because the MP4 contains black.
-        let point = heldPicture ? max(0,time-40) : time
-        // On a playback grid collision the later picture wins, including
-        // a pair straddling a part boundary.
+        // Find the picture on the same grid as playback, including a
+        // collision or cadence hold spanning two original parts. A gap
+        // without a source picture must never get a frame reference.
+        let tick = time/40
+        var next: PacketInfo?
         for segment in session.segments.reversed() where segment.verified && segment.videoFrames > 0 &&
-            segment.startMS <= point+20 && point <= segment.endMS+20 {
+            segment.startMS <= tick*40+60 && tick*40 <= segment.endMS+60 {
             let path = SegmentPaths(folder,segment).journal
             let rows = try PacketInfo.checkedRows(path,part:segment).filter(\.video)
-            let pts = point/40
-            if let i = rows.lastIndex(where:{ ($0.sessionMS+19)/40 == pts }) {
-                part = segment.id
-                frame = i+1
-                uncertain = !rows[i].complete
-                return
+            for i in rows.indices.reversed() {
+                let row = rows[i]
+                let at = (row.sessionMS+19)/40
+                if at > tick { next = row; continue }
+                if at == tick || (at == tick-1 && next.map { ReviewGrid.holds(row,until:$0) } == true) {
+                    part = segment.id
+                    frame = i+1
+                    uncertain = !row.complete
+                    return
+                }
+                break
             }
         }
         uncertain = true
@@ -305,6 +310,33 @@ struct ShelfEntry {
     var footprint: RecordingFootprint?
     var viewingCopyBytes: Int64?
 }
+
+// Local review state only. It never changes the portable edit decisions or
+// becomes part of an export. Ignore a stale location after a media change.
+struct ReviewLocation: Codable, Equatable {
+    let clip: UUID
+    let key: String
+    let path: String
+    let time: Int
+    let page: String
+    let zoomed: Bool
+    let center: Int
+    let chapter: String?
+    let gap: String?
+    let note: String?
+    let notesExpanded: Bool
+    let included: Set<UUID>
+    let trimDraft: ClipRange?
+    let muted: Bool
+    let stereo: Bool
+
+    // A Finder copy shares its recording ID and media key with the original.
+    // The local path is for comparison only. Never open a file from here.
+    func matches(_ take: TakeLink) -> Bool {
+        clip == take.id && key == take.key && path == (take.document?.path ?? take.path)
+    }
+}
+
 struct FamilyCatalog: Codable, Equatable {
     var version = 1
     var revision = UUID()
@@ -315,6 +347,11 @@ struct FamilyCatalog: Codable, Equatable {
     var groupEras = false
     var selected: UUID?
     var focused: UUID?
+    var search: String?
+    var filter: String?
+    var review: ReviewLocation?
+    // Preserve a second position if a different tape is open in Archive.
+    var replay: ReviewLocation?
 
     func positions(_ take: UUID) -> (Int,Int)? {
         for (i,tape) in tapes.enumerated() {

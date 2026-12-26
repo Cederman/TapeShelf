@@ -337,33 +337,9 @@ struct FamilyMovieLog: Codable {
     }
 }
 
-// One entry for 40 ms of the derivative. The two original video fields stay
-// paired until bwdif converts them to progressive frames in the MP4 encoder.
-private struct MovieTick {
-    var pixels: Data?
-    var hasPicture = false
-    var indexOnly = false
-    var hold = false
-    var sound = Data(repeating:0,count:1920*4)
-    var samples = 0
-}
-
-private final class ReviewTimeline {
-    let output: FileHandle
-    let options: ReviewOptions
-    let from: Int
-    let until: Int
-    let offsetMS: Int
-    private var next: Int
-    private let cuts: [ReviewedCut]
-    private var cutIndex = 0
-    private var priorCut = false
-    var processed: ((Int) -> Void)?
-    private var buckets = [Int:MovieTick]()
-    private var nextPCM: Int?
-    private var previousVideo: (packet:PacketInfo, pixels:Data?)?
-    private(set) var hasMaterial = false
-    var log: ReviewLog
+// One PAL picture and 1,920 stereo sample frames share a 40 ms interval.
+// Review decodes the fields for display. Export sends the pair to its encoder.
+struct ReviewTick {
     static let black: Data = {
         var b = Data(repeating:128,count:PALTransport.videoSize)
         b.withUnsafeMutableBytes { raw in
@@ -372,6 +348,110 @@ private final class ReviewTimeline {
         }
         return b
     }()
+    var pixels: Data?
+    var location: FrameLocation?
+    var hasPicture = false
+    var indexOnly = false
+    var hold = false
+    var sound = Data(repeating:0,count:1920*4)
+    var samples = 0
+    var dropped = 0
+}
+
+// Both the local player and the MP4 exporter use this clock. Carry packets
+// across part boundaries so a late picture never moves the sound with it.
+final class ReviewGrid {
+    let from: Int
+    let until: Int
+    private var next: Int
+    private var buckets = [Int:ReviewTick]()
+    private var nextPCM: Int?
+    private var previousVideo: (packet:PacketInfo, pixels:Data?, location:FrameLocation?)?
+
+    init(from: Int, until: Int) {
+        self.from = from
+        self.until = until
+        next = from
+    }
+
+    static func holds(_ prior: PacketInfo, until next: PacketInfo) -> Bool {
+        prior.complete && next.complete && next.sessionMS-prior.sessionMS == 41 &&
+            (prior.sessionMS+19)/40 == (next.sessionMS+19)/40-2
+    }
+
+    func receive(_ packet: PacketInfo, data: Data?, location: FrameLocation? = nil, emit: (Int,ReviewTick) throws -> Void) throws {
+        let ms = packet.sessionMS
+        // Packets may arrive in adjacent parts on opposite sides of a
+        // boundary. Hold a small window. Missing time never shifts one
+        // received track independently of the other.
+        try flush(before:(ms-120)/40,emit:emit)
+        if packet.video {
+            let at = (ms+19)/40
+            // Timing correction can make two real adjacent frames land on
+            // either side of one extra 40 ms output tick. Hold the preceding
+            // picture for this tick only. Do not mask an actual dropout.
+            if let prior = previousVideo, Self.holds(prior.packet,until:packet), (from..<until).contains(at-1),
+               at-1 >= next, buckets[at-1]?.hasPicture != true {
+                buckets[at-1,default:ReviewTick()].pixels = prior.pixels
+                buckets[at-1,default:ReviewTick()].location = prior.location
+                buckets[at-1,default:ReviewTick()].hasPicture = true
+                if prior.pixels == nil { buckets[at-1,default:ReviewTick()].indexOnly = true }
+                buckets[at-1,default:ReviewTick()].hold = true
+            }
+            previousVideo = (packet,data,location)
+            guard (from..<until).contains(at) else { return }
+            guard at >= next else { throw ArchiveError("The capture packet order changed. Check the original report.") }
+            if buckets[at]?.hasPicture == true {
+                buckets[at,default:ReviewTick()].dropped += 1
+            }
+            buckets[at,default:ReviewTick()].pixels = data
+            buckets[at,default:ReviewTick()].location = location
+            buckets[at,default:ReviewTick()].hasPicture = true
+            if data == nil { buckets[at,default:ReviewTick()].indexOnly = true }
+        } else {
+            var start = ms*48
+            if let expected = nextPCM, abs(expected-start) <= 48 { start = expected }
+            if let expected = nextPCM, start < expected { throw ArchiveError("Overlapping sound packets. Check the original report.") }
+            var count = packet.length/4, index = 0
+            nextPCM = start+count
+            while count > 0 {
+                let at = start/1920, offset = start%1920, length = min(count,1920-offset)
+                if (from..<until).contains(at) {
+                    guard at >= next else { throw ArchiveError("A sound packet arrived outside the review window.") }
+                    if let data {
+                        let src = data.startIndex + index*4
+                        buckets[at,default:ReviewTick()].sound.replaceSubrange(offset*4..<(offset+length)*4,
+                            with:data[src..<(src+length*4)])
+                    } else { buckets[at,default:ReviewTick()].indexOnly = true }
+                    buckets[at,default:ReviewTick()].samples += length
+                }
+                count -= length; start += length; index += length
+            }
+        }
+    }
+
+    func flush(before end: Int, emit: (Int,ReviewTick) throws -> Void) throws {
+        while next < min(end,until) {
+            let tick = buckets.removeValue(forKey:next) ?? ReviewTick()
+            try emit(next,tick)
+            next += 1
+        }
+    }
+}
+
+private final class ReviewTimeline {
+    let output: FileHandle
+    let options: ReviewOptions
+    let from: Int
+    let until: Int
+    let offsetMS: Int
+    private let grid: ReviewGrid
+    private let cuts: [ReviewedCut]
+    private var cutIndex = 0
+    private var priorCut = false
+    var processed: ((Int) -> Void)?
+    private(set) var hasMaterial = false
+    var log: ReviewLog
     let check: () throws -> Void
     init(_ output: FileHandle, session: ArchiveSession, options: ReviewOptions, cuts: [ReviewedCut],
          offsetMS: Int, check: @escaping () throws -> Void) throws {
@@ -384,8 +464,8 @@ private final class ReviewTimeline {
         guard options.fromMS >= 0, options.fromMS < actualEnd,
               (options.untilMS ?? actualEnd) > options.fromMS else { throw ArchiveError("Select a nonempty range of this recording.") }
         from = options.fromMS/40
-        next = from
         until = (min(actualEnd,options.untilMS ?? actualEnd)+39)/40
+        grid = ReviewGrid(from:from,until:until)
         log = ReviewLog(session:session.id,sourceTitle:session.title,masters:session.segments.compactMap(\.masterSHA256),
                         audio:options.audio.rawValue,gaps:options.gaps.rawValue,originMS:from*40)
         log.width = options.shape.width
@@ -413,94 +493,51 @@ private final class ReviewTimeline {
     }
 
     func receive(_ packet: PacketInfo, data: Data?) throws {
-        let ms = packet.sessionMS
-        // Packets may arrive in adjacent parts on opposite sides of a
-        // boundary. Hold a small window. Missing time never shifts one
-        // received track independently of the other.
-        try flush(before:min(until,(ms-120)/40))
-        if packet.video {
-            let at = (ms+19)/40
-            // Timing correction can make two real adjacent frames land on
-            // either side of one extra 40 ms output tick. Hold the preceding
-            // picture for this tick only. Do not mask an actual dropout.
-            if let prior = previousVideo, prior.packet.complete, packet.complete,
-               ms - prior.packet.sessionMS == 41,
-               (prior.packet.sessionMS+19)/40 == at-2, (from..<until).contains(at-1),
-               at-1 >= next, buckets[at-1]?.hasPicture != true {
-                buckets[at-1,default:MovieTick()].pixels = prior.pixels
-                buckets[at-1,default:MovieTick()].hasPicture = true
-                if prior.pixels == nil { buckets[at-1,default:MovieTick()].indexOnly = true }
-                buckets[at-1,default:MovieTick()].hold = true
-            }
-            previousVideo = (packet,data)
-            guard (from..<until).contains(at) else { return }
-            guard at >= next else { throw ArchiveError("The capture packet order changed. Check the original report.") }
-            if buckets[at]?.hasPicture == true {
-                log.droppedVideo += 1
-                if log.droppedPictureMS == nil { log.droppedPictureMS = [] }
-                log.droppedPictureMS?.append(at*40)
-            }
-            buckets[at,default:MovieTick()].pixels = data
-            buckets[at,default:MovieTick()].hasPicture = true
-            if data == nil { buckets[at,default:MovieTick()].indexOnly = true }
-        } else {
-            var start = ms*48
-            if let expected = nextPCM, abs(expected-start) <= 48 { start = expected }
-            if let expected = nextPCM, start < expected { throw ArchiveError("Overlapping sound packets. Check the original report.") }
-            var count = packet.length/4, index = 0
-            nextPCM = start+count
-            while count > 0 {
-                let at = start/1920, offset = start%1920, length = min(count,1920-offset)
-                if (from..<until).contains(at) {
-                    guard at >= next else { throw ArchiveError("A sound packet arrived outside the review window.") }
-                    if let data {
-                        let src = data.startIndex + index*4
-                        buckets[at,default:MovieTick()].sound.replaceSubrange(offset*4..<(offset+length)*4,
-                            with:data[src..<(src+length*4)])
-                    } else { buckets[at,default:MovieTick()].indexOnly = true }
-                    buckets[at,default:MovieTick()].samples += length
-                }
-                count -= length; start += length; index += length
-            }
-        }
+        try grid.receive(packet,data:data,emit:write)
     }
 
     func flush(before end: Int) throws {
-        while next < end {
-            try check()
-            var tick = buckets.removeValue(forKey:next) ?? MovieTick()
-            let source = next*40
-            while cutIndex < cuts.count, cuts[cutIndex].endMS <= source { cutIndex += 1 }
-            let excluded = cutIndex < cuts.count && cuts[cutIndex].startMS <= source
-            guard !tick.indexOnly || excluded else {
-                throw ArchiveError("A source packet crossed the reviewed cut. Export stopped before writing an incomplete frame.")
-            }
-            // A cadence hold borrows its picture from one tick earlier.
-            // Never reintroduce a removed picture on the other side of a cut.
-            if priorCut && !excluded && tick.hold {
-                tick.pixels = nil
-                tick.hasPicture = false
-                tick.hold = false
-            }
-            priorCut = excluded
-            if !excluded && (tick.hasPicture || tick.samples > 0) { hasMaterial = true }
-            let ms = offsetMS + log.frames*20
-            let missing = max(0,1920-tick.samples)
-            let trim = excluded || (options.gaps == .remove && (!tick.hasPicture || missing > 0))
-            if tick.hold && !trim {
-                if log.heldPictureMS == nil { log.heldPictureMS = [] }
-                log.heldPictureMS?.append(next*40)
-            }
-            log.add(start:next*40,black:!tick.hasPicture,missing:missing,remove:trim)
-            next += 1
-            if next % 5 == 0 || next == until { processed?((next-from)*40) }
-            if trim { continue }
-            let image = tick.pixels ?? Self.black
-            try output.write(contentsOf:PALTransport.prefix(video:true,ms:ms,bytes:image.count))
-            try output.write(contentsOf:image)
-            try output.write(contentsOf:PALTransport.prefix(video:false,ms:ms,bytes:tick.sound.count))
-            try output.write(contentsOf:tick.sound)
+        try grid.flush(before:end,emit:write)
+    }
+
+    private func write(_ next: Int, _ frame: ReviewTick) throws {
+        try check()
+        var tick = frame
+        if tick.dropped > 0 {
+            log.droppedVideo += tick.dropped
+            if log.droppedPictureMS == nil { log.droppedPictureMS = [] }
+            log.droppedPictureMS?.append(contentsOf:repeatElement(next*40,count:tick.dropped))
         }
+        let source = next*40
+        while cutIndex < cuts.count, cuts[cutIndex].endMS <= source { cutIndex += 1 }
+        let excluded = cutIndex < cuts.count && cuts[cutIndex].startMS <= source
+        guard !tick.indexOnly || excluded else {
+            throw ArchiveError("A source packet crossed the reviewed cut. Export stopped before writing an incomplete frame.")
+        }
+        // A cadence hold borrows its picture from one tick earlier.
+        // Never reintroduce a removed picture on the other side of a cut.
+        if priorCut && !excluded && tick.hold {
+            tick.pixels = nil
+            tick.hasPicture = false
+            tick.hold = false
+        }
+        priorCut = excluded
+        if !excluded && (tick.hasPicture || tick.samples > 0) { hasMaterial = true }
+        let ms = offsetMS + log.frames*20
+        let missing = max(0,1920-tick.samples)
+        let trim = excluded || (options.gaps == .remove && (!tick.hasPicture || missing > 0))
+        if tick.hold && !trim {
+            if log.heldPictureMS == nil { log.heldPictureMS = [] }
+            log.heldPictureMS?.append(next*40)
+        }
+        log.add(start:next*40,black:!tick.hasPicture,missing:missing,remove:trim)
+        if (next+1) % 5 == 0 || next+1 == until { processed?((next+1-from)*40) }
+        if trim { return }
+        let image = tick.pixels ?? ReviewTick.black
+        try output.write(contentsOf:PALTransport.prefix(video:true,ms:ms,bytes:image.count))
+        try output.write(contentsOf:image)
+        try output.write(contentsOf:PALTransport.prefix(video:false,ms:ms,bytes:tick.sound.count))
+        try output.write(contentsOf:tick.sound)
     }
 }
 

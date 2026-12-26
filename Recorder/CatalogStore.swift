@@ -106,9 +106,8 @@ struct CatalogStore: Sendable {
         return next
     }
 
-    // An arbitrary MP4 in the same folder is not a trusted timeline. Only a
-    // complete no-cuts derivative of this exact set of masters can be used
-    // to place new marks. Keep cut or joined movies for standalone viewing.
+    // Identify a full export for the storage readout and legacy project
+    // links. Review, marks and playback always use the source recording.
     static func playbackLog(_ movie: URL, for item: ArchiveSession) -> ReviewLog? {
         let sidecar = movie.deletingPathExtension().appendingPathExtension("json")
         guard movie.isFileURL, movie.pathExtension.lowercased() == "mp4", regular(movie), regular(sidecar),

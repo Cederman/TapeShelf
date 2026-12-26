@@ -50,7 +50,7 @@ struct TapeReview: View {
     @State private var bookmarkName = ""
     @State private var bookmarkAt = 0
     @State private var report = false
-    @State private var choosingTV = false
+    @State private var showTV = false
     @ObservedObject private var draft: ReviewDraft
     @Environment(\.readingStyle) private var style
     @Environment(\.studio) private var studio
@@ -109,15 +109,10 @@ struct TapeReview: View {
     @ViewBuilder private func matte(_ clip: TakeLink, height: CGFloat) -> some View {
         ZStack {
             Color.black
-            if fromFile, player.auditioning || (player.url != nil && player.message == nil) {
-                MovieCanvas(source:player.player)
-                    .accessibilityLabel("Viewing copy of \(clip.title)")
-                if player.auditioning && !player.running {
-                    ProgressView("Preparing preview…").foregroundStyle(.white).tint(.white)
-                } else if !player.available && !player.auditioning {
-                    ProgressView(player.checkingCopy ? "Checking viewing copy…" : "Opening viewing copy…")
-                        .foregroundStyle(.white).tint(.white)
-                } else if let message = player.tvMessage {
+            if model.exportClips.contains(clip.id), let job = model.screen.exportJob {
+                ReviewRoom(model:model,clip:clip,message:nil,height:height,job:job)
+            } else if fromFile, player.message == nil, let master = player.master {
+                if let message = player.tvMessage {
                     VStack(spacing:12) {
                         Image(systemName:"airplayvideo").font(.system(size:36)).foregroundStyle(Enamel.mint)
                             .accessibilityHidden(true)
@@ -125,17 +120,36 @@ struct TapeReview: View {
                     }
                     .padding().frame(maxWidth:.infinity,maxHeight:.infinity)
                     .background(Enamel.night)
-                }
-            } else if fromFile, let pair = desk.comparison(for:clip),
-                      player.message == nil, !model.exportClips.contains(clip.id), height > 186 {
-                ComparisonStage(desk:desk,model:model,clip:clip,pair:pair) {
-                    draft.movie = MovieChoices(sources:[clip],full:true,forReview:true)
+                } else {
+                    MasterCanvas(output:master.layer)
+                        .aspectRatio(player.wide ? 16/9 : 4/3,contentMode:.fit)
+                        .accessibilityLabel("Original recording of \(clip.title)")
+                    if model.transferring {
+                        VStack(spacing:10) {
+                            Text("Play this tape when recording finishes.").foregroundStyle(.white)
+                            if model.screen.canReplay {
+                                Button("Replay the current recording in Viewfinder",action:model.live)
+                                    .buttonStyle(DeckButton(finish:.primary,compact:true))
+                            }
+                        }.padding().background(.black.opacity(0.82),in:RoundedRectangle(cornerRadius:10))
+                    } else if !player.available {
+                        ProgressView("Opening recording…").foregroundStyle(.white).tint(.white)
+                    }
                 }
             } else {
-                ReviewRoom(model:model,clip:clip,message:player.message,height:height,
-                           job:model.exportClips.contains(clip.id) ? model.screen.exportJob : nil) {
-                    draft.movie = MovieChoices(sources:[clip],full:true,forReview:true)
+                #if PREVIEW_TEST
+                if desk.fixture, !desk.tiles.isEmpty {
+                    AtPlayhead(position:player.position) { ms in
+                        if let tile = desk.tiles.min(by:{ abs($0.time-ms) < abs($1.time-ms) }) {
+                            Image(decorative:tile.image,scale:1).resizable().aspectRatio(contentMode:.fit)
+                        }
+                    }
+                } else {
+                    ReviewRoom(model:model,clip:clip,message:player.message,height:height,job:nil)
                 }
+                #else
+                ReviewRoom(model:model,clip:clip,message:player.message,height:height,job:nil)
+                #endif
             }
         }.frame(maxWidth:.infinity).frame(height:height).background(Color.black)
             .clipShape(RoundedRectangle(cornerRadius:10))
@@ -223,12 +237,25 @@ struct TapeReview: View {
     @ViewBuilder private func outputKeys() -> some View {
         if player.available {
             Button { player.muted.toggle() } label: { Image(systemName:player.muted ? "speaker.slash" : "speaker.wave.2") }
-                .accessibilityLabel(player.muted ? "Unmute movie" : "Mute movie")
+                .accessibilityLabel(player.muted ? "Unmute recording" : "Mute recording")
+                .help(player.onTV ? "Mute or unmute" : "Mute or unmute. Control-click to choose mono or stereo.")
+                .contextMenu {
+                    if player.tv == nil && !player.auditioning {
+                        Picker("Sound",selection:$player.audio) {
+                            ForEach(ReviewOptions.Audio.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.inline)
+                    }
+                }
             if !model.transferring {
-                AirRoutePicker(player:player.player,presenting:$choosingTV).frame(width:24,height:22)
-                    .accessibilityLabel("AirPlay recording").accessibilityHint("Choose one TV for video")
-                    .help("Choose one TV for video")
-                    .onDisappear { choosingTV = false }
+                Button(action:commands { showTV.toggle() }) {
+                    Image(systemName:"airplayvideo").foregroundStyle(player.onTV ? Enamel.mint : Enamel.type)
+                }
+                .accessibilityLabel("AirPlay recording")
+                .help("Watch the recording on an AirPlay TV  ⇧⌘A")
+                .keyboardShortcut("a",modifiers:[.command,.shift])
+                .disabled(player.auditioning && !player.onTV)
+                .popover(isPresented:$showTV) { ArchiveAirPanel(player:player) }
+                .onChange(of:player.onTV) { _,active in if active { showTV = false } }
             }
         }
     }
@@ -245,18 +272,10 @@ struct TapeReview: View {
                 Divider().frame(height:16).accessibilityHidden(true)
                 readout(tape,tight:tight)
                 outputKeys()
-                Spacer(minLength:0).overlay(alignment:.leading) {
-                    if choosingTV {
-                        ViewThatFits(in:.horizontal) {
-                            Text("Choose one TV for video")
-                            Text("Choose one TV")
-                            Text("One TV")
-                        }.font(style.label.weight(.medium)).foregroundStyle(Enamel.mint)
-                    }
-                }
+                Spacer(minLength:0)
                 magnification(tape,tight:tight)
                 if player.available {
-                    StillButton(saver:model.screen.stills,enabled:!player.auditioning) { ask in
+                    StillButton(saver:model.screen.stills,enabled:!player.auditioning && !model.transferring) { ask in
                         if let (picture,ms) = player.still() {
                             let name = StillSource.filename(title:self.tape.label.name,ms:ms)
                             model.screen.stills.save(picture,name:name,ask:ask,initial:tape.portable ? tape.exports : nil)
@@ -406,7 +425,7 @@ struct TapeReview: View {
                     } else {
                         Text("Check near "+Paper.time(cue.atMS)).font(.callout.monospacedDigit())
                     }
-                    Text("The files passed their checks. Use the viewing copy to review the input.")
+                    Text("The files passed their checks. Play the recording to check the picture and sound.")
                         .font(.caption).foregroundStyle(Sleeve.muted).fixedSize(horizontal:false,vertical:true)
                 }.padding(9).frame(maxWidth:.infinity,alignment:.leading)
                     .background(Paper.sheet,in:RoundedRectangle(cornerRadius:7))
@@ -497,7 +516,7 @@ struct TapeReview: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {
                         if let issue = desk.issue { DecisionNotice(desk:desk,text:issue) }
-                        if let issue = player.auditionIssue {
+                        if let issue = player.auditionIssue ?? player.tvIssue {
                             Text(issue).foregroundStyle(Enamel.gold).font(style.label).fixedSize(horizontal:false,vertical:true)
                         }
                         switch desk.page {

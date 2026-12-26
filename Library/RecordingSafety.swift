@@ -7,12 +7,19 @@ import AppKit
 struct StopRequest: Identifiable, Equatable {
     let id = UUID()
     let disarm: Bool
-    init?(_ value: CaptureProgress) {
+    let quitting: Bool
+    enum Change { case pause, resume }
+    let change: Change?
+    init?(_ value: CaptureProgress, quitting: Bool = false, change: Change? = nil) {
         guard !value.done, value.phase != .finishing, !value.stoppedForSpace else { return nil }
+        if change == .pause && value.phase != .writing { return nil }
+        if change == .resume && value.phase != .paused && value.phase != .interrupted { return nil }
+        self.change = change
         disarm = value.phase == .armed
+        self.quitting = quitting
     }
     func applies(to value: CaptureProgress) -> Bool {
-        guard let current = Self(value) else { return false }
+        guard let current = Self(value,change:change) else { return false }
         return disarm == current.disarm
     }
 }
@@ -56,8 +63,32 @@ struct StopConfirmation: View {
         if request.disarm { return "Stay Armed" }
         return paused ? "Keep Paused" : "Keep Recording"
     }
+    private var action: String {
+        if let change = request.change { return change == .pause ? "Pause Recording" : "Resume Recording" }
+        if request.quitting { return request.disarm ? "Disarm and Quit" : "Finish and Quit" }
+        return request.disarm ? "Disarm" : "Finish Recording"
+    }
+    private var heading: String {
+        if let change = request.change { return change == .pause ? "Pause recording?" : "Resume recording?" }
+        if request.quitting { return request.disarm ? "Disarm and quit?" : "Finish recording and quit?" }
+        return request.disarm ? "Disarm recorder?" : "Finish recording?"
+    }
     private var explanation: String {
+        if request.change == .pause {
+            return "You’re watching Replay. Pausing the recording will leave out anything the tape plays until you resume. To pause only what you’re watching, use Pause beside the timeline."
+        }
+        if request.change == .resume {
+            return "Tape Shelf will add the live input to this recording. You can keep watching Replay."
+        }
+        if request.quitting && !request.disarm {
+            let state = paused ? "Recording is paused." : "Tape Shelf keeps recording while you decide."
+            return state + " If you quit, Tape Shelf saves and checks the recording first. Stop the tape player separately."
+        }
         if request.disarm { return "Disarming clears the lead-in from memory. Nothing has been saved yet." }
+        if screen.watchingReplay {
+            let state = paused ? "Recording is paused." : "Recording continues while you decide."
+            return state + " Finish Recording saves and checks the files. You can keep watching Replay from the same place. Stop the tape player separately."
+        }
         if paused { return "Recording is paused. Choose Finish Recording to check the saved parts and close the recording. Stop the player separately." }
         return "Tape Shelf keeps recording while this window is open. Choose Finish Recording to save and check the files. Stop the player separately."
     }
@@ -66,7 +97,7 @@ struct StopConfirmation: View {
         VStack(alignment:.leading,spacing:16) {
             HStack(spacing:11) {
                 if let p = screen.capture { LiveRecordLamp(progress:p) }
-                Text(request.disarm ? "Disarm recorder?" : "Finish recording?")
+                Text(heading)
                     .font(Paper.title(21)).tapeHeading()
                 Spacer()
                 if let p = screen.capture, !request.disarm {
@@ -88,13 +119,14 @@ struct StopConfirmation: View {
                 Spacer()
                 Button(keepTitle) { screen.stopRequest = nil }
                     .buttonStyle(DeckButton(finish:.primary,compact:true))
-                    .keyboardShortcut(.cancelAction)
-                Button(request.disarm ? "Disarm" : "Finish Recording",role:.destructive) {
+                    .keyboardShortcut(.defaultAction)
+                Button(action,role:.destructive) {
                     screen.confirmStop(request)
                 }.buttonStyle(DeckButton(compact:true))
                     .disabled(screen.stopRequest != request)
             }.fixedSize(horizontal:false,vertical:true)
         }.padding(22).frame(width:446).background(Enamel.face)
             .foregroundStyle(Enamel.type).environment(\.colorScheme,.dark)
+            .onExitCommand { if screen.stopRequest == request { screen.stopRequest = nil } }
     }
 }

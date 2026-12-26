@@ -1,6 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
 import Darwin
+import Synchronization
+
+struct FrameLocation: Sendable {
+    let host: UInt64
+    let part, frame, time: Int
+    let damaged: Bool
+}
+
+// The USB thread never acquires a playback lock. A queue spike revokes
+// optional readers immediately, even before the next progress notification.
+final class RecordingPriority: Sendable {
+    private let pausedUntil = Atomic<UInt64>(0)
+    func protect() {
+        pausedUntil.store(DispatchTime.now().uptimeNanoseconds + 5_000_000_000,ordering:.relaxed)
+    }
+    var available: Bool { DispatchTime.now().uptimeNanoseconds >= pausedUntil.load(ordering:.relaxed) }
+}
+
+// A copy-on-write list of completed parts and the last complete packet of
+// the open part. These values travel on the existing progress callback.
+struct RecordedMedia: Sendable {
+    let id: UUID
+    let folder: URL
+    let sealed: [SegmentInfo]
+    let current: SegmentInfo?
+    let priority: RecordingPriority
+    let growing: Bool
+    var final = false
+    var lastVideoMS: Int?
+    var end: Int { max(sealed.last?.endMS ?? 0,current?.endMS ?? 0) }
+}
 
 struct CaptureProgress: Sendable {
     enum Phase: String, Sendable {
@@ -41,6 +72,7 @@ struct CaptureProgress: Sendable {
     // Read back and validate on the writer's I/O queue. The final UI
     // receipt does not synchronously reopen a possibly removable drive.
     var completedSession: ArchiveSession?
+    var recorded: RecordedMedia?
     var done: Bool { [.disarmed,.verified,.review,.failed].contains(phase) }
 }
 
@@ -166,11 +198,7 @@ final class CaptureWriter: @unchecked Sendable {
     private var blankEvent: Int?
     private var leadReadings = [CaptureReading]()
     private var lastFlag = [String:Int]()
-    private struct FrameLocation {
-        let host: UInt64
-        let part, frame, time: Int
-        let damaged: Bool
-    }
+    private let priority = RecordingPriority()
     private var recentFrames = [FrameLocation]()
     private var waitingMarks = [UInt64:[Int]]()
 
@@ -397,10 +425,19 @@ final class CaptureWriter: @unchecked Sendable {
         return true
     }
 
-    // Only callback data from the active driver or a declared test source enters here.
+    // A monitor may share an immutable packet only after it has a place in
+    // the writer queue. Leave three quarters of that queue for disk stalls.
+    enum Admission {
+        case idle, accepted(IncomingBlock), busy
+    }
+
     func receive(video: Bool, time: UInt64, bytes: UnsafeRawPointer, length: Int, intact: Bool) {
+        _ = admit(video:video,time:time,bytes:bytes,length:length,intact:intact)
+    }
+
+    func admit(video: Bool, time: UInt64, bytes: UnsafeRawPointer, length: Int, intact: Bool) -> Admission {
         lock.withLock {
-            guard accepting || (waiting && options.leadInMS > 0), !closing, !suspended, length > 0 else { return }
+            guard accepting || (waiting && options.leadInMS > 0), !closing, !suspended, length > 0 else { return .idle }
             let rolling = waiting
             guard length <= options.memoryLimit - queued else {
                 accepting = false
@@ -410,7 +447,8 @@ final class CaptureWriter: @unchecked Sendable {
                     if rolling { disarmed(); return }
                     end("The capture queue filled. Recording stopped before further loss. Check the disk speed.")
                 }
-                return
+                priority.protect()
+                return .busy
             }
             queued += length
             let packet = IncomingBlock(video:video,hostNS:time,payload:Data(bytes:bytes,count:length),intact:intact)
@@ -422,12 +460,15 @@ final class CaptureWriter: @unchecked Sendable {
                 if options.simulatedDelayUS > 0 { usleep(options.simulatedDelayUS) }
                 do { try accept(packet) } catch { abort(error) }
             }
+            if queued >= options.memoryLimit/4 { priority.protect(); return .busy }
+            return .accepted(packet)
         }
     }
 
-    @discardableResult func finish(reason: String? = nil, note: String? = nil) -> Bool {
+    @discardableResult func finish(reason: String? = nil, note: String? = nil, disarmOnly: Bool = false) -> Bool {
         lock.withLock {
-            guard began && !closing else { return false }
+            // A trigger can run before its UI update reaches the main queue.
+            guard began && !closing && (!disarmOnly || waiting) else { return false }
             accepting = false
             waiting = false
             closing = true
@@ -457,11 +498,22 @@ final class CaptureWriter: @unchecked Sendable {
         }
     }
 
-    func mark(host: UInt64? = nil, stale: Bool = false) {
+    func mark(host: UInt64? = nil, stale: Bool = false, replay: (UUID,FrameLocation)? = nil) {
         lock.withLock {
-            guard accepting && !closing else { return }
+            // A paused take can still receive a mark for a recorded
+            // picture. Never attach a live mark while input is suspended.
+            guard !closing, accepting || (suspended && replay != nil) else { return }
             io.async { [self] in
                 guard !ending, let folder = paths else { return }
+                // A replay mark already has an exact journal row. It can
+                // predate the small live preview history by several hours.
+                if let (id,location) = replay {
+                    guard session.id == id, location.part > 0, location.frame > 0,
+                          location.time >= 0, location.time <= latestMS else { return }
+                    let part = location.part <= session.segments.count ? session.segments[location.part-1] : current?.part
+                    guard let part, part.id == location.part, location.frame <= part.videoFrames else { return }
+                }
+                let host = replay?.1.host ?? host
                 let name = "Moment " + String(session.moments.count+1)
                 let i = session.moments.count
                 session.moments.append(ArchiveMark(atMS:latestMS,name:name,hostNS:host,uncertain:stale))
@@ -471,7 +523,8 @@ final class CaptureWriter: @unchecked Sendable {
                     row.estimated = true
                     row.uncertain = stale
                 }
-                if let host {
+                if let (_,frame) = replay { resolve(i,to:frame) }
+                else if let host {
                     if let frame = recentFrames.last(where:{ $0.host == host }) {
                         resolve(i,to:frame)
                     } else if timeline.containsFrame(host:host) {
@@ -717,6 +770,14 @@ final class CaptureWriter: @unchecked Sendable {
         progress.checked = session.segments.filter(\.verified).count
         progress.verifiedMS = session.verifiedMS
         progress.pendingMS = session.segments.reduce(0) { $0 + ($1.verified ? 0 : $1.duration) } + (current?.part.duration ?? 0)
+        if let folder = progress.folder, progress.video > 0 {
+            if progress.pendingMS > max(30_000,options.segmentMS*2) || failedIO || mediaFailure != nil {
+                priority.protect()
+            }
+            progress.recorded = RecordedMedia(id:session.id,folder:folder,sealed:session.segments,
+                current:current?.written,priority:priority,growing:progress.phase == .writing,
+                final:progress.done || progress.phase == .finishing,lastVideoMS:recentFrames.last?.time)
+        }
         progress.moments = session.moments.count
         progress.uncertainMark = session.moments.last?.uncertain == true
         progress.warning = session.failure ?? mediaFailure ?? progress.logWarning ?? progress.warning

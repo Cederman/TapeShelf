@@ -85,7 +85,7 @@ import AppKit
         let closeUp = scene.frame(width:1536,height:1024).offset(x:-244,y:80)
         try InterfaceTests.render(closeUp,as:"tv-detail",width:500,height:382)
         job.update(.checkSource,39,80,"Checking part 40 of 77",lossless:true)
-        let narrow = ReviewRoom(model:model,clip:model.take!,message:nil,height:264,job:job) {}
+        let narrow = ReviewRoom(model:model,clip:model.take!,message:nil,height:264,job:job)
         try InterfaceTests.render(ExportMeter(value:job.progress).padding().background(Paper.recess),
                                   as:"mkv-meter",width:590,height:85)
         try InterfaceTests.render(ExportMeter(value:job.progress).padding().background(Paper.recess),
@@ -94,7 +94,7 @@ import AppKit
         job.update(.validate,56,80,"Checking sound",lossless:true)
         print("PASS separate red, gold and mint fills on the illustrated TV through all three export passes.")
         for (tag,w,h) in [("tall",360.0,575.0),("high",360,202),("standard",539,422)] {
-            let room = ReviewRoom(model:model,clip:model.take!,message:nil,height:h,job:job) {}
+            let room = ReviewRoom(model:model,clip:model.take!,message:nil,height:h,job:job)
             try InterfaceTests.render(room,as:"tv-caption-"+tag,width:w,height:h,enhanced:tag=="high")
         }
         job.update(.decode,61_200,87_400,"Picture & sound")
@@ -117,7 +117,7 @@ import AppKit
             desk.film = film
             desk.activity = activity
             desk.chapterID = chapter
-            model.player.load(clip:clip.id,copy:nil,duration:clip.duration,session:nil)
+            model.player.load(clip:clip.id,folder:nil,duration:clip.duration,session:nil)
             model.player.seek(position)
         }
         func pair(_ name: String) throws {
@@ -158,7 +158,7 @@ import AppKit
             $0.lastExport = nil
         }
         desk.film = many.chapters.enumerated().map { i,c in TapeThumbnail(atMS:c.atMS+480,rgb:film[(i*18)%film.count].rgb) }
-        model.player.load(clip:clip.id,copy:nil,duration:duration,session:nil)
+        model.player.load(clip:clip.id,folder:nil,duration:duration,session:nil)
         let rows = desk.chapters(model.take!.edits)
         precondition(rows.count == 539)
         desk.chapterID = rows.first!.id

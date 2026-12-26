@@ -42,7 +42,7 @@ final class ProgressWatch: @unchecked Sendable {
     }
 }
 
-#if !PREVIEW_STRESS
+#if !PREVIEW_STRESS && !PREVIEW_TEST
 @main
 #endif
 enum Endurance {

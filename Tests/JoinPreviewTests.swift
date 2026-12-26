@@ -3,88 +3,148 @@ import AVFoundation
 import Foundation
 
 extension PreviewTests {
-    // The test player decodes both items locally. Simulate only the video
-    // route change, including Play before the card has finished encoding.
-    @MainActor static func archiveAirPlay(_ deck: FamilyPlayer, _ movie: AVPlayerItem, _ anchor: Int) throws {
-        let player = deck.player
-        precondition(!player.allowsExternalPlayback && player.isMuted)
-        func connectPaused() throws -> URL {
-            deck.externalPlaybackChanged(true)
-            precondition(deck.waitingForTVPlay && !deck.running && deck.tvMessage != nil)
-            wait {
-                player.currentItem !== movie && player.timeControlStatus == .playing &&
-                (player.currentItem?.presentationSize.width ?? 0) > 0
+    // Every 40 ms has a recognizable luma and a matching left-channel
+    // sample. Include separate gaps and force a join across original parts.
+    private static func masters(_ folder: URL) throws -> ArchiveSession {
+        let tools = try MediaTools.locate()
+        var session = ArchiveSession(profile:CaptureProfile())
+        let frames = (0..<32).map { i in
+            var image = Data(repeating:128,count:PALTransport.videoSize)
+            image.withUnsafeMutableBytes { region in
+                let pixels = region.bindMemory(to:UInt8.self)
+                for x in stride(from:1,to:pixels.count,by:2) { pixels[x] = UInt8(20+6*i) }
             }
-            guard let item = player.currentItem, let asset = item.asset as? AVURLAsset else {
-                throw ArchiveError("Missing AirPlay card.")
-            }
-            precondition(item.tracks.map { $0.assetTrack?.mediaType } == [.video])
-            precondition(item.presentationSize == CGSize(width:1920,height:1080))
-            precondition(deck.point == anchor && deck.live?.reviewAudio == false)
-            return asset.url
+            return image
         }
+        for start in [0,4000] {
+            let writer = try SegmentWriter(folder:folder,id:session.segments.count+1,start:start)
+            for ms in stride(from:start,to:start+4000,by:8) {
+                let value = ms/40%32
+                if ms%40 == 0 && ms != 2000 {
+                    let picture = IncomingBlock(video:true,hostNS:UInt64(ms+40)*1_000_000,payload:frames[value],intact:true)
+                    try writer.write(TimestampedBlock(source:picture,ms:ms))
+                }
+                if !(2480..<2520).contains(ms) {
+                    var pcm = Data(repeating:0,count:384*4)
+                    for i in stride(from:0,to:pcm.count,by:4) {
+                        pcm[i] = UInt8(value)
+                        pcm[i+2] = UInt8(value+64)
+                    }
+                    let audio = IncomingBlock(video:false,hostNS:UInt64(ms+8)*1_000_000,payload:pcm,intact:true)
+                    try writer.write(TimestampedBlock(source:audio,ms:ms))
+                }
+            }
+            let part = try tools.finalize(writer.finish(),folder:folder)
+            session.segments.append(part)
+            try FileManager.default.removeItem(at:SegmentPaths(folder,part).staging)
+        }
+        session.closed = Date()
+        try session.save(folder)
+        return session
+    }
 
-        let first = try connectPaused()
-        // Run through the end of the card without waiting for the full loop.
-        let card = player.currentItem!
+    private static func fieldChecks(_ folder: URL, _ session: ArchiveSession, _ joined: AuditionPlan) throws {
+        let reader = try MasterReader(folder:folder,session:session,check:{})
+        let samples = try MasterSamples()
+        for ranges in [[0..<8000],joined.ranges,[3987..<4051],[7999..<8000]] {
+            var elapsed = 0
+            try reader.fields(ranges,sound:true,check:{}) { field in
+                let source = field.sourceMS, index = source/40
+                if ranges == joined.ranges { precondition(source == joined.sourceMS(elapsed)) }
+                precondition(elapsed == field.timeMS && field.endMS > elapsed)
+                precondition(field.pixels.count == PALTransport.videoSize && field.sound.count == (field.endMS-elapsed)*192)
+                let y = field.pixels[field.pixels.startIndex+1]
+                precondition(y == UInt8(index == 50 ? 16 : 20+6*(index%32)))
+                for mode in ReviewOptions.Audio.allCases {
+                    let sample = try samples.make(field,audio:mode)
+                    guard let audio = sample.sound, let block = audio.dataBuffer else { throw ArchiveError("Missing PCM.") }
+                    precondition(sample.picture.presentationTimeStamp == audio.presentationTimeStamp)
+                    precondition(audio.numSamples == (field.endMS-elapsed)*48)
+                    var pair = [UInt8](repeating:0,count:4)
+                    precondition(CMBlockBufferCopyDataBytes(block,atOffset:0,dataLength:4,destination:&pair) == noErr)
+                    let left = index == 62 ? 0 : UInt8(index%32)
+                    precondition(pair == [left,0,index == 62 || mode == .mono ? left : left+64,0])
+                }
+                elapsed = field.endMS
+            }
+            precondition(elapsed == ranges.reduce(0) { $0 + $1.count })
+        }
+        print("PASS 50p fields and matching mono/stereo PCM, black or silence only on the missing track, partial ticks, part and cut boundaries.")
+    }
+
+    // Only the route change is simulated. AVPlayer decodes the title and
+    // the same HLS presentation the TV would request over the network.
+    @MainActor static func archiveAirPlay(_ deck: FamilyPlayer, _ anchor: Int, _ cut: ReviewedCut) throws {
+        func prepare() throws -> AVPlayer {
+            deck.prepareTV(on:.loopback)
+            wait { deck.tvReady || deck.tvIssue != nil }
+            guard let tv = deck.tv else { throw ArchiveError(deck.tvIssue ?? "No AirPlay player.") }
+            precondition(!tv.player.allowsExternalPlayback && tv.player.isMuted && !tv.streaming)
+            return tv.player
+        }
+        let player = try prepare()
+        deck.externalPlaybackChanged(true)
+        precondition(deck.waitingForTVPlay && !deck.running && deck.tvMessage != nil)
+        wait { player.timeControlStatus == .playing && (player.currentItem?.presentationSize.width ?? 0) > 0 }
+        guard let card = player.currentItem, let title = card.asset as? AVURLAsset else { throw ArchiveError("Missing title.") }
+        precondition(title.url.host == "127.0.0.1" && !title.url.isFileURL)
+        precondition(card.tracks.map { $0.assetTrack?.mediaType } == [.video])
+        precondition(card.presentationSize == CGSize(width:1920,height:1080))
+        precondition(deck.point == anchor && deck.live?.reviewAudio == false)
         player.seek(to:card.duration-CMTime(value:1,timescale:2),toleranceBefore:.zero,toleranceAfter:.zero)
         wait { card.currentTime().seconds > 2 }
         wait { card.currentTime().seconds < 2 && player.timeControlStatus == .playing }
         precondition(player.currentItem === card && deck.waitingForTVPlay && deck.point == anchor)
         deck.seek(2200)
-        guard case let (.recording(asset,ms),stamp)? = deck.still() else {
-            throw ArchiveError("Missing viewing copy while the TV waits for Play.")
-        }
-        precondition(asset === movie.asset && ms == 2200 && stamp == ms)
+        precondition(deck.still()?.1 == 2200 && deck.tv?.streaming == false)
         deck.toggle()
-        wait { deck.point >= 2300 && !deck.pendingSeek }
-        precondition(player.currentItem === movie && deck.point < 3000 && deck.running)
-        precondition(!deck.waitingForTVPlay && !FileManager.default.fileExists(atPath:first.path))
-        precondition(deck.live?.reviewAudio == true && player.isMuted)
+        wait { deck.point >= 2300 && !deck.pendingSeek || deck.tvIssue != nil }
+        guard let item = player.currentItem, let url = (item.asset as? AVURLAsset)?.url else {
+            throw ArchiveError(deck.tvIssue ?? "Missing AirPlay stream.")
+        }
+        precondition(url.host == "127.0.0.1" && url.pathExtension == "m3u8")
+        precondition(abs(item.duration.seconds-8) < 0.02 && deck.running && deck.onTV && deck.live?.reviewAudio == true)
+        precondition(!deck.waitingForTVPlay && title.url.path != url.path)
         deck.pause()
         deck.externalPlaybackChanged(true)
-        precondition(player.currentItem === movie && !deck.waitingForTVPlay)
-        // The local decoder can land on an earlier keyframe during handoff.
-        let paused = deck.point
-        player.seek(to:.zero)
-        wait { movie.currentTime() == .zero }
+        precondition(player.currentItem === item && !deck.waitingForTVPlay)
+        for t in [40,4780,3320,6120] { deck.seek(t) }
+        wait { !deck.pendingSeek }
+        precondition(abs(item.currentTime().seconds-6.12) < 0.002 && deck.still()?.1 == 6120)
+        deck.preview(cut:cut,skip:true)
+        wait { deck.point >= cut.endMS || !deck.auditioning }
+        precondition(deck.onTV && deck.auditioning && deck.point < deck.length && deck.tvIssue == nil)
+        deck.pause()
+        wait { !deck.pendingSeek }
+        precondition(deck.point == 6120 && deck.tv?.streaming == true)
         deck.externalPlaybackChanged(false)
         wait { !deck.pendingSeek }
-        precondition(abs(movie.currentTime().seconds * 1000 - Double(paused)) < 1)
+        precondition(player.currentItem == nil && deck.tv == nil && deck.master?.current?.stamp == 6120)
 
+        // Start on the Mac, then select the TV. No title should interrupt
+        // playback. Disconnecting hands the clock back to the original.
         deck.seek(anchor)
         wait { !deck.pendingSeek }
-        let second = try connectPaused()
-        deck.externalPlaybackChanged(false)
-        wait { !deck.pendingSeek }
-        precondition(!deck.running && deck.tvMessage == nil && player.currentItem === movie)
-        precondition(!FileManager.default.fileExists(atPath:second.path))
-        precondition(abs(movie.currentTime().seconds * 1000 - Double(anchor)) < 1)
-
+        let next = try prepare()
         deck.play()
         deck.externalPlaybackChanged(true)
-        wait { deck.point > anchor }
-        precondition(!deck.waitingForTVPlay && player.currentItem === movie)
-        deck.pause()
+        wait { deck.point > anchor+200 || deck.tvIssue != nil }
+        precondition(deck.onTV && !deck.waitingForTVPlay && next.timeControlStatus == .playing)
+        let handoff = deck.point
         deck.externalPlaybackChanged(false)
+        wait { deck.point > handoff+150 && !deck.pendingSeek }
+        precondition(deck.running && !deck.onTV && next.currentItem == nil)
+        deck.pause()
         deck.seek(anchor)
         wait { !deck.pendingSeek }
+        _ = try prepare()
         deck.externalPlaybackChanged(true)
         deck.play()
-        wait { deck.point > anchor + 500 }
-        precondition(deck.running && !deck.waitingForTVPlay && player.currentItem === movie)
-        deck.pause()
-        deck.externalPlaybackChanged(false)
-        deck.seek(anchor)
+        deck.captureChanged(true)
+        precondition(deck.tv == nil && !deck.running && !deck.auditioning && deck.live?.reviewAudio == false)
+        deck.captureChanged(false)
         wait { !deck.pendingSeek }
-        // A failed card must leave the movie playable and the Mac cue visible.
-        _ = try connectPaused()
-        NotificationCenter.default.post(name:AVPlayerItem.failedToPlayToEndTimeNotification,object:player.currentItem)
-        wait { player.currentItem === movie }
-        precondition(deck.available && deck.waitingForTVPlay && deck.message == nil)
-        deck.externalPlaybackChanged(false)
-        wait { !deck.pendingSeek }
-        print("PASS silent AirPlay card, movie position, still, Play during connection, playing first, pause and disconnect.")
+        print("PASS in-memory Archive AirPlay on loopback, title, seek, preview join, both playback orders, pause, disconnect and capture priority.")
     }
 
     @MainActor static func joinChecks() throws {
@@ -106,130 +166,82 @@ extension PreviewTests {
         precondition(AuditionPlan(length:length,at:Int.max) == nil)
         print("PASS preview clock, joins, leading and trailing edits, partial last frame, invalid ranges.")
 
-        // Self-contained silent 50p copy. No display, device, route or archive.
         let root = URL(fileURLWithPath:".build",isDirectory:true)
             .appendingPathComponent("join-fixture-"+UUID().uuidString,isDirectory:true)
         try LocalStore.directory(root)
         defer { try? FileManager.default.removeItem(at:root) }
-        let copy = root.appendingPathComponent("Silent.mp4")
-        let tools = try MediaTools.locate()
-        _ = try tools.text(tools.ffmpeg,MediaTools.base+[
-            "-f","lavfi","-i","testsrc2=size=160x120:rate=50:duration=8",
-            "-f","lavfi","-i","anullsrc=r=48000:cl=mono","-t","8",
-            "-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p","-c:a","aac",copy.path
-        ])
-        var session = ArchiveSession(profile:CaptureProfile())
-        session.closed = Date()
-        var part = SegmentInfo(id:1,startMS:0,endMS:length)
-        part.verified = true
-        part.masterSHA256 = String(repeating:"0",count:64)
-        session.segments = [part]
-        var log = ReviewLog(session:session.id,sourceTitle:session.title,masters:[part.masterSHA256!],
-            audio:ReviewOptions.Audio.mono.rawValue,gaps:ReviewOptions.Gaps.maintain.rawValue,originMS:0)
-        log.frames = length/20
-        log.spans = [ReviewSpan(sourceStart:0,sourceEnd:length,movieStart:0,movieEnd:length,
-                                black:false,missingSound:false,removed:false)]
-        log.mp4SHA256 = try LocalStore.hash(copy)
-        let sidecar = copy.deletingPathExtension().appendingPathExtension("json")
-        try LocalStore.json(log,at:sidecar)
-        precondition(CatalogStore.playbackLog(copy,for:session) != nil)
+        let session = try masters(root)
+        let before = try FileManager.default.subpathsOfDirectory(atPath:root.path).sorted()
+        try fieldChecks(root,session,joined)
         let screen = Screen(), subject = FamilyPlayer()
         defer { subject.clear() }
         subject.live = screen
         subject.muted = true
-        subject.player.allowsExternalPlayback = false
-        subject.load(clip:session.id,copy:copy,duration:length,session:session)
+        subject.load(clip:session.id,folder:root,duration:length,session:session)
         subject.preview(cut:cut,skip:true)
-        precondition(subject.checkingCopy && !subject.auditioning)
+        precondition(!subject.available && !subject.auditioning)
         subject.seek(anchor)
         wait { subject.available || subject.message != nil }
-        guard let original = subject.player.currentItem, subject.available else {
-            throw ArchiveError(subject.message ?? "Missing verified item.")
-        }
-        let clock = {
-            let time = original.currentTime().seconds
-            return time.isFinite ? Int((time*1000).rounded()) : -1
-        }
-        wait { clock() == anchor }
-        try archiveAirPlay(subject,original,anchor)
+        guard subject.available else { throw ArchiveError(subject.message ?? "Original unavailable.") }
+        precondition(subject.master?.current?.stamp == anchor && subject.tv == nil)
         subject.preview(cut:ReviewedCut(startMS:0,endMS:length,reason:"All"),skip:true)
         subject.preview(cut:ReviewedCut(startMS:1,endMS:length,reason:"Off grid"),skip:true)
-        subject.previewChange(atMS:Int.min)
-        precondition(subject.player.currentItem === original && !subject.auditioning)
-
-        // Supersede a load before its asynchronous track reads can complete.
-        subject.previewChange(atMS:0)
-        precondition(subject.auditioning)
-        subject.toggle()
-        precondition(!subject.auditioning && !subject.running && !screen.reviewAudio)
+        subject.previewChapter(atMS:Int.min)
+        precondition(!subject.auditioning)
         subject.preview(cut:cut,skip:false)
-        wait { subject.running || !subject.auditioning }
-        guard subject.running else { throw ArchiveError(subject.auditionIssue ?? "Original preview failed.") }
-        precondition(subject.player.currentItem?.asset is AVComposition && subject.player.isMuted)
-        precondition(subject.length == length && subject.available && screen.reviewAudio)
         wait { subject.point >= 1000 && subject.point < cut.startMS || !subject.auditioning }
-        precondition(subject.auditioning)
-        // Switch from playing A to B via a second request in flight.
-        subject.previewChange(atMS:length)
+        precondition(subject.running && subject.auditioning && screen.reviewAudio && subject.master?.muted == true)
         subject.preview(cut:cut,skip:true)
-        wait { subject.running || !subject.auditioning }
-        guard subject.running else { throw ArchiveError(subject.auditionIssue ?? "Cut preview failed.") }
-        precondition(subject.player.currentItem !== original && subject.player.isMuted)
-        // Check both tracks, including any codec priming. The join must be
-        // contiguous and remove the same source interval for picture and sound.
-        guard let composition = subject.player.currentItem?.asset as? AVComposition else {
-            throw ArchiveError("Missing joined preview.")
-        }
-        precondition(composition.tracks.map(\.mediaType) == [.video,.audio])
-        for track in composition.tracks {
-            let parts = track.segments.filter { !$0.isEmpty }.map(\.timeMapping)
-            precondition(parts.count == 2)
-            precondition(parts[0].target.start == .zero && parts[0].target.end == parts[1].target.start)
-            precondition(abs(parts[1].target.start.seconds-2.4) < 0.001)
-            precondition(abs(parts[1].target.end.seconds-4.8) < 0.001)
-            precondition(abs((parts[1].source.start-parts[0].source.end).seconds-2.4) < 0.001)
-        }
-        wait { subject.point >= 1500 && subject.point < cut.startMS || !subject.auditioning }
-        precondition(subject.auditioning)
         wait { subject.point >= cut.startMS || !subject.auditioning }
-        precondition(subject.auditioning && subject.point >= cut.endMS)
-        guard case let (.recording(asset,ms),stamp)? = subject.still() else { fatalError("Missing original frame") }
-        precondition(asset === original.asset && ms == stamp && ms >= cut.endMS && ms < length)
-        wait { !subject.auditioning }
-        precondition(subject.player.currentItem === original && !subject.running && !screen.reviewAudio)
-        precondition(subject.point == anchor && subject.player.isMuted && subject.auditionIssue == nil)
-        wait { clock() == anchor }
-
+        precondition(subject.auditioning && subject.point >= cut.endMS && (subject.still()?.1 ?? 0) >= cut.endMS)
+        wait { !subject.auditioning && !subject.pendingSeek }
+        precondition(subject.point == anchor && !subject.running && !screen.reviewAudio)
+        precondition(subject.master?.current?.stamp == anchor && subject.auditionIssue == nil)
         subject.preview(cut:ReviewedCut(startMS:0,endMS:6400,reason:"Head"),skip:true)
-        wait { subject.running || !subject.auditioning }
-        precondition(subject.running && subject.point >= 6400 && screen.reviewAudio)
+        precondition(subject.running && subject.point == 6400 && screen.reviewAudio)
         subject.pause()
-        precondition(subject.player.currentItem === original && !subject.running && subject.point == anchor)
+        precondition(!subject.running && subject.point == anchor)
         subject.preview(cut:ReviewedCut(startMS:440,endMS:length,reason:"Tail"),skip:true)
-        wait { subject.running || !subject.auditioning }
         precondition(subject.running && subject.point < 440)
         subject.seek(2440)
-        wait { clock() == 2440 }
+        wait { !subject.pendingSeek }
         precondition(!subject.auditioning && !subject.running && subject.point == 2440 && !screen.reviewAudio)
-        subject.previewChange(atMS:5000)
-        wait { subject.running || !subject.auditioning }
-        precondition(subject.running && subject.point >= 2600)
+        subject.previewChapter(atMS:anchor)
+        wait { subject.point > anchor-2200 || !subject.auditioning }
+        precondition(subject.auditioning && subject.running)
         subject.toggle()
-        precondition(!subject.auditioning && subject.player.currentItem === original && subject.point == 2440)
+        wait { !subject.pendingSeek }
+        precondition(subject.point == anchor && subject.master?.current?.stamp == anchor)
+        try archiveAirPlay(subject,anchor,cut)
+        subject.seek(length-101)
         subject.play()
-        precondition(subject.running && screen.reviewAudio)
+        wait { !subject.running }
+        precondition(subject.point == length && !screen.reviewAudio && subject.still()?.1 == length-20)
+        subject.play()
+        wait { subject.point > 100 && subject.point < 1000 }
         subject.preview(cut:cut,skip:true)
         subject.clear()
-        precondition(subject.player.currentItem == nil && !subject.running && !subject.auditioning)
+        precondition(subject.master == nil && subject.tv == nil && !subject.running && !subject.auditioning)
         precondition(!screen.reviewAudio && !subject.available && subject.point == 0)
-        // A bad new sidecar must never start the old pending preview.
-        log.mp4SHA256 = String(repeating:"0",count:64)
-        try LocalStore.json(log,at:sidecar)
-        subject.load(clip:session.id,copy:copy,duration:length,session:session)
-        wait { !subject.checkingCopy }
-        subject.previewChange(atMS:1000)
-        precondition(!subject.available && subject.message != nil && subject.player.currentItem == nil)
-        precondition(!subject.running && !subject.auditioning && !screen.reviewAudio)
-        print("PASS silent A/B edits, source-clock stills, chapter preview, cancellation, restore, ownership and verification.")
+        let after = try FileManager.default.subpathsOfDirectory(atPath:root.path).sorted()
+        precondition(before == after && after.allSatisfy { !$0.hasSuffix(".mp4") })
+
+        // A replaced part with the same length must invalidate the cached
+        // check. An untouched part remains playable without scanning ahead.
+        subject.load(clip:session.id,folder:root,duration:length,session:session)
+        wait { subject.available }
+        subject.seek(6200)
+        wait { !subject.pendingSeek }
+        let path = SegmentPaths(root,session.segments[1]).master
+        var bytes = try Data(contentsOf:path)
+        bytes[bytes.endIndex-1] ^= 1
+        try LocalStore.save(bytes,to:path)
+        subject.seek(400)
+        wait { !subject.pendingSeek }
+        precondition(subject.available && subject.master?.current?.stamp == 400)
+        subject.seek(6200)
+        wait { !subject.pendingSeek }
+        precondition(!subject.available && subject.message != nil && !subject.running && !screen.reviewAudio)
+        print("PASS original A/B edits, chapter restore, end/replay, cancellation, no extra files and changed-part rejection.")
     }
 }

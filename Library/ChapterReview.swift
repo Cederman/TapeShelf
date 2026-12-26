@@ -72,11 +72,11 @@ struct ChapterReview: View {
     private var single: Bool { compact || style.large }
 
     private func preview(_ row: ChapterChoice) {
-        guard desk.saveName(model), let session = model.ready?.session else { return }
+        guard desk.saveName(model), player.link == clip.id else { return }
         if player.auditioning && previewID == row.id { player.pause(); return }
         desk.chapterID = row.id
         previewID = row.id
-        player.previewChapter(atMS:row.atMS,clip:clip,session:session)
+        player.previewChapter(atMS:row.atMS)
     }
 
     @ViewBuilder private var scanControls: some View {
@@ -122,7 +122,7 @@ struct ChapterReview: View {
             Button { preview(row) } label: {
                 Label(playing ? "Stop" : "Preview",systemImage:playing ? "stop.fill" : "play.fill")
             }.buttonStyle(DeckButton(compact:true))
-                .disabled(desk.fixture || player.checkingCopy || (!playing && desk.findingScenes))
+                .disabled(!player.available || (!playing && (model.transferring || desk.findingScenes)))
                 .accessibilityLabel(playing ? "Stop preview" : "Preview " + row.title)
                 .help("Play a few seconds on both sides, then return to this chapter.")
             Spacer(minLength:0)

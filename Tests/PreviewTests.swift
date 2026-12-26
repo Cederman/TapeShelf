@@ -169,8 +169,16 @@ enum PreviewTests {
         send(0..<4)
         observe(true)
         precondition(screen.activeWriter?.armed == true && screen.capture?.folder == nil)
+        screen.requestQuit()
+        let stale = screen.stopRequest!
+        precondition(stale.quitting && stale.disarm)
+        // The writer accepts the trigger immediately. Its main-thread
+        // notification has not arrived when this stale button fires.
         observe(true)
+        screen.confirmStop(stale)
+        precondition(!screen.quitAfterCapture && screen.activeWriter?.recording == true)
         wait { screen.capture?.phase == .writing }
+        print("PASS a stale Disarm and Quit could not stop a newly triggered recording.")
         send(4..<15)
         for _ in 1...45 { observe(false) }
         precondition(screen.endRemaining == nil && screen.activeWriter?.recording == true)
@@ -313,6 +321,29 @@ enum PreviewTests {
         precondition(join?.time == 480)
         screen.returnToPreview()
         print("PASS manual pause prevents automatic resume. Simulated system sleep preserves a separately flagged gap, prevents quit until the recording verifies, and releases activity after close.")
+
+        var quits = 0
+        screen.quitWhenSaved = { quits += 1 }
+        screen.startCapture(options:WriteOptions(waitForPlayback:true),immediate:true)
+        wait { screen.capture?.phase == .armed }
+        screen.requestQuit()
+        screen.stopSheetVisible = true
+        screen.confirmStop(screen.stopRequest!)
+        wait { screen.capture == nil }
+        precondition(quits == 0 && screen.quitAfterCapture && screen.activity == nil)
+        screen.stopSheetVisible = false
+        screen.completeQuit()
+        screen.completeQuit()
+        wait { quits == 1 }
+        let noSpace = WriteOptions(space:{ _ in 0 })
+        screen.startCapture(options:noSpace,immediate:true)
+        screen.requestQuit()
+        screen.confirmStop(screen.stopRequest!)
+        wait { screen.capture?.done == true }
+        precondition(screen.capture?.phase == .failed && !screen.quitAfterCapture && screen.notice?.contains("Quit cancelled") == true)
+        precondition(quits == 1 && screen.activeWriter == nil && screen.activity == nil)
+        screen.quitWhenSaved = nil
+        print("PASS disarm waited for sheet dismissal. A failed recording cancelled the requested quit.")
     }
 
     static func inputChecks() {
@@ -475,7 +506,39 @@ enum PreviewTests {
         print("PASS live still freezes displayed frame, upright PNG 768×576 or 1024×576, no overwrite, stale and reconnect guards, full-screen capture controls and three export passes.")
     }
 
+    static func tapeEstimates() throws {
+        let suite = "TapeShelf.Length."+UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let screen = Screen(monitorDefaults:defaults)
+        precondition(screen.tapeLength == nil && screen.choice.options.maximumMS == nil)
+        for format in TapeLength.Format.allCases {
+            for length in format.lengths {
+                let sp = TapeLength(format:format,minutes:length)
+                var lp = sp
+                lp.lp = true
+                precondition(sp.valid && lp.valid && sp.duration == length*60_000)
+                precondition(lp.duration == (format == .dv ? sp.duration*3/2 : sp.duration*2))
+                precondition(lp.remaining(after:lp.duration-1) == "<1 min left")
+                precondition(lp.remaining(after:lp.duration+4000) == "Past estimate")
+                screen.tapeLength = lp
+                precondition(Screen(monitorDefaults:defaults).tapeLength == lp)
+            }
+        }
+        let custom = TapeLength(format:.custom,minutes:73)
+        precondition(custom.duration == 4380000 && TapeLength().duration == 10800000)
+        precondition(!TapeLength(format:.custom,minutes:Int.max).valid && !TapeLength(format:.dv,minutes:61).valid)
+        screen.tapeLength = custom
+        precondition(screen.choice.options.maximumMS == nil && !screen.hasCapture)
+        try render(TapeLengthMenu(screen:screen,selection:TapeLength()),as:"tape-length")
+        try render(TapeLengthMenu(screen:screen,selection:custom),as:"tape-custom")
+        screen.tapeLength = nil
+        precondition(Screen(monitorDefaults:defaults).tapeLength == nil)
+        print("PASS PAL and MiniDV SP/LP label times, custom lengths, remembered choice and no recording limit.")
+    }
+
     static func main() throws {
+        try tapeEstimates()
         var playback = ListeningClock()
         precondition(playback.add(host:100,sample:0) == nil)
         for i in 1...20 {

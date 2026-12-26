@@ -1,35 +1,34 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import SwiftUI
 import AppKit
+import Accelerate
 
-// Visual check only. Sample one field for a comb-free 25 Hz preview.
-// The USB monitor still receives complete interlaced frames.
+// Convert the top field on one worker. Advancing two UYVY rows at a
+// time leaves both captured fields and their original bytes untouched.
+private let viewfinderColor: vImage_YpCbCrToARGB? = {
+    var range = vImage_YpCbCrPixelRange(Yp_bias:16,CbCr_bias:128,YpRangeMax:235,CbCrRangeMax:240,
+                                        YpMax:255,YpMin:0,CbCrMax:255,CbCrMin:0)
+    var info = vImage_YpCbCrToARGB()
+    let status = vImageConvert_YpCbCrToARGB_GenerateConversion(kvImage_YpCbCrToARGBMatrix_ITU_R_601_4,
+        &range,&info,kvImage422CbYpCrYp8,kvImageARGB8888,vImage_Flags(kvImageNoFlags))
+    return status == kvImageNoError ? info : nil
+}()
+
 private func render(_ source: Data, width: Int, height: Int) -> CGImage? {
-    let rows = height / 2
-    let rgb = CGColorSpaceCreateDeviceRGB()
-    guard let context = CGContext(data: nil, width: width, height: rows, bitsPerComponent: 8,
-                                  bytesPerRow: width * 4, space: rgb,
-                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
-          let output = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-    source.withUnsafeBytes { bytes in
-        let input = bytes.bindMemory(to: UInt8.self)
-        for row in 0..<rows {
-            for col in stride(from: 0, to: width, by: 2) {
-                let i = (row * 2 * width + col) * 2
-                let u = Int(input[i]) - 128
-                let v = Int(input[i + 2]) - 128
-                for x in 0...1 {
-                    let y = 298 * (Int(input[i + 1 + x * 2]) - 16) + 128
-                    let p = (row * width + col + x) * 4
-                    output[p] = UInt8(clamping: (y + 409 * v) >> 8)
-                    output[p + 1] = UInt8(clamping: (y - 100 * u - 208 * v) >> 8)
-                    output[p + 2] = UInt8(clamping: (y + 516 * u) >> 8)
-                    output[p + 3] = 255
-                }
-            }
-        }
+    guard width > 0, width%2 == 0, height > 1, width <= source.count/height/2,
+          var info = viewfinderColor else { return nil }
+    let rows = height/2, stride = width*4
+    guard let context = CGContext(data:nil,width:width,height:rows,bitsPerComponent:8,
+                                  bytesPerRow:stride,space:CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue),
+          let output = context.data else { return nil }
+    let status = source.withUnsafeBytes { bytes in
+        var input = vImage_Buffer(data:UnsafeMutableRawPointer(mutating:bytes.baseAddress),
+            height:vImagePixelCount(rows),width:vImagePixelCount(width),rowBytes:stride)
+        var image = vImage_Buffer(data:output,height:input.height,width:input.width,rowBytes:stride)
+        return vImageConvert_422CbYpCrYp8ToARGB8888(&input,&image,&info,[1,2,3,0],255,vImage_Flags(kvImageDoNotTile))
     }
-    return context.makeImage()
+    return status == kvImageNoError ? context.makeImage() : nil
 }
 
 // Only this surface redraws at the incoming frame rate. The diagnostics,
@@ -60,6 +59,9 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     @MainActor lazy var stills = StillSaver()
     let airFeed = AirFeed()
     @MainActor lazy var air = LiveAirPlay(self)
+    @MainActor lazy var replay = ViewfinderReplay(self)
+    @Published var watchingReplay = false
+    @MainActor var replayMuted: Bool { monitorMuted || monitorAudio == nil }
     @Published private(set) var airExternal = false
     @Published var airPreparing = false
     @Published var airPanel = false
@@ -129,6 +131,9 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     @Published var soundError = false
     @Published var capture: CaptureProgress?
     @Published var stopRequest: StopRequest?
+    @MainActor var quitAfterCapture = false
+    @MainActor var stopSheetVisible = false
+    var quitWhenSaved: (@MainActor () -> Void)?
     @Published var storageReserveGB = StoragePreferences.savedGB {
         didSet { StoragePreferences.save(storageReserveGB) }
     }
@@ -151,6 +156,13 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     var nameOnShelf: (@MainActor (UUID,String) -> String?)?
     var startedIn: (@MainActor (URL) -> Void)?
     var beforeRecording: (@MainActor () -> Void)?
+    @Published var tapeLength: TapeLength? {
+        didSet {
+            if let tapeLength, tapeLength.valid, let value = try? JSONEncoder().encode(tapeLength) {
+                monitorDefaults?.set(value,forKey:TapeLength.preference)
+            } else { monitorDefaults?.removeObject(forKey:TapeLength.preference) }
+        }
+    }
     @Published var choice = RecordingChoice()
     @Published var endRemaining: Int?
     var gate = PlaybackGate()
@@ -261,6 +273,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         self.monitorAudio = monitorAudio
         self.monitorDefaults = monitorDefaults
         monitorMuted = monitorDefaults?.bool(forKey:Self.muteKey) ?? false
+        tapeLength = TapeLength.saved(in:monitorDefaults)
     }
     private(set) var listeningSpeed: Double?
     private(set) var recent: [MonitorSnapshot] = []
@@ -306,6 +319,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     }
     @MainActor func setAirExternal(_ active: Bool, restoreSound: Bool = true) {
         airExternal = active
+        if watchingReplay { replay.routeChanged() }
         if active || restoreSound { applyMonitorPreference() }
     }
     @MainActor private func applyMonitorPreference() {
@@ -446,6 +460,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
 
     private(set) var pictureHostNS: UInt64?
     @MainActor func markVisibleFrame() {
+        if watchingReplay { markReplayFrame(); return }
         activeWriter?.mark(host:pictureHostNS,stale:lastFrameAge != nil || picture == nil || state != .stable(.pal))
     }
 
@@ -591,12 +606,12 @@ struct MonitorView: View {
         let compact = size.height < 550 || size.width < 630
         return HStack(spacing:5) {
             VStack(alignment:.leading,spacing:4) {
-                Text("Viewfinder")
+                Text(screen.watchingReplay ? "Replay" : "Viewfinder")
                     .font(compact ? Paper.title(20) : style.pageTitle).tracking(-0.45)
                     .tapeHeading()
                 HStack(spacing:6) {
                     SignalMark(signal:screen.presentation)
-                    Text(heading).font(style.label.weight(.medium))
+                    Text(screen.watchingReplay ? "Live input · " + heading : heading).font(style.label.weight(.medium))
                         .lineLimit(1).truncationMode(.tail).contentTransition(reduced ? .identity : .opacity)
                         .help(heading).foregroundStyle(warning ? Enamel.gold : screen.presentation == .locked ? Enamel.mint : Enamel.muted)
                 }
@@ -629,11 +644,13 @@ struct MonitorView: View {
                 .padding(tight ? 4 : 7)
                 .background(.black,in:frame)
                 .overlay(frame.strokeBorder(LinearGradient(colors:[.black,.white.opacity(0.32)],startPoint:.top,endPoint:.bottom),lineWidth:1.2))
-                .overlay(SignalArrival(signal:screen.presentation,radius:tight ? 6 : 10,padding:tight ? 4 : 7,wide:screen.wide))
+                .overlay { if !screen.watchingReplay { SignalArrival(signal:screen.presentation,radius:tight ? 6 : 10,padding:tight ? 4 : 7,wide:screen.wide) } }
                 .shadow(color:.black.opacity(0.25),radius:3,y:-1)
                 .frame(minHeight:78,maxHeight:.infinity)
                 .accessibilityElement(children:.contain)
-            if screen.interruption == nil, !screen.routing, let sample = screen.snapshot {
+            if screen.showReplayBar && (screen.watchingReplay || size.height < 670) {
+                EmptyView()
+            } else if screen.interruption == nil, !screen.routing, let sample = screen.snapshot {
                 DeckTelemetry(screen:screen,sample:sample,compact:compact,showingRecent:$showingRecent)
                     .fixedSize(horizontal:false,vertical:true)
             } else {
@@ -643,6 +660,10 @@ struct MonitorView: View {
                       systemImage:screen.unsafeRetry ? "exclamationmark.triangle" : "cable.connector")
                     .font(style.label).foregroundStyle(screen.unsafeRetry ? Enamel.gold : Enamel.muted).lineLimit(2)
                     .frame(maxWidth:.infinity,minHeight:compact ? 32 : 46,alignment:.leading)
+            }
+            // Keep the timeline anchored when Live meters give way to Replay.
+            if screen.showReplayBar {
+                ReplayBar(screen:screen,replay:screen.replay).fixedSize(horizontal:false,vertical:true)
             }
         }
         .padding(.horizontal,Enamel.gutter).padding(.top,tight ? 10 : 18).padding(.bottom,tight ? 8 : 13)
@@ -797,7 +818,7 @@ struct MonitorView: View {
                     if screen.interruption == nil, let sample = screen.snapshot {
                         let extra = screen.notice != nil || screen.latestCopy != nil || screen.capture?.warning != nil || screen.visibleHint != nil || screen.endRemaining != nil
                         let crowded = geo.size.height < (screen.capture == nil ? (extra ? 545 : 482) : (extra ? 620 : 548))
-                        diagnostics(sample,floating:crowded)
+                        diagnostics(sample,floating:crowded || (screen.showReplayBar && geo.size.height < 804))
                         Divider()
                     }
                     CapturePanel(screen:screen).fixedSize(horizontal:false,vertical:true).layoutPriority(2)
@@ -814,36 +835,76 @@ struct MonitorView: View {
     }
 }
 
-// Quit is a one-way transition. Both the input worker and the catalog may
-// finish last. Even an already-idle shelf must reply on a later turn so
-// AppKit has received terminateLater. Never block the main thread on either.
+// A request during capture is cancelled immediately. Only a confirmed,
+// completed take can initiate a fresh quit. Save while the window and input
+// are still usable so the owner can correct a failed write and retry.
 @MainActor final class StudioQuit {
     private let pending = DispatchGroup()
     var afterDrain: (() -> Void)?
+    var saveFailed: ((String) -> Void)?
     private(set) var closing = false
     private var waitingForInput = false
 
-    func request(_ library: ShelfModel,inputActive: Bool,close: () -> Void) -> NSApplication.TerminateReply {
+    // terminateLater runs a nested AppKit loop. Start the new request
+    // outside DispatchQueue.main so save and USB callbacks can run there.
+    static func nextTurn(_ action: @escaping @MainActor () -> Void) {
+        Timer.scheduledTimer(withTimeInterval:0,repeats:false) { _ in
+            MainActor.assumeIsolated { action() }
+        }
+    }
+
+    func request(_ library: ShelfModel,inputActive: Bool,close: @escaping () -> Void) -> NSApplication.TerminateReply {
         if closing { return .terminateLater }
-        guard library.screen.mayQuit(), library.reviewDraft.desk.saveName(library) else { return .terminateCancel }
+        let screen = library.screen
+        if screen.hasCapture {
+            library.live()
+            screen.requestQuit()
+            return .terminateCancel
+        }
+        guard screen.mayQuit() else { return .terminateCancel }
+        guard library.reviewDraft.desk.saveName(library) else {
+            saveFailed?(library.reviewDraft.desk.issue ?? library.notice ?? "Finish the chapter name and try again.")
+            return .terminateCancel
+        }
+        library.player.pause()
+        if screen.watchingReplay {
+            screen.replay.pause()
+            screen.air.holdReplay()
+        }
         closing = true
-        library.screen.backgroundWork = "Closing Tape Shelf…"
+        screen.backgroundWork = "Closing Tape Shelf…"
         if inputActive { waitingForInput = true; pending.enter() }
-        close()
-        pending.enter()
-        library.finishForQuit { [pending] in pending.leave() }
-        pending.notify(queue:.main) {
-            // A transfer can still register its last folder while the input
-            // worker drains. Snapshot it too if it started after our save.
-            let finish = { [self] in
-                afterDrain?()
-                afterDrain = nil
-                NSApp.reply(toApplicationShouldTerminate:true)
+        library.finishForQuit { [self] in
+            // Even an empty shelf must reply after AppKit has received
+            // terminateLater. Never block the main thread on disk or USB.
+            DispatchQueue.main.async { [self] in
+                guard saved(library) else { return }
+                close()
+                pending.notify(queue:.main) { [self] in
+                    // A final folder can arrive as the USB worker drains.
+                    let finish = { [self] in
+                        guard saved(library) else { return }
+                        afterDrain?()
+                        afterDrain = nil
+                        NSApp.reply(toApplicationShouldTerminate:true)
+                    }
+                    if !library.archiveSaved { library.finishForQuit(finish) }
+                    else { finish() }
+                }
             }
-            if library.busy { library.finishForQuit(finish) }
-            else { finish() }
         }
         return .terminateLater
+    }
+
+    private func saved(_ library: ShelfModel) -> Bool {
+        guard let error = library.quitSaveError else { return true }
+        inputClosed()
+        closing = false
+        afterDrain = nil
+        library.screen.backgroundWork = nil
+        NSApp.reply(toApplicationShouldTerminate:false)
+        saveFailed?(error)
+        return false
     }
 
     func inputClosed() {
@@ -932,12 +993,20 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        studio.restoreLayout(from:.standard)
         library.live = { [weak self] in self?.showViewfinder() }
         screen.showShelf = { [weak self] folder in self?.openShelf(folder) }
         screen.showGuide = { [weak self] in self?.showTapeGuide() }
         screen.shelfUpdate = { [weak self] folder,copy in self?.library.receive(folder,copy:copy) }
         screen.startedIn = { [weak self] folder in self?.library.remember(folder) }
-        screen.beforeRecording = { [weak self] in self?.library.player.pause() }
+        screen.beforeRecording = { [weak self] in self?.library.player.captureChanged(true) }
+        screen.quitWhenSaved = { NSApp.terminate(nil) }
+        quit.saveFailed = { [weak self] reason in
+            DispatchQueue.main.async {
+                guard let self, let panel = self.window else { return }
+                self.showSaveFailure(reason,in:panel)
+            }
+        }
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1160,height:840)
         let size = NSSize(width:min(1140,frame.width-36),height:min(805,frame.height-54))
         let panel = NSWindow(contentRect:NSRect(origin:.zero,size:size),
@@ -980,7 +1049,9 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         fullItem = full
         let pin = windowMenu.addItem(withTitle:"Keep Tape Shelf in Front",action:#selector(togglePin(_:)),keyEquivalent:"")
         pin.target = self
-        windowMenu.addItem(withTitle:"Widescreen Preview (16∶9)",action:#selector(toggleWide(_:)),keyEquivalent:"").target = self
+        let wide = windowMenu.addItem(withTitle:"Widescreen Preview (16∶9)",action:#selector(toggleWide(_:)),keyEquivalent:"")
+        wide.target = self
+        wide.state = screen.wide ? .on : .off
         readingMenu.add(to:windowMenu)
         let windowItem = NSMenuItem(title:"Window",action:nil,keyEquivalent:"")
         windowItem.submenu = windowMenu
@@ -1067,7 +1138,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if sender === window { mode(true,changing:false) }
     }
     @objc private func toggleWide(_ sender: NSMenuItem) {
-        if screen.airPreparing {
+        if screen.airPreparing || library.player.tv != nil {
             screen.notice = "Stop AirPlay before changing the aspect ratio."
             return
         }
@@ -1093,6 +1164,9 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func sleeping(_ notification: Notification) {
         screen.air.stop(message:"AirPlay stopped when the Mac went to sleep.")
+        if screen.watchingReplay { screen.replay.pause() }
+        library.player.pause()
+        library.player.stopTV()
         screen.systemWillSleep()
     }
 
@@ -1150,24 +1224,53 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func showSaveFailure(_ reason: String, in panel: NSWindow) {
+        panel.deminiaturize(nil)
+        panel.makeKeyAndOrderFront(nil)
+        guard panel.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Tape Shelf couldn’t save your changes"
+        alert.informativeText = reason + " Your work is still open."
+        alert.addButton(withTitle:"Keep Editing")
+        alert.addButton(withTitle:"Try Again and Quit")
+        alert.beginSheetModal(for:panel) { response in
+            if response == .alertSecondButtonReturn { StudioQuit.nextTurn { NSApp.terminate(nil) } }
+        }
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if screen.fullScreen { togglePicture() }
-        else if screen.mayQuit(), library.reviewDraft.desk.saveName(library) {
+        else if screen.hasCapture {
+            showViewfinder()
+            screen.requestStop()
+        } else if screen.mayQuit(), library.reviewDraft.desk.saveName(library) {
             library.player.pause()
-            library.persist()
-            sender.miniaturize(nil)
+            library.player.stopTV()
+            if library.persist() { sender.miniaturize(nil) }
+            else if let reason = library.notice { showSaveFailure(reason,in:sender) }
         }
         return false
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // A sheet may own unsaved text, a mark, or an unconfirmed cut.
+        // Return to that sheet instead of dismissing the unfinished edit.
+        if !closing, let sheet = window?.attachedSheet {
+            window?.deminiaturize(nil)
+            sheet.makeKeyAndOrderFront(nil)
+            return .terminateCancel
+        }
         if !quit.closing {
             let eligible = updates.mayInstallOnQuit
-            quit.afterDrain = { [weak self] in self?.updates.finishQuit(eligible:eligible) }
+            quit.afterDrain = { [weak self] in
+                self?.studio.saveLayout(to:.standard)
+                self?.updates.finishQuit(eligible:eligible)
+            }
         }
-        return quit.request(library,inputActive:working) {
+        return quit.request(library,inputActive:working) { [self] in
             updates.closing()
             preparation?.cancel()
             screen.air.stop(restoreSound:false)
+            if screen.watchingReplay { screen.replay.leave(stopTV:true) }
             library.player.clear()
             if working { stopRequest.signal() }
         }

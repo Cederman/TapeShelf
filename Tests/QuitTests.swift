@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import AppKit
+import SwiftUI
 
 // Ask AppKit to terminate only this headless test executable. No window is
 // activated and no other process, device or personal shelf is contacted.
@@ -10,6 +11,11 @@ import AppKit
     private lazy var model = ShelfModel(screen:Screen(),store:db,movies:root.appendingPathComponent("Movies"))
     private let gate = DispatchSemaphore(value:0)
     private let mode = CommandLine.arguments.last!
+    private var recordingID: UUID?
+    private var recordingTest: Bool { mode == "recording" || mode == "recording-retry" || mode == "index-retry" }
+    private var keptRecording = false
+    private var saveLock: DiskLease?
+    private var failedWrites = 0
     private var released = false
     private var requests = 0
     private var restartDrained = false
@@ -19,8 +25,8 @@ import AppKit
 
     static func run(_ app: NSApplication) throws {
         let trial = QuitTests()
-        precondition(["idle","input-first","shelf-first","restart"].contains(trial.mode))
-        app.setActivationPolicy(trial.mode == "restart" ? .accessory : .prohibited)
+        precondition(["idle","input-first","shelf-first","restart","recording","recording-retry","index-retry","save-retry"].contains(trial.mode))
+        app.setActivationPolicy(trial.mode == "restart" || trial.mode == "recording" ? .accessory : .prohibited)
         app.delegate = trial
         setbuf(stdout,nil)
         try LocalStore.directory(trial.root)
@@ -29,6 +35,10 @@ import AppKit
             exit(2)
         }
         try LocalStore.directory(trial.model.movies)
+        if trial.mode == "index-retry" {
+            try LocalStore.directory(trial.db.directory)
+            try Data("unreadable index".utf8).write(to:trial.db.index)
+        }
         trial.model.boot()
         while trial.model.busy { RunLoop.main.run(until:Date().addingTimeInterval(0.002)) }
         ConnectionTests.showVideo(trial.model.screen)
@@ -70,7 +80,69 @@ import AppKit
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if mode == "restart" { testRestart(); return }
-        if mode != "idle" {
+        if recordingTest {
+            if mode != "recording" {
+                if mode == "recording-retry" {
+                    try! LocalStore.directory(db.directory)
+                    saveLock = try! DiskLease(db.directory)
+                }
+                quit.saveFailed = { [self] reason in
+                    failedWrites += 1
+                    precondition(failedWrites == 1 && requests == 0 && !quit.closing && !reason.isEmpty)
+                    precondition(!model.archiveSaved && recordingID != nil)
+                    if mode == "index-retry" {
+                        let bytes = try! Data(contentsOf:db.index)
+                        precondition(bytes == Data("unreadable index".utf8) && model.index.tapes.isEmpty)
+                        try! LocalStore.json(FamilyCatalog(),at:db.index)
+                    } else {
+                        precondition(model.index.tapes.first?.takes.first?.id == recordingID)
+                        saveLock = nil
+                    }
+                    StudioQuit.nextTurn { NSApp.terminate(nil) }
+                }
+            }
+            let screen = model.screen
+            screen.destination = model.movies
+            screen.shelfUpdate = { [weak self] folder,copy in self?.model.receive(folder,copy:copy) }
+            screen.quitWhenSaved = { [self] in
+                precondition(keptRecording && !screen.hasCapture && screen.activeWriter == nil && screen.activity == nil)
+                precondition(screen.archive?.finished == true && screen.capture?.video == 20)
+                precondition(!screen.stopSheetVisible && testWindow?.attachedSheet == nil)
+                recordingID = screen.archive!.id
+                NSApp.terminate(nil)
+            }
+            if mode == "recording" {
+                let studio = StudioState(library:model)
+                precondition(studio.select(.archive))
+                let panel = NSWindow(contentRect:NSRect(x:0,y:0,width:900,height:660),styleMask:[.titled],backing:.buffered,defer:false)
+                panel.alphaValue = 0
+                panel.contentView = NSHostingView(rootView:TapeStudio(state:studio))
+                panel.orderBack(nil)
+                testWindow = panel
+                model.live = { precondition(studio.select(.live)) }
+            }
+            screen.quickRecord()
+            quitDuringRecording()
+            return
+        }
+        if mode == "save-retry" {
+            InterfaceLab.populate(model,root:root)
+            model.select(model.index.tapes[0])
+            let desk = model.reviewDraft.desk
+            let chapter = ApprovedChapter(atMS:4000,title:"Original")
+            precondition(desk.edit(model) { try $0.approve(chapter) })
+            desk.pendingName = (chapter.id,"Last edit before Quit")
+            model.index.style = .list
+            try! LocalStore.directory(db.directory)
+            saveLock = try! DiskLease(db.directory)
+            quit.saveFailed = { [self] message in
+                failedWrites += 1
+                precondition(!message.isEmpty && failedWrites == 1 && requests == 0 && !quit.closing)
+                precondition(!model.archiveSaved && model.screen.canQuickRecord && model.index.tapes.count == 125)
+                saveLock = nil
+                StudioQuit.nextTurn { NSApp.terminate(nil) }
+            }
+        } else if mode != "idle" {
             FixtureShelf.populate(model,root:root)
             model.remember(root.appendingPathComponent("First")) { [gate] db,snapshot in
                 guard gate.wait(timeout:.now()+7) == .success else { throw ArchiveError("Catalog gate timed out.") }
@@ -85,12 +157,108 @@ import AppKit
         }
     }
 
+    private func quitDuringRecording() {
+        let screen = model.screen
+        guard screen.capture?.phase == .writing else {
+            precondition(screen.hasCapture,screen.capture?.warning ?? "Recorder stopped")
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.01) { [self] in quitDuringRecording() }
+            return
+        }
+        let picture = Data(repeating:100,count:PALTransport.videoSize)
+        let sound = Data(repeating:0,count:384*4)
+        func record(_ frames: Range<Int>) {
+            for i in frames {
+                let t = UInt64(1_000_000_000+i*40_000_000)
+                for j in 1...5 {
+                    sound.withUnsafeBytes { b in
+                        screen.archive(video:false,time:t+UInt64(j*8_000_000),bytes:b.baseAddress!,length:b.count,intact:true)
+                    }
+                }
+                picture.withUnsafeBytes { b in
+                    screen.archive(video:true,time:t+40_000_000,bytes:b.baseAddress!,length:b.count,intact:true)
+                }
+            }
+        }
+        record(0..<5)
+        NSApp.terminate(nil)
+        let first = screen.stopRequest!
+        if mode == "recording" {
+            // Let SwiftUI actually mount the sheet after navigating from
+            // Archive. Send Return directly to this test window only.
+            whenSheet(true) { [self] in
+                record(5..<10)
+                let sheet = testWindow!.attachedSheet!
+                let enter = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,
+                    windowNumber:sheet.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",
+                    isARepeat:false,keyCode:36)!
+                sheet.sendEvent(enter)
+                whenSheet(false) { [self] in
+                    precondition(screen.stopRequest == nil && screen.activeWriter?.recording == true)
+                    print("PASS Quit from Archive opened the recording sheet. Return kept the writer active.")
+                    keptRecording = true
+                    record(10..<15)
+                    withPausedReplay {
+                        NSApp.terminate(nil)
+                        self.whenSheet(true) {
+                            let second = screen.stopRequest!
+                            precondition(first != second && second.quitting)
+                            record(15..<20)
+                            screen.confirmStop(second)
+                        }
+                    }
+                }
+            }
+            return
+        }
+        record(5..<10)
+        NSApp.terminate(nil)
+        precondition(screen.stopRequest == first && first.quitting && !first.disarm)
+        screen.stopRequest = nil
+        keptRecording = true
+        record(10..<15)
+        NSApp.terminate(nil)
+        let second = screen.stopRequest!
+        screen.confirmStop(first)
+        precondition(first != second && screen.stopRequest == second && screen.activeWriter?.recording == true)
+        record(15..<20)
+        screen.confirmStop(second)
+        precondition(screen.hasCapture && screen.stopRequest == nil && requests == 0)
+    }
+
+    // The final recording can arrive on the shelf as Quit is saving it.
+    // Ask to quit again on an earlier frame while capture is still active.
+    private func withPausedReplay(_ perform: @escaping @MainActor () -> Void) {
+        let screen = model.screen
+        if !screen.watchingReplay, screen.canReplay, screen.replay.end > 200 {
+            screen.replay.toggle()
+            screen.replay.jump(to:160)
+        }
+        guard screen.replay.visible?.stamp == 160 else {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.02) { [self] in withPausedReplay(perform) }
+            return
+        }
+        precondition(!screen.replay.playing && screen.activeWriter?.recording == true)
+        perform()
+    }
+
+    private func whenSheet(_ visible: Bool, perform: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { [self] in
+            if model.screen.stopSheetVisible == visible && (testWindow?.attachedSheet != nil) == visible { perform() }
+            else { whenSheet(visible,perform:perform) }
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if mode == "restart" {
             precondition(testWindow?.attachedSheet == nil && updates.mayInstallOnQuit)
             updates.closing()
         }
-        let answer = quit.request(model,inputActive:mode == "input-first" || mode == "shelf-first") { requests += 1 }
+        let answer = quit.request(model,inputActive:mode == "input-first" || mode == "shelf-first") { self.requests += 1 }
+        if model.screen.hasCapture {
+            precondition(recordingTest && answer == .terminateCancel && !quit.closing && requests == 0)
+            precondition(model.screen.activeWriter?.recording == true && model.screen.activity != nil)
+            return answer
+        }
         precondition(answer == .terminateLater && quit.closing && !model.screen.canQuickRecord)
         precondition(quit.request(model,inputActive:true) { preconditionFailure() } == .terminateLater)
         if mode == "input-first" {
@@ -118,7 +286,19 @@ import AppKit
     }
     func applicationWillTerminate(_ notification: Notification) {
         precondition(requests == 1 && !model.busy && model.notice == nil)
-        if mode == "restart" {
+        if recordingTest {
+            precondition(failedWrites == (mode == "recording" ? 0 : 1))
+            let saved = try! db.load()
+            precondition(recordingID != nil && saved.tapes.first?.takes.first?.id == recordingID && model.archiveSaved)
+            if mode == "recording" {
+                precondition(saved.review?.clip == recordingID && saved.review?.time == 160)
+                print("PASS Finish and Quit kept the paused Replay position on the newly registered tape.")
+            }
+        } else if mode == "save-retry" {
+            let saved = try! db.load()
+            precondition(failedWrites == 1 && model.archiveSaved && saved == model.index && saved.style == .list)
+            precondition(saved.tapes.first?.takes.first?.edits.chapters.first?.title == "Last edit before Quit")
+        } else if mode == "restart" {
             let saved = try! db.load()
             precondition(restartDrained && saved == model.index && saved.tapes.count == 125)
         } else if mode != "idle" {

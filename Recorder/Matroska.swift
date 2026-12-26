@@ -26,7 +26,9 @@ enum PALTransport {
     }
     private static func number(_ id: Int, _ n: Int) -> Data { element(id, uint(n)) }
     private static func text(_ id: Int, _ str: String) -> Data { element(id, Data(str.utf8)) }
-    static let header: Data = {
+    static let header = header(progressive:false)
+    static let progressiveHeader = header(progressive:true)
+    private static func header(progressive: Bool) -> Data {
         var ebml = number(0x4286, 1) + number(0x42f7, 1) + number(0x42f2, 4)
         ebml += number(0x42f3, 8) + text(0x4282, "matroska") + number(0x4287, 4) + number(0x4285, 2)
         var file = element(0x1a45dfa3, ebml) + uint(0x18538067) + Data([1,255,255,255,255,255,255,255])
@@ -39,16 +41,16 @@ enum PALTransport {
             withUnsafeBytes(of: v.littleEndian) { bitmap.append(contentsOf: $0) }
         }
         var geometry = number(0xb0,720) + number(0xba,576) + number(0x54b0,768) + number(0x54ba,576)
-        geometry += number(0x9a,1) + number(0x9d,1)
+        geometry += progressive ? number(0x9a,2) : number(0x9a,1) + number(0x9d,1)
         var video = number(0xd7,1) + number(0x73c5,1) + number(0x83,1) + number(0x9c,0)
-        video += number(0x23e383,40_000_000) + text(0x86,"V_MS/VFW/FOURCC")
+        video += number(0x23e383,progressive ? 20_000_000 : 40_000_000) + text(0x86,"V_MS/VFW/FOURCC")
         video += element(0x63a2,bitmap) + element(0xe0,geometry)
         let pcm = element(0xb5,bytes(Double(audioRate).bitPattern,8)) + number(0x9f,2) + number(0x6264,16)
         var audio = number(0xd7,2) + number(0x73c5,2) + number(0x83,2) + number(0x9c,0)
         audio += text(0x86,"A_PCM/INT/LIT") + element(0xe1,pcm)
         file += element(0x1654ae6b,element(0xae,video) + element(0xae,audio))
         return file
-    }()
+    }
 
     // A Cluster followed by one SimpleBlock. The payload is written separately.
     // The cluster timestamp is the block PTS. Interleaving follows host arrival.

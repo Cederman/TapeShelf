@@ -119,7 +119,7 @@ final class Reports: @unchecked Sendable {
         guard let log = CatalogStore.playbackLog(full,for:session) else { fatalError("Missing complete playback map.") }
         precondition(log.frames == 14 && log.heldPictureMS == [40] && log.droppedPictureMS == [120])
         precondition(log.droppedVideo == 1 && log.silentSamples == 0 && log.blackFrames == 2)
-        let prior = try SavedMoment(name:"held",at:59,in:session,folder:folder,heldPicture:true)
+        let prior = try SavedMoment(name:"held",at:59,in:session,folder:folder)
         precondition(prior.part == 1 && prior.frame == 1 && !prior.uncertain)
         let later = try SavedMoment(name:"latest",at:124,in:session,folder:folder)
         precondition(later.part == 3 && later.frame == 1 && !later.uncertain)

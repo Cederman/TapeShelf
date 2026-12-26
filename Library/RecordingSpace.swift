@@ -162,7 +162,7 @@ struct SpaceReadout: View {
     private var summary: String {
         if progress.stoppedForSpace { return "Disk limit reached" }
         if progress.done || progress.phase == .finishing { return checked + " checked" }
-        return eta.map { "≈ " + $0 + " left" } ?? "Storage"
+        return eta.map { "Disk · ≈ " + $0 + " left" } ?? "Storage"
     }
     private var explanation: String {
         var lines = [checked + " in checked parts",measured]

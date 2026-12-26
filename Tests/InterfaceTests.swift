@@ -118,7 +118,7 @@ import SwiftUI
     // after each seek would miss a stale playhead subscription.
     static func cursor() throws {
         let player = FamilyPlayer(), desk = ReviewDesk()
-        player.load(clip:UUID(),copy:nil,duration:92_000,session:nil)
+        player.load(clip:UUID(),folder:nil,duration:92_000,session:nil)
         let bounds = NSRect(x:0,y:0,width:976,height:127)
         let window = NSWindow(contentRect:bounds,styleMask:.borderless,backing:.buffered,defer:false)
         window.isReleasedWhenClosed = false
@@ -430,6 +430,11 @@ import SwiftUI
     static func main() throws {
 
         let app = NSApplication.shared
+        if CommandLine.arguments.contains("--test-replay") {
+            do { try ReplayTests.run() }
+            catch { print("FAIL replay: \(error)"); exit(EXIT_FAILURE) }
+            return
+        }
         if CommandLine.arguments.contains("--test-quit") { try QuitTests.run(app); return }
         if CommandLine.arguments.contains("--navigation") || CommandLine.arguments.contains("--menu-fill") {
             // A missed timing threshold should fail the command without

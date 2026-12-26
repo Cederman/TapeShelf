@@ -2,11 +2,22 @@
 import SwiftUI
 import AppKit
 
+// A seek can finish while capture is paused or complete. Update this
+// button when the new field arrives independently of recorder progress.
+private struct ReplayStillButton: View {
+    let screen: Screen
+    @ObservedObject var replay: ViewfinderReplay
+    var body: some View {
+        StillButton(saver:screen.stills,enabled:replay.visible?.location != nil,capture:screen.takeStill)
+    }
+}
+
 struct PictureActions: View {
     @ObservedObject var screen: Screen
     var body: some View {
         HStack(spacing:5) {
-            StillButton(saver:screen.stills,enabled:screen.canTakeStill,capture:screen.takeStill)
+            if screen.watchingReplay { ReplayStillButton(screen:screen,replay:screen.replay) }
+            else { StillButton(saver:screen.stills,enabled:screen.canTakeStill,capture:screen.takeStill) }
             AirButton(screen:screen,air:screen.air)
             Button { screen.toggleFullScreen?() } label: {
                 Image(systemName:screen.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
@@ -30,7 +41,15 @@ struct ViewfinderSurface: View {
         let looking = inspect && signal.waitingForVideo
         ZStack {
             Color.black
-            if signal.waiting && !looking {
+            if screen.watchingReplay, let player = screen.replay.player, let progress = screen.capture {
+                MasterCanvas(output:player.layer)
+                    .aspectRatio(screen.wide ? 16/9 : 4/3,contentMode:.fit)
+                    .accessibilityLabel("Replay of the current recording")
+                VStack {
+                    HStack { ReplayBadge(replay:screen.replay,progress:progress); Spacer() }
+                    Spacer()
+                }
+            } else if signal.waiting && !looking {
                 WaitingScene(screen:screen,stage:signal,reconnect:reconnect) { inspect = true }
             } else {
                 LivePicture(frames:screen.frames,wide:screen.wide,stale:screen.lastFrameAge != nil)
@@ -39,9 +58,9 @@ struct ViewfinderSurface: View {
         }
         .onChange(of:signal) { _,input in if !input.waitingForVideo { inspect = false } }
         .contentShape(Rectangle())
-        .onTapGesture(count:2) { if !signal.waitingForDevice && signal != .restart { screen.toggleFullScreen?() } }
+        .onTapGesture(count:2) { if screen.watchingReplay || (!signal.waitingForDevice && signal != .restart) { screen.toggleFullScreen?() } }
         .overlay(alignment:.topLeading) {
-            if looking {
+            if looking && !screen.watchingReplay {
                 Button("Back to setup") { inspect = false }
                     .buttonStyle(DeckButton(compact:true)).padding(10)
             }
@@ -62,6 +81,7 @@ struct TheaterView: View {
     @FocusState private var insideControls: Bool
     @State private var lastMove = ProcessInfo.processInfo.systemUptime
     private var essential: Bool {
+        (screen.watchingReplay && screen.hasCapture) ||
         screen.interruption != nil || screen.lastFrameAge != nil || screen.endRemaining != nil ||
         screen.savingQuietView || screen.capture?.warning != nil || screen.capture?.phase == .interrupted ||
         screen.capture?.phase == .paused || screen.stopRequest != nil || screen.automaticFinish ||
@@ -77,7 +97,7 @@ struct TheaterView: View {
         ZStack(alignment:.bottom) {
             ViewfinderSurface(screen:screen,reconnect:reconnect)
                 .background(.black)
-                .overlay(SignalArrival(signal:screen.presentation,radius:4,padding:0,wide:screen.wide))
+                .overlay { if !screen.watchingReplay { SignalArrival(signal:screen.presentation,radius:4,padding:0,wide:screen.wide) } }
                 .onTapGesture { reveal() }
             VStack(spacing:9) {
                 HStack(spacing:12) {
@@ -105,6 +125,7 @@ struct TheaterView: View {
                     Text(hint.detail).font(.callout).frame(maxWidth:.infinity,alignment:.leading)
                 }
                 Divider()
+                if screen.showReplayBar { ReplayBar(screen:screen,replay:screen.replay) }
                 CapturePanel(screen:screen)
             }
             .padding(14).foregroundStyle(Sleeve.ink).environment(\.colorScheme,.dark)
@@ -139,7 +160,7 @@ struct TheaterView: View {
                                 .foregroundStyle(.white).background(.black.opacity(0.72),in:Capsule())
                         }.buttonStyle(.plain)
                     }
-                }.padding(14)
+                }.padding(14).padding(.top,screen.watchingReplay ? 40 : 0)
             }
         }
         .onContinuousHover { phase in if case .active = phase { reveal() } }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
-import Darwin
 import CoreGraphics
 
 struct TapeThumbnail: Sendable {
@@ -216,19 +215,8 @@ enum TapeScanner {
                                receive: (TapeThumbnail) -> Void) throws {
         try check()
         let path = SegmentPaths(folder, part).master
-        let changed = ArchiveError(part.stem + " has changed. Check the original recording.")
-        // Verify and decode through the same regular file descriptor. Never
-        // pass a user-controlled filename or URL to the decoder.
-        let fd = open(path.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { throw changed }
-        let source = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? source.close() }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { throw changed }
-        guard try LocalStore.hash(source, check: check) == part.masterSHA256 else { throw changed }
-        try check()
+        let input = try MasterInput(path,part:part,check:check)
         if let first = samples.first {
-            try source.seek(toOffset: 0)
             var args = MediaTools.base + ["-copyts", "-filter_threads", "1", "-threads:v", "4",
                                           "-c:v", "ffv1", "-max_pixels", "414720"]
             if seek && first.pts > 120 {
@@ -239,68 +227,13 @@ enum TapeScanner {
                      "-map", "0:v:0", "-vf", filter, "-fps_mode:v", "passthrough",
                      "-frames:v", String(samples.count), "-threads:v", "1", "-c:v", "rawvideo",
                      "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
-            try stream(tools.ffmpeg, args, source, samples, part.stem, check, receive)
-        }
-        var after = stat()
-        guard lstat(path.path, &after) == 0, after.st_dev == info.st_dev, after.st_ino == info.st_ino,
-              after.st_size == info.st_size, after.st_mtimespec.tv_sec == info.st_mtimespec.tv_sec,
-              after.st_mtimespec.tv_nsec == info.st_mtimespec.tv_nsec else { throw changed }
-    }
-
-    private static func stream(_ binary: URL, _ arguments: [String], _ source: FileHandle,
-                               _ samples: [Sample], _ stem: String, _ check: () throws -> Void,
-                               _ receive: (TapeThumbnail) -> Void) throws {
-        let child = Process(), pipe = Pipe()
-        let output = pipe.fileHandleForReading
-        child.executableURL = binary
-        child.arguments = arguments
-        child.standardInput = source
-        child.standardOutput = pipe
-        child.standardError = FileHandle.nullDevice
-        try child.run()
-        defer {
-            try? output.close()
-            if child.isRunning {
-                child.terminate()
-                let deadline = ProcessInfo.processInfo.systemUptime + 0.4
-                while child.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
-                    usleep(10_000)
-                }
-                if child.isRunning { kill(child.processIdentifier, SIGKILL) }
+            let decoder = try MasterDecoder(tools.ffmpeg,arguments:args,source:input.source,part:part)
+            for sample in samples {
+                let pixels = try decoder.read(160*120*3,check:check)
+                receive(TapeThumbnail(atMS:sample.ms,rgb:Array(pixels)))
             }
-            child.waitUntilExit()
+            try decoder.finish(check:check)
         }
-        let failure = ArchiveError("Couldn’t read the original pictures from " + stem + ".")
-        var poller = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
-        var pixels = [UInt8](repeating: 0, count: 160 * 120 * 3)
-        var filled = 0, received = 0
-        var lastData = ProcessInfo.processInfo.systemUptime
-        while true {
-            try check()
-            guard ProcessInfo.processInfo.systemUptime - lastData < 90 else { throw failure }
-            let ready = poll(&poller, 1, 50)
-            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
-            guard ready > 0 else { throw failure }
-            let n = pixels.withUnsafeMutableBytes { raw in
-                Darwin.read(poller.fd, raw.baseAddress!.advanced(by: filled), raw.count - filled)
-            }
-            if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
-            guard n >= 0 else { throw failure }
-            if n == 0 { break }
-            lastData = ProcessInfo.processInfo.systemUptime
-            filled += n
-            if filled == pixels.count {
-                guard received < samples.count else { throw failure }
-                receive(TapeThumbnail(atMS: samples[received].ms, rgb: pixels))
-                received += 1
-                filled = 0
-            }
-        }
-        while child.isRunning {
-            try check()
-            guard ProcessInfo.processInfo.systemUptime - lastData < 90 else { throw failure }
-            usleep(5_000)
-        }
-        guard child.terminationStatus == 0, filled == 0, received == samples.count else { throw failure }
+        try input.confirm()
     }
 }
