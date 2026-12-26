@@ -1009,8 +1009,9 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1160,height:840)
         let size = NSSize(width:min(1140,frame.width-36),height:min(805,frame.height-54))
-        let panel = NSWindow(contentRect:NSRect(origin:.zero,size:size),
-                             styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+        let panel = StudioWindow(contentRect:NSRect(origin:.zero,size:size),
+                                 styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+        panel.studio = studio
         panel.isReleasedWhenClosed = false
         panel.isRestorable = false
         panel.title = "Tape Shelf"
@@ -1038,7 +1039,8 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         menu.addItem(withTitle: "Quit Tape Shelf", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         NSApp.mainMenu = bar
-        let windowMenu = NSMenu(title:"Window")
+        let windowMenu = StudioMenu.windowMenu(in:bar,for:panel)
+        windowMenu.addItem(.separator())
         windowMenu.addItem(withTitle:"Show Viewfinder",action:#selector(showViewfinder),keyEquivalent:"1").target = self
         windowMenu.addItem(withTitle:"Archive",action:#selector(showArchive),keyEquivalent:"2").target = self
         windowMenu.addItem(withTitle:"Tape Guide",action:#selector(showTapeGuide),keyEquivalent:"3").target = self
@@ -1053,9 +1055,6 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         wide.target = self
         wide.state = screen.wide ? .on : .off
         readingMenu.add(to:windowMenu)
-        let windowItem = NSMenuItem(title:"Window",action:nil,keyEquivalent:"")
-        windowItem.submenu = windowMenu
-        bar.addItem(windowItem)
         let help = NSMenu(title:"Help")
         help.addItem(withTitle:"Tape Guide",action:#selector(showTapeGuide),keyEquivalent:"?").target = self
         let helpItem = NSMenuItem(title:"Help",action:nil,keyEquivalent:"")

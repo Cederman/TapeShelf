@@ -38,6 +38,7 @@ Look for **Interface Lab · Studio** in the window title. This separate test app
 | Input | Press ⌘1, then ⌘5, ⌘6 and ⌘7 in turn. | Look for **Waiting for USB**, **Ready for your tape** and finally **Stable PAL sync** above the test card. |
 | Mute | With a simulated picture and **Mute** showing, press ⇧⌘L, then ⌘5 and ⌘7. | **Listen · Mono** returns. Press ⇧⌘L again to resume listening. The lab stays silent. |
 | Focus | Visit Archive (⌘2), Guide (⌘3) and Viewfinder (⌘1). Use Tab and Shift-Tab to reach the input menu. Open it with Space and dismiss it with Escape. | Focus stays on the menu button. A gold outline follows keyboard focus. A click hides it unless VoiceOver is on. |
+| Minimize | Press ⌘M, then restore Interface Lab from the Dock. | The window minimizes and returns to the same page. |
 | Recording | From idle with a picture, press ⌘4, then ⌘8. Press ⌘4 twice more. | The lab simulates a recording, then shows **Recording paused**, **Verified** and **Preview only**. No movie is written. |
 
 The [lab](Tests/InterfaceLab.swift) keeps mute in memory for one session. `make test-interface` uses isolated preferences to check that a new session remembers mute. For repeatable screenshots follow [the comparison steps](CONTRIBUTING.md#show-the-same-scene-twice). A motion proof checks the picture area during a transition. It can’t verify a real display, audible output or a spoken accessibility announcement.

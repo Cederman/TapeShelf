@@ -46,6 +46,33 @@ import SwiftUI
         return sent
     }
 
+    private static func frameKeys(_ screen: Screen, in root: URL) throws {
+        let model = ShelfModel(screen:screen,store:CatalogStore(directory:root.appendingPathComponent("Keys")),movies:root)
+        let studio = StudioState(library:model)
+        let window = StudioWindow(contentRect:NSRect(x:0,y:0,width:900,height:700),
+                                  styleMask:[.titled],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.studio = studio
+        let host = NSHostingView(rootView:TapeStudio(state:studio,reconnect:{}))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.makeFirstResponder(host)
+        let replay = screen.replay
+        for (key,code,target) in [(NSEvent.SpecialKey.rightArrow,UInt16(124),480),(.leftArrow,123,440)] {
+            let characters = String(UnicodeScalar(key.rawValue)!)
+            let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[.function,.numericPad],
+                                         timestamp:0,windowNumber:window.windowNumber,context:nil,characters:characters,
+                                         charactersIgnoringModifiers:characters,isARepeat:false,keyCode:code)!
+            window.sendEvent(event)
+            try wait("step one Replay frame",screen,timeout:3) {
+                replay.visible?.stamp == target && !replay.playing
+            }
+        }
+        precondition(screen.activeWriter?.recording == true)
+        print("PASS Left and Right step one Replay frame while capture continues.")
+    }
+
     private static func capturePause(_ screen: Screen,_ pictures: [Data],_ library: ShelfModel,_ db: CatalogStore) throws {
         let replay = screen.replay, air = screen.air
         library.resumeReview()
@@ -215,6 +242,7 @@ import SwiftUI
         precondition(replay.watching && !replay.playing && replay.muted && replay.visible?.location != nil)
         replay.jump(to:440)
         try wait("seek while paused",screen) { replay.visible?.stamp == 440 && !air.replayPending }
+        try frameKeys(screen,in:root)
         guard let location = replay.visible?.location else { throw ArchiveError("Expected replay location.") }
         precondition(location.frame == 12 && location.part == 1 && screen.canTakeStill)
         let still = try replay.visible!.image(wide:false)

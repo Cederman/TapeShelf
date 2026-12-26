@@ -268,6 +268,10 @@ import SwiftUI
         let hide = app.item(withTitle:"Hide Tape Shelf")
         precondition(hide?.target === NSApp && hide?.action == #selector(NSApplication.hide(_:)) &&
                      hide?.keyEquivalent == "h" && hide?.keyEquivalentModifierMask == .command)
+        let window = NSWindow(contentRect:.zero,styleMask:[.titled,.miniaturizable],backing:.buffered,defer:false)
+        let minimize = StudioMenu.windowMenu(in:bar,for:window).item(withTitle:"Minimize")
+        precondition(minimize?.target === window && minimize?.action == #selector(NSWindow.performMiniaturize(_:)) &&
+                     minimize?.keyEquivalent == "m" && minimize?.keyEquivalentModifierMask == .command)
         let undo = bar.item(withTitle:"Edit")?.submenu?.item(withTitle:"Undo")
         precondition(undo?.target === commands && undo?.keyEquivalent == "z" && undo?.keyEquivalentModifierMask == .command)
         let tools = bar.item(withTitle:"Archive")!.submenu!.items

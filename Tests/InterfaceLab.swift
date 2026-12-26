@@ -47,6 +47,7 @@ import SwiftUI
         main.addItem(withTitle:"Simulate interrupted input",action:#selector(interrupt),keyEquivalent:"8").target = self
         readingMenu.add(to:main)
         studioMenu.install(in:menu,application:main,name:"Interface Lab")
+        _ = StudioMenu.windowMenu(in:menu,for:window)
         main.addItem(withTitle:"Quit Interface Lab",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         NSApp.mainMenu = menu
         monitor()
@@ -54,8 +55,9 @@ import SwiftUI
     }
 
     private func add<V: View>(_ rootView: V, _ title: String, _ width: CGFloat, _ height: CGFloat) {
-        let w = NSWindow(contentRect:NSRect(x:0,y:0,width:width,height:height),
-                       styleMask:[.titled,.resizable,.closable],backing:.buffered,defer:false)
+        let w = StudioWindow(contentRect:NSRect(x:0,y:0,width:width,height:height),
+                           styleMask:[.titled,.resizable,.closable,.miniaturizable],backing:.buffered,defer:false)
+        w.studio = studio
         w.title = "Interface Lab · " + title
         w.isReleasedWhenClosed = false
         w.isRestorable = false

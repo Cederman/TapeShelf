@@ -185,6 +185,14 @@ struct AtPlayhead<Content: View>: View {
 
     func toggle() { if running || auditioning { pause() } else { play() } }
 
+    @discardableResult
+    func stepFrame(_ offset: Int) -> Bool {
+        guard available, !suspended, live?.hasCapture != true else { return false }
+        pause()
+        seek(MasterPlayback.frameStep(from:point,by:offset,through:length-1))
+        return true
+    }
+
     func pause() {
         guard running || auditioning else { return }
         if !auditioning { point = playbackTime }

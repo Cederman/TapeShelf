@@ -7,6 +7,15 @@ import AppKit
     private let studio: StudioState
     init(_ studio: StudioState) { self.studio = studio }
 
+    static func windowMenu(in bar: NSMenu, for window: NSWindow) -> NSMenu {
+        let menu = NSMenu(title:"Window")
+        menu.addItem(withTitle:"Minimize",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m").target = window
+        let item = NSMenuItem(title:"Window",action:nil,keyEquivalent:"")
+        item.submenu = menu
+        bar.addItem(item)
+        return menu
+    }
+
     func install(in bar: NSMenu, application: NSMenu, name: String) {
         application.addItem(withTitle:"Hide " + name,action:#selector(NSApplication.hide(_:)),keyEquivalent:"h").target = NSApp
         let edit = NSMenu(title:"Edit")

@@ -83,6 +83,12 @@ private final class MasterFeed: @unchecked Sendable {
 }
 
 @MainActor final class MasterPlayback {
+    static func frameStep(from point: Int, by offset: Int, through lastMS: Int) -> Int {
+        let last = lastMS/40
+        let current = min(point/40,last)
+        return min(last,max(0,current+offset))*40
+    }
+
     enum Event {
         case ready
         case position(Int)

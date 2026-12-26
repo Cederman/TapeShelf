@@ -184,6 +184,18 @@ extension PreviewTests {
         wait { subject.available || subject.message != nil }
         guard subject.available else { throw ArchiveError(subject.message ?? "Original unavailable.") }
         precondition(subject.master?.current?.stamp == anchor && subject.tv == nil)
+        subject.seek(3987)
+        for (offset,expected) in [(1,4000),(-1,3960),(-1,3920)] {
+            precondition(subject.stepFrame(offset))
+            wait { !subject.pendingSeek }
+            precondition(subject.point == expected && subject.master?.current?.stamp == expected && !subject.running)
+        }
+        subject.seek(0)
+        precondition(subject.stepFrame(-1) && subject.point == 0)
+        subject.seek(length-40)
+        precondition(subject.stepFrame(1) && subject.point == length-40)
+        subject.seek(anchor)
+        wait { !subject.pendingSeek }
         subject.preview(cut:ReviewedCut(startMS:0,endMS:length,reason:"All"),skip:true)
         subject.preview(cut:ReviewedCut(startMS:1,endMS:length,reason:"Off grid"),skip:true)
         subject.previewChapter(atMS:Int.min)

@@ -52,7 +52,7 @@ Use the **camera** (⇧⌘S) for a [still picture](ARCHIVE.md#save-a-picture). D
 As soon as a picture arrives, you can [start AirPlay](ARCHIVE.md#watch-on-an-airplay-tv). The Viewfinder timeline appears when the recorder has saved its first pictures.
 
 - Drag back to watch any part of the current recording. The **Replay** badge shows how far you are behind. The red **Recording** clock keeps counting the incoming tape.
-- Press **Space** or use the button beside the timeline to pause or play what you’re watching. Dragging from Live or Play resumes playback when you let go. Pause first to hold a frame. With the timeline focused, the arrow keys move five seconds.
+- Press **Space** or use the button beside the timeline to pause or play what you’re watching. Dragging from Live or Play resumes playback when you let go. In Replay, press **←** or **→** to pause and step one frame. Press **←** from Live to start Replay one frame back.
 - **Mark Moment** and **Save Still** use the recorded picture on the Mac. **Go Live** brings the Mac and TV back to the incoming signal. The TV can lag by a few seconds.
 - **Pause Recording**, **Resume Recording** and **Stop Recording…** control capture. Tape Shelf asks before changing capture during Replay. If recording finishes while you watch, Replay continues from the same place. **Back to Live** then ends TV playback before showing the camera again.
 

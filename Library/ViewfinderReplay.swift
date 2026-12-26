@@ -118,6 +118,21 @@ import SwiftUI
         else { sendToTV() }
     }
 
+    @discardableResult
+    func stepFrame(_ offset: Int) -> Bool {
+        guard !dragging else { return false }
+        let start: Int
+        if watching {
+            pause()
+            start = point
+        } else {
+            guard offset < 0, screen?.canReplay == true, enter() else { return false }
+            start = latestField
+        }
+        jump(to:MasterPlayback.frameStep(from:start,by:offset,through:latestField))
+        return true
+    }
+
     func toggle() {
         if !watching {
             guard enter() else { return }

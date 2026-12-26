@@ -39,7 +39,7 @@ If you quit during review, open Archive again to pick up where you paused. Tape 
 | Space | Play or pause |
 | K | Pause |
 | J and L | Back or forward five seconds |
-| ⌥← and ⌥→ | Step 40 ms, one original PAL frame interval |
+| ← and → | Pause and step back or forward one PAL frame (40 ms). Option-arrow also works. |
 | ⇧⌘M | Name a moment at this position |
 | ⇧⌘S | Save the current picture as a PNG |
 | I and O | Set in and out points for a shorter copy |
@@ -50,6 +50,7 @@ If you quit during review, open Archive again to pick up where you paused. Tape 
 | Tab and Shift-Tab | Save a chapter name and move to the next or previous title |
 | ⌘E | Review MP4 export settings |
 | ⌘H | Hide Tape Shelf |
+| ⌘M | Minimize the window |
 
 **Tape** groups notes by time. Use **Previous** and **Next** at the bottom of the inspector to visit moments, signal checks, joins and audio peaks. These controls stay in place as the list scrolls. A mint outline marks the selected row. Two notes at the same time remain separate stops.
 

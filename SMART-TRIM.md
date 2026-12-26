@@ -17,7 +17,7 @@ After evidence of moving video and sound, a steady idle signal with low sound fo
 | Audio | Measured input level. Speech, music or room sound may matter even when the picture is dark. |
 | Marked spans | Gold marks a section to inspect. Grey stripes indicate an interval without reliable evidence. Diagonal cut marks show what the reviewed export will skip. |
 
-Click the timeline to seek. **Z** changes the scale. **⌥⌘←** and **⌥⌘→** visit the previous and next item in the selected tool. Use **⌥←** and **⌥→** for 40 ms steps. The back and forward five-second buttons move the playhead independently of the selected item.
+Click the timeline to seek. **Z** changes the scale. **⌥⌘←** and **⌥⌘→** visit the previous and next item in the selected tool. Use **←** and **→** to step one frame. The back and forward five-second buttons move the playhead independently of the selected item.
 
 Click a chapter flag to jump to it. Closely spaced flags appear as short ticks. Zoom in to separate them. Playback and all previews read the original parts directly.
 

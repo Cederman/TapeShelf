@@ -2,6 +2,33 @@
 import AppKit
 import SwiftUI
 
+@MainActor final class StudioWindow: NSWindow {
+    weak var studio: StudioState?
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty,
+           let key = event.specialKey, key == .leftArrow || key == .rightArrow,
+           attachedSheet == nil, !(firstResponder is NSTextView),
+           stepFrame(key == .rightArrow ? 1 : -1) { return }
+        super.keyDown(with:event)
+    }
+
+    private func stepFrame(_ offset: Int) -> Bool {
+        guard let studio else { return false }
+        let model = studio.library
+        switch studio.page {
+        case .live:
+            return model.screen.replay.stepFrame(offset)
+        case .archive:
+            guard model.inReview, let clip = model.take, model.player.link == clip.id,
+                  !model.exportClips.contains(clip.id) else { return false }
+            return model.player.stepFrame(offset)
+        case .guide:
+            return false
+        }
+    }
+}
+
 enum StudioPage: String, CaseIterable {
     case live = "Viewfinder"
     case archive = "Archive"

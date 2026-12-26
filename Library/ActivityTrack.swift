@@ -130,8 +130,7 @@ struct ActivityTrack: View {
         .focusable(true).focused($focused).tapeFocus(focused)
         .onKeyPress(keys:[.leftArrow,.rightArrow]) { key in
             guard key.modifiers.isEmpty else { return .ignored }
-            step(key.key == .rightArrow ? 40 : -40)
-            return .handled
+            return player.stepFrame(key.key == .rightArrow ? 1 : -1) ? .handled : .ignored
         }
         .accessibilityRepresentation {
             AtPlayhead(position:player.position) { ms in
@@ -141,14 +140,13 @@ struct ActivityTrack: View {
                     .disabled(player.length == 0)
             }
         }
-        .accessibilityAdjustableAction { step($0 == .increment ? 40 : -40) }
+        .accessibilityAdjustableAction { player.stepFrame($0 == .increment ? 1 : -1) }
         .onReceive(player.position.$ms.dropFirst()) { point in
             if desk.zoomed && (point < span.lowerBound || (point >= span.upperBound && point < player.length)) { desk.centerMS = point }
         }
         .help("Drag to seek. Stars show moments and flags show chapters. Gold marks gaps to check, coral stripes show cuts and grey stripes show missing readings. The signal log supplies the motion and peak audio readings.")
         .animation(reduced ? nil : TapeMotion.settle,value:desk.zoomed)
     }
-    private func step(_ delta: Int) { player.pause(); player.seek(player.point+delta) }
 }
 
 // The player clock overlays this track. Moving it never requires refreshing

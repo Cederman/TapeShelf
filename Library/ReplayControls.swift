@@ -107,8 +107,10 @@ private struct ReplayTransport: View {
         .frame(width:width,height:30).contentShape(Rectangle())
         .overlay(RoundedRectangle(cornerRadius:5).stroke(focused ? Enamel.gold : Color.clear,lineWidth:2))
         .focusable().focused($focused).focusEffectDisabled()
-        .onKeyPress(.leftArrow) { replay.jump(to:reading-5000); return .handled }
-        .onKeyPress(.rightArrow) { replay.jump(to:reading+5000); return .handled }
+        .onKeyPress(keys:[.leftArrow,.rightArrow]) { key in
+            guard key.modifiers.isEmpty else { return .ignored }
+            return replay.stepFrame(key.key == .rightArrow ? 1 : -1) ? .handled : .ignored
+        }
         .onContinuousHover { phase in
             if case .active(let p) = phase { hover = progress(p.x) } else { hover = nil }
         }
@@ -119,10 +121,12 @@ private struct ReplayTransport: View {
             }
             .onEnded { _ in replay.release() })
         .accessibilityElement(children:.ignore).accessibilityLabel("Replay timeline")
-        .accessibilityValue(Spoken.time(reading)+" of "+Spoken.time(replay.end))
-        .accessibilityHint("Move by five seconds. " + hint)
-        .accessibilityAdjustableAction { direction in replay.jump(to:reading+(direction == .increment ? 5000 : -5000)) }
-        .help("Drag to replay, or use the arrow keys to move five seconds.")
+        .accessibilityValue(Spoken.time(reading,precise:replay.watching)+" of "+Spoken.time(replay.end))
+        .accessibilityHint("Move one frame. " + hint)
+        .accessibilityAdjustableAction { direction in
+            replay.stepFrame(direction == .increment ? 1 : -1)
+        }
+        .help("Drag to replay. Use Left and Right to step one frame during Replay.")
     }
 
     var body: some View {

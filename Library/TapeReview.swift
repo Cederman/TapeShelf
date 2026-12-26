@@ -102,10 +102,6 @@ struct TapeReview: View {
     private func jumpToNeighbor(_ next: Bool) {
         draft.jump(in:model,studio:studio,next:next)
     }
-    private func moveFrame(_ offset: Int) {
-        player.pause()
-        player.seek(player.point+40*offset)
-    }
     @ViewBuilder private func matte(_ clip: TakeLink, height: CGFloat) -> some View {
         ZStack {
             Color.black
@@ -297,8 +293,8 @@ struct TapeReview: View {
             .background {
                 HStack {
                     Button("",action:commands { player.pause() }).keyboardShortcut("k",modifiers:[])
-                    Button("",action:commands { moveFrame(-1) }).keyboardShortcut(.leftArrow,modifiers:[.option])
-                    Button("",action:commands { moveFrame(1) }).keyboardShortcut(.rightArrow,modifiers:[.option])
+                    Button("",action:commands { player.stepFrame(-1) }).keyboardShortcut(.leftArrow,modifiers:[.option])
+                    Button("",action:commands { player.stepFrame(1) }).keyboardShortcut(.rightArrow,modifiers:[.option])
                 }.frame(width:1,height:1).opacity(0).accessibilityHidden(true)
             }
         }
