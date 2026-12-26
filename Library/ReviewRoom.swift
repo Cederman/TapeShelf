@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import SwiftUI
 
-// Status for an export or an unavailable recording. Keep the illustration
-// separate from the picture shown during playback.
+// Help the user find or recover an unavailable recording.
 struct ReviewRoom: View {
     @ObservedObject var model: ShelfModel
     let clip: TakeLink
     let message: String?
     let height: CGFloat
-    let job: ReviewJob?
-    var picture = false
-    @State private var power: TubeTransition?
-    @Environment(\.studio) private var studio
-    @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.readingStyle) private var style
     private var compact: Bool { height < 240 }
     private var state: TakeState { model.entry(for:clip)?.state ?? .missing }
@@ -54,63 +48,47 @@ struct ReviewRoom: View {
     }
 
     var body: some View {
-        let source = TubeSource(recording:clip.id,job:job,picture:picture,reduced:reduced)
-        ZStack {
-            // Keep the change observer mounted while the player owns the picture.
-            Color.clear.allowsHitTesting(false)
-            if !picture {
-                if let job {
-                    ExportTimeline(job:job) { value,_ in room(value) }
-                } else { room(nil) }
-            }
-        }
-        .onChange(of:source) { old,new in
-            power = TubeTransition.change(from:old,to:new,during:power,at:Date.timeIntervalSinceReferenceDate)
-            if let power, studio?.page == .archive, !model.player.running, !model.player.auditioning {
-                model.screen.tubeSound.play(power.closing == nil ? .start : .stop,screen:model.screen)
-            } else { model.screen.tubeSound.silence() }
-        }
-        .onDisappear { model.screen.tubeSound.silence() }
-        .task(id:power?.start) {
-            guard let power else { return }
-            try? await Task.sleep(for:.seconds(power.duration))
-            if !Task.isCancelled, self.power == power { self.power = nil }
+        RoomCaption(progress:nil,transition:nil) {
+            Text(heading).font(Paper.title(compact ? 18 : style.large ? 25 : 23)).tapeHeading()
+            Text(detail).font(compact ? style.label : style.body).lineSpacing(2)
+                .foregroundStyle(Enamel.type.opacity(0.92)).fixedSize(horizontal:false,vertical:true)
+            VStack(alignment:.leading,spacing:7) { actions }
+                .buttonStyle(DeckButton(finish:.primary,compact:compact))
+                .disabled(model.fileBusy)
         }
     }
+}
 
-    private func room(_ progress: MovieProgress?) -> some View {
+struct RoomCaption<Content: View>: View {
+    let progress: MovieProgress?
+    let transition: TubeTransition?
+    @ViewBuilder let content: () -> Content
+    @Environment(\.readingStyle) private var style
+
+    var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width
+            let w = geo.size.width, h = geo.size.height
+            let compact = h < 240
             let narrow = w < 500 || style.large && w < 570
-            let tall = height > w
-            let caption = tall ? height - ReviewBackdrop.artHeight(geo.size)*0.78 : height
-            let inset: CGFloat = compact ? 16 : 24
-            let column = progress == nil ? max(200,w*(narrow ? 0.58 : 0.45)) : w*0.55-inset
-            let width = tall ? w - 2*inset : min(column,320)
+            let tall = h > w
+            let caption = tall ? h - ReviewBackdrop.artHeight(geo.size)*0.78 : h
+            let inset: CGFloat = compact ? 16 : min(64,max(24,w*0.05))
+            let column = max(174,w*(narrow ? 0.58 : 0.5)-inset)
+            let width = tall ? w - 2*inset : min(column,410)
             ZStack(alignment:.topLeading) {
-                ReviewBackdrop(progress:progress,transition:power)
+                ReviewBackdrop(progress:progress,transition:transition)
                 if !tall {
                     LinearGradient(stops:[
-                        .init(color:Enamel.night.opacity(0.94),location:0),
-                        .init(color:Enamel.night.opacity(0.82),location:narrow ? 0.47 : 0.33),
-                        .init(color:Enamel.night.opacity(0.05),location:narrow && progress == nil ? 0.78 : 0.58)
+                        .init(color:Enamel.night.opacity(0.96),location:0),
+                        .init(color:Enamel.night.opacity(0.84),location:narrow ? 0.45 : 0.40),
+                        .init(color:Enamel.night.opacity(0.57),location:narrow ? 0.54 : 0.50),
+                        .init(color:.clear,location:narrow ? 0.72 : 0.58)
                     ],startPoint:.leading,endPoint:.trailing)
                 }
                 ScrollView {
-                    VStack(alignment:.leading,spacing:compact ? 8 : 13) {
-                        if let progress {
-                            ExportLegend(value:progress,compact:compact || caption < 190 || width < 220)
-                        } else {
-                            Text(heading).font(Paper.title(compact ? 18 : style.large ? 25 : 23)).tapeHeading()
-                            Text(detail).font(compact ? style.label : style.body).lineSpacing(2)
-                                .foregroundStyle(Enamel.type.opacity(0.92)).fixedSize(horizontal:false,vertical:true)
-                            VStack(alignment:.leading,spacing:7) { actions }
-                                .buttonStyle(DeckButton(finish:.primary,compact:compact))
-                                .disabled(model.fileBusy)
-                        }
-                    }
-                    .frame(maxWidth:.infinity,minHeight:max(0,caption - (compact ? 24 : 38)),alignment:.leading)
-                    .padding(.vertical,compact ? 12 : 19)
+                    VStack(alignment:.leading,spacing:compact ? 8 : 15) { content() }
+                        .frame(maxWidth:.infinity,minHeight:max(0,caption - (compact ? 24 : 38)),alignment:.leading)
+                        .padding(.vertical,compact ? 12 : 19)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(width:max(0,width),height:caption)
@@ -118,42 +96,6 @@ struct ReviewRoom: View {
             }
         }
         .foregroundStyle(Enamel.type)
-    }
-}
-
-// The same reading drives the three colours and their labels. The
-// window's ExportMeter already announces the current operation and amount.
-private struct ExportLegend: View {
-    let value: MovieProgress
-    let compact: Bool
-    @Environment(\.readingStyle) private var style
-
-    var body: some View {
-        let steps = value.lossless ? ["Prepare","Copy tracks","Verify MKV"] :
-            ["Make MP4","Check playback","Verify originals"]
-        let format = value.lossless ? "MKV" : "MP4"
-        let title = value.stage == .published ? format + " ready" : "Exporting " + format
-        Text(value.cancelling ? "Cancelling…" : title)
-            .font(Paper.title(compact ? 18 : style.large ? 25 : 23)).tapeHeading()
-        VStack(alignment:.leading,spacing:compact ? 5 : 8) {
-            ForEach(steps.indices,id:\.self) { i in
-                let finished = value.pass > i+1 || value.stage == .published
-                let active = value.pass == i+1 && !finished
-                let ink = Enamel.stripe[i]
-                HStack(spacing:7) {
-                    Image(systemName:finished ? "checkmark.circle.fill" : active ? "circle.inset.filled" : "circle")
-                        .foregroundStyle(ink).frame(width:16)
-                    Text(steps[i]).fontWeight(active ? .semibold : .regular)
-                        .foregroundStyle(active ? Enamel.type : Enamel.muted)
-                    if active && value.total > 0 && !value.cancelling {
-                        Text("\(Int(value.fraction*100))%").monospacedDigit().foregroundStyle(Enamel.type)
-                    }
-                }
-            }
-        }
-        .font(compact ? style.label : style.body)
-        .fixedSize(horizontal:false,vertical:true)
-        .accessibilityHidden(true)
     }
 }
 

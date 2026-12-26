@@ -18,7 +18,8 @@ import Combine
     @Published var filter = ShelfFilter.all { didSet { if oldValue != filter { cachedResults = nil } } }
     @Published var notice: String?
     @Published var progress: String?
-    private(set) var exportClips = Set<UUID>()
+    @Published private(set) var exportPage: ArchiveExport?
+    var showingExport: Bool { exportPage?.minimized == false }
     @Published var latest: URL?
     @Published var loading = false
     @Published var checking = false
@@ -28,11 +29,19 @@ import Combine
     #if PREVIEW_TEST
     var rehearsalSeed: ((ReviewDesk,TakeLink) -> Void)?
 
-    func rehearseExport(_ job: ReviewJob?) {
+    func rehearseExport(_ job: ReviewJob, outcome: ArchiveExport.Outcome? = nil) {
         guard rehearsalSeed != nil, let take else { return }
-        exportClips = job == nil ? [] : [take.id]
-        screen.exportJob = job
-        progress = job == nil ? nil : "Interface rehearsal"
+        if exportPage?.job !== job {
+            exportPage = ArchiveExport(job:job,title:current?.label.name ?? take.title)
+        }
+        if let outcome {
+            exportPage?.finish(outcome)
+            screen.exportJob = nil
+            progress = nil
+        } else {
+            screen.exportJob = job
+            progress = "Interface rehearsal"
+        }
     }
     #endif
     @Published var transferring = false
@@ -378,6 +387,7 @@ import Combine
                 case let .failure(error): self.notice = error.localizedDescription
                 case let .success((opened,next)):
                     self.player.clear()
+                    self.exportPage = nil
                     self.latest = nil
                     self.picks = []
                     self.search = ""
@@ -550,6 +560,7 @@ import Combine
     func bindPlayer() {
         let media = ready?.state.canReview == true && ready?.session?.finished == true ? take?.folder : nil
         if take?.id != player.link {
+            exportPage = nil
             reviewDraft.desk.cancelIfNeeded()
             reviewDraft = ReviewDraft()
             #if PREVIEW_TEST
@@ -572,6 +583,7 @@ import Combine
         reviewDraft = ReviewDraft()
         if alternate == nil || take.map({ index.review?.matches($0) == true }) == true { index.review = nil }
         player.clear()
+        exportPage = nil
         inReview = false
         if alternate != nil { alternate = nil; notice = nil }
     }
@@ -659,7 +671,7 @@ import Combine
     }
     func makeMovie(_ requests: [MovieSelection], options: ReviewOptions) {
         export(ids:Set(requests.map(\.id)),lossless:false) { job,status in
-            try job.export(selections:requests,options:options,status:status)
+            try job.makeMP4(selections:requests,options:options,status:status)
         } saved: { [weak self] movie in
             guard let self, requests.count == 1, let request = requests.first,
                   !request.range.trimmed, request.cuts.isEmpty, request.chapters.isEmpty,
@@ -680,7 +692,8 @@ import Combine
             return
         }
         export(ids:[request.id],lossless:true) { job,status in
-            try job.exportMKV(request,replacing:prior,status:status)
+            let file = try job.exportMKV(request,replacing:prior,status:status)
+            return ExportSummary(file:file,durationMS:request.duration,chapters:request.markers.count)
         } saved: { [weak self] _ in
             guard let self else { return }
             if let project = request.project {
@@ -700,10 +713,26 @@ import Combine
         }
     }
 
+    func returnToReview(_ job: ReviewJob) {
+        guard let page = exportPage, page.job === job else { return }
+        if page.outcome == nil {
+            exportPage?.minimized = true
+        } else {
+            exportPage = nil
+            latest = nil
+        }
+    }
+
+    func showExport(_ job: ReviewJob) {
+        guard exportPage?.job === job, reviewDraft.desk.saveName(self) else { return }
+        player.pause()
+        exportPage?.minimized = false
+    }
+
     private func export(ids: Set<UUID>, lossless: Bool,
-                        work: @escaping @Sendable (ReviewJob, @escaping @Sendable (String) -> Void) throws -> URL,
+                        work: @escaping @Sendable (ReviewJob, @escaping @Sendable (String) -> Void) throws -> ExportSummary,
                         saved: @escaping (URL) -> Void) {
-        guard !fileBusy, !screen.archiveWindow, !ids.isEmpty else {
+        guard !showingExport, !fileBusy, !screen.archiveWindow, !ids.isEmpty else {
             notice = "Finish setting up the recording or wait for the current file task to finish."
             return
         }
@@ -711,7 +740,10 @@ import Combine
         reviewDraft.desk.cancelIfNeeded()
         let job = ReviewJob()
         if lossless { job.update(.prepare,0,0,"Preparing MKV",lossless:true) }
-        exportClips = ids
+        reviewDraft.movie = nil
+        if inReview, let tape = current {
+            exportPage = ArchiveExport(job:job,title:tape.label.name)
+        }
         screen.libraryExport = true
         screen.backgroundWork = "Making a movie in Archive…"
         screen.exportJob = job
@@ -727,15 +759,18 @@ import Combine
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.screen.backgroundWork = nil
-                self.exportClips.removeAll()
                 self.screen.libraryExport = false
                 self.screen.exportJob = nil
                 self.progress = nil
                 switch result {
-                case let .success(movie):
-                    self.latest = movie
-                    saved(movie)
-                case let .failure(error): self.notice = error.localizedDescription
+                case let .success(summary):
+                    if self.exportPage?.job === job { self.exportPage?.finish(.saved(summary)) }
+                    self.latest = summary.file
+                    saved(summary.file)
+                case let .failure(error):
+                    if self.exportPage?.job === job {
+                        self.exportPage?.finish(job.progress.cancelling ? .cancelled : .failed(error.localizedDescription))
+                    } else { self.notice = error.localizedDescription }
                 }
                 self.settle()
             }

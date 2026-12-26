@@ -545,6 +545,29 @@ private final class ReviewTimeline {
     }
 }
 
+// Describe the file that passed verification, including any automatic
+// opening chapter. The player and its current selection can change later.
+struct ExportSummary: Equatable, Sendable {
+    let file: URL
+    let durationMS: Int
+    let chapters: Int
+    let clips: Int
+    let cuts: Int
+    let excerpt: Bool
+    let bytes: Int64?
+    var lossless: Bool { file.pathExtension.lowercased() == "mkv" }
+
+    init(file: URL, durationMS: Int, chapters: Int, clips: Int = 1, cuts: Int = 0, excerpt: Bool = false) {
+        self.file = file
+        self.durationMS = durationMS
+        self.chapters = chapters
+        self.clips = clips
+        self.cuts = cuts
+        self.excerpt = excerpt
+        bytes = (try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize).map(Int64.init)
+    }
+}
+
 // Separate measured stages. The running total is in source time (including
 // any removed gaps), then decoded movie time, then checked file groups.
 // No wall-clock estimate is presented as work done.
@@ -566,7 +589,8 @@ struct MovieProgress: Equatable, Sendable {
         case .validate,.published: return 3
         }
     }
-    var reelShare: Double { stage == .published ? 1 : (Double(pass-1)+fraction)/3 }
+    var overall: Double { stage == .published ? 1 : (Double(pass-1)+fraction)/3 }
+    var percent: Int { stage == .published ? 100 : min(99,Int(overall*100)) }
     func fill(_ lane: Int) -> Double {
         if stage == .published || pass > lane { return 1 }
         return lane == pass ? fraction : 0
@@ -579,9 +603,13 @@ struct MovieProgress: Equatable, Sendable {
 // owner, input profile, volume, masters, capture report or other copies.
 final class ReviewJob: @unchecked Sendable {
     private let lock = NSLock()
+    private var lastChange = ProcessInfo.processInfo.systemUptime
+    var lastProgressTime: TimeInterval { lock.withLock { lastChange } }
     private var measurement = MovieProgress() {
         didSet {
-            guard !readers.isEmpty, measurement != oldValue else { return }
+            guard measurement != oldValue else { return }
+            lastChange = ProcessInfo.processInfo.systemUptime
+            guard !readers.isEmpty else { return }
             if measurement.cancelling || measurement.stage == .published {
                 for reader in readers.values { reader.yield(measurement) }
             } else if !scheduled {
@@ -623,10 +651,11 @@ final class ReviewJob: @unchecked Sendable {
         }
     }
     private var cancelled = false
+    private var committing = false
     private var children = [Process]()
     func cancel() {
         let active = lock.withLock { () -> [Process] in
-            guard measurement.stage != .published else { return [] }
+            guard !committing, measurement.stage != .published else { return [] }
             cancelled = true
             measurement.cancelling = true
             return children
@@ -636,14 +665,16 @@ final class ReviewJob: @unchecked Sendable {
     func check() throws {
         if lock.withLock({cancelled}) { throw ArchiveError("Export cancelled. Original files are unchanged.") }
     }
-    // Cancellation and the final rename share a boundary. A late Cancel
-    // can't turn a published file into a reported failure.
-    func publishMKV(_ publish: () throws -> Void) throws {
+    // Close cancellation before the final renames. Release the progress
+    // lock before doing disk I/O so the interface stays responsive.
+    func publish(lossless: Bool, _ commit: () throws -> Void) throws {
         try lock.withLock {
             guard !cancelled else { throw ArchiveError("Export cancelled.") }
-            try publish()
-            measurement = MovieProgress(stage:.published,done:1,total:1,detail:"MKV ready",lossless:true)
+            committing = true
         }
+        defer { lock.withLock { committing = false } }
+        try commit()
+        update(.published,1,1,lossless ? "MKV ready" : "MP4 ready",lossless:lossless)
     }
 
     func launch(_ child: Process) throws {
@@ -761,6 +792,11 @@ final class ReviewJob: @unchecked Sendable {
     // Clocks restart per capture. Only the MP4 clock is continuous.
     func export(selections: [MovieSelection], options: ReviewOptions = ReviewOptions(),
                 status: @escaping @Sendable (String) -> Void = { _ in }) throws -> URL {
+        try makeMP4(selections:selections,options:options,status:status).file
+    }
+
+    func makeMP4(selections: [MovieSelection], options: ReviewOptions,
+                 status: @escaping @Sendable (String) -> Void) throws -> ExportSummary {
         try check()
         guard let first = selections.first, selections.count <= 1000 else { throw ArchiveError("Select between one and 1,000 clips.") }
         let withChapters = selections.contains { !$0.chapters.isEmpty }
@@ -921,9 +957,15 @@ final class ReviewJob: @unchecked Sendable {
             report.mp4SHA256 = outputHash
             try LocalStore.json(report,at:sidecar)
         }
-        try LocalStore.publish(temp,to:out)
-        update(.published,1,1,"MP4 ready")
-        return out
+        do {
+            try publish(lossless:false) { try LocalStore.publish(temp,to:out) }
+        } catch {
+            if !FileManager.default.fileExists(atPath:out.path) { try? FileManager.default.removeItem(at:sidecar) }
+            throw error
+        }
+        return ExportSummary(file:out,durationMS:report.frames*20,chapters:track?.sections.count ?? 0,
+                             clips:selections.count,cuts:selections.reduce(0) { $0+$1.cuts.count },
+                             excerpt:selections.contains { $0.range.trimmed })
     }
 
     private func verifyMovie(_ temp: URL, frames: Int, width: Int, mono: Bool, tools: MediaTools, log: FileHandle) throws {

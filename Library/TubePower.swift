@@ -18,13 +18,15 @@ struct BeamEnvelope: Equatable {
         return t*t*(3-2*t)
     }
 
+    static let warmUp = 0.72
+
     static func ignite(_ t: Double) -> Self {
         guard t > 0 else { return .off }
         guard t < 1 else { return .on }
         let swell = smooth(t/0.55)*(1-smooth((t-0.55)/0.45))
         return Self(width:0.81+0.19*smooth(t/0.43)+0.026*swell,
                     height:0.62+0.38*smooth(t/0.52)+0.026*swell,
-                    light:smooth(t/0.73),bloom:smooth(t/0.33)*(1-smooth((t-0.34)/0.66)))
+                    light:smooth((t-0.50)/0.43),bloom:smooth((t-0.07)/0.31)*(1-smooth((t-0.39)/0.54)))
     }
 
     static func collapse(_ t: Double) -> Self {
@@ -44,36 +46,25 @@ struct BeamEnvelope: Equatable {
     }
 }
 
-struct TubeSource: Equatable {
-    let recording: UUID
-    let job: ReviewJob?
-    var picture = false
-    var reduced = false
-
-    static func == (left: Self,right: Self) -> Bool {
-        left.recording == right.recording && left.job === right.job &&
-        left.picture == right.picture && left.reduced == right.reduced
-    }
-}
-
 struct TubeTransition: Equatable {
     let start: TimeInterval
     let closing: MovieProgress?
     var interrupted: BeamEnvelope?
-    var duration: TimeInterval { closing == nil ? 0.46 : 0.42 }
+    var duration: TimeInterval { closing == nil ? BeamEnvelope.warmUp : 0.58 }
 
     func beam(at now: TimeInterval) -> BeamEnvelope {
         let t = (now-start)/duration
-        let value = closing == nil ? BeamEnvelope.ignite(t) : .collapse(t)
-        if let interrupted, t < 0.24 { return value.starting(at:interrupted,fraction:t) }
+        var value = closing == nil ? BeamEnvelope.ignite(t) : .collapse(t)
+        if let interrupted, t < 0.24 {
+            // A very fast job can finish during warm-up. Never flash a
+            // full picture that the tube hasn't had time to show.
+            value.light *= interrupted.light
+            return value.starting(at:interrupted,fraction:t)
+        }
         return value
     }
 
-    static func change(from prior: TubeSource, to next: TubeSource, during transition: Self?,
-                       at now: TimeInterval) -> Self? {
-        guard !next.reduced, !next.picture, prior.recording == next.recording,
-              (prior.job == nil) != (next.job == nil) else { return nil }
-        let current = transition.flatMap { now < $0.start+$0.duration ? $0.beam(at:now) : nil }
-        return Self(start:now,closing:prior.job?.progress,interrupted:current)
+    func switchOff(_ last: MovieProgress, at now: TimeInterval) -> Self {
+        Self(start:now, closing:last, interrupted:now < start+duration ? beam(at:now) : nil)
     }
 }

@@ -92,17 +92,21 @@ Both modes use a short memory buffer and a temporary, unencrypted link on the se
 
 ## Export a movie
 
-For a single lossless file, choose **Chapters → Export MKV**. The count includes any opening chapter. The red bar on the illustrated TV follows checks and thumbnail creation, gold follows the tracks being copied and green follows verification and saving. Each percentage describes the current step. The bars hold still when there’s no new progress. See [chapters and thumbnails](SMART-TRIM.md#export-the-full-recording-as-mkv).
+For a single lossless file, choose **Chapters → Export MKV**. The count includes any opening chapter. The three steps cover the source and thumbnails, copying the tracks, then checking and saving the movie. See [chapters and thumbnails](SMART-TRIM.md#export-the-full-recording-as-mkv).
 
 To share an MP4 or edit it in another app, follow these steps.
 
-1. For a favourite scene, choose **Highlight…** beside a star. Adjust its boundaries. For a longer excerpt use **Set In**, **Set Out** or **Edit…**. Under **Edit…** you can **Reset Range** and **Save Range** at any time. Edits leave all source media intact.
+1. For a favourite scene, choose **Highlight…** beside a star. Adjust its boundaries. For a longer excerpt use **Set In**, **Set Out** or **Edit Range…**. Choose **Reset** to start over or **Save Range** to keep your In and Out points. Edits leave all source media intact.
 2. Use **Export…** for the clip you’re reviewing. For an independent excerpt, use **… → Export a Range…**. For multiple recordings of the same tape, tick the clips, choose **Export Selected…** and use the arrows to set the order. Choose whether to use the saved ranges. The movie joins them directly. The elapsed time between separate recordings is unknown.
 3. Start with **4∶3**, **Top field first**, **White input · mono** and **Keep elapsed time** for the tested Panasonic setup. Use **16∶9** only for an anamorphic wide recording. Compare the other field order on a short moving scene if motion judders. These choices affect the exported movie.
 4. **Keep elapsed time** uses black or silence only on the missing track. **Cut missing sections** removes both tracks in each affected 40 ms interval, so valid sound or picture may be lost. Actual blue video or snow received from the player can remain in either version.
 5. Choose a destination and **Export MP4**. **Show in Finder** reveals the result. The app builds from the checked masters and saves a timing summary next to the movie. Keep the JSON with the export for its timing details. Archive continues to play the original. Cancellation leaves previous copies and masters intact.
 
-The reels and coloured bars follow the work in three stages. **Making MP4** counts source time, **Checking playback** measures decoded movie time and **Verifying originals** counts the original file groups and the finished movie. Each stage has its own percentage. With Reduce Motion on, progress stays visible without the moving hubs.
+The top bar shows overall progress. Each of the three steps fills a third of the bar. They may take different amounts of time. For an MP4, Tape Shelf measures the source time, checks playback, then verifies the original parts and saves the movie with its timing notes.
+
+The illustrated TV warms up before it shows the three steps. The cassette winds forward, then rewinds during the checks. The graphics follow the digital export and pause when it stalls. A connected player runs independently. Reduce Motion keeps the progress bar and skips the winding and power effects.
+
+When the TV switches off, the summary stays open. Check the movie name, folder, duration and chapter count. **Show in Finder** selects the file. **Back to Review** or **Esc** returns to the paused recording. If you choose **Review While Exporting**, you can reopen the progress screen with **Show Export** or read the result with **Show Summary**.
 
 **Editing in Concat** is optional. When macOS can find Concat, use **Open Concat** after export. Drag the verified MP4 into the editor and keep the file in place. The [handoff notes](SMART-TRIM.md#edit-in-concat) explain what stays with Tape Shelf.
 

@@ -7,68 +7,61 @@ extension MovieProgress {
     var savingFiles: Bool { stage == .validate && total > 0 && done == total-1 }
     var spokenProgress: String {
         if cancelling { return "Stopping the export. Originals stay unchanged." }
-        if lossless {
+        if lossless && stage != .copy {
             if stage == .published { return "MKV checked and saved" }
             if stage == .prepare { return "Preparing the lossless MKV" }
-            return "Step \(pass) of 3, \(Int(fraction*100)) percent. " + detail
+            return "\(percent) percent overall. Step \(pass) of 3. " + detail
         }
         if stage == .prepare { return "Reading clips" }
         if stage == .published { return "File and timing notes saved" }
         if savingFiles { return "Step 3 of 3. Saving MP4 and timing notes." }
         let count = stage == .validate ? "\(done) of \(max(0,total-1)) original parts checked" :
             Spoken.time(done,precise:total < 1000) + " of " + Spoken.time(total,precise:total < 1000)
-        return "Step \(pass) of 3, \(Int(fraction*100)) percent. " + detail + ". " + count
+        return "\(percent) percent overall. Step \(pass) of 3. " + detail + ". " + count
     }
 }
 
-// One stripe per pass. The head stops when the measurement stops and
-// disappears on cancellation. Completed passes have a check at the end.
-private struct PassLine: View {
+// A single track with square joins. Masking the entire colour strip keeps
+// the section boundaries fixed as the end of the fill moves across them.
+struct PassLine: View {
     let value: MovieProgress
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private func lane(_ n: Int) -> some View {
-        let share = value.fill(n)
-        let ink = [Sleeve.red,Enamel.gold,Sleeve.teal][n-1]
-        let active = value.pass == n && !value.cancelling && value.stage != .published && value.total > 0
-        let done = n < value.pass || value.stage == .published
-        return GeometryReader { geo in
-            let length = geo.size.width
-            let x = share*length
-            ZStack(alignment:.leading) {
-                Capsule().fill(Paper.kraft)
-                Capsule().fill(ink).frame(width:x)
-                if style.strong {
-                    Capsule().strokeBorder(Sleeve.ink,lineWidth:1)
-                }
-                if active && share > 0 {
-                    Circle().fill(ink).frame(width:10,height:10)
-                        .overlay(Circle().fill(.white).padding(3))
-                        .offset(x:min(max(0,length-10),max(0,x-6)))
-                }
-                if done {
-                    Image(systemName:"checkmark.circle.fill").font(.system(size:12,weight:.bold))
-                        .foregroundStyle(ink).background(Circle().fill(Paper.sheet))
-                        .offset(x:max(0,length-12))
-                }
-            }.frame(height:6).frame(maxHeight:.infinity)
-                .animation(reduced || value.cancelling ? nil : .linear(duration:0.18),value:share)
-        }.frame(height:12)
-    }
+
     var body: some View {
-        HStack(spacing:5) {
-            ForEach(1...3,id:\.self) { n in lane(n) }
-        }.accessibilityHidden(true)
+        GeometryReader { geo in
+            ZStack(alignment:.leading) {
+                Paper.kraft
+                HStack(spacing:0) {
+                    Sleeve.red
+                    Enamel.gold
+                    Sleeve.teal
+                }
+                .mask(alignment:.leading) {
+                    Rectangle().frame(width:geo.size.width*value.overall)
+                }
+            }
+            .clipShape(Capsule())
+            .overlay {
+                if style.strong { Capsule().strokeBorder(Sleeve.ink,lineWidth:1) }
+            }
+            .animation(reduced || value.cancelling ? nil : .linear(duration:value.stage == .published ? 0.48 : 0.22),value:value.overall)
+        }
+        .frame(height:8)
+        .accessibilityHidden(true)
     }
 }
 
 struct ExportMeter: View {
     let value: MovieProgress
     var unchanged = 0
+    var stopped = false
+    var wide = false
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var stage: Int { value.pass }
     private var heading: String {
+        if stopped { return "Stopped at step \(stage) of 3" }
         if value.cancelling { return "Cancelling export…" }
         switch value.stage {
         case .prepare: return value.lossless ? "Preparing MKV" : "Preparing MP4"
@@ -79,51 +72,59 @@ struct ExportMeter: View {
         case .validate:
             if value.lossless { return value.savingFiles ? "Saving MKV" : "Checking MKV" }
             return value.savingFiles ? "Saving MP4 and timing notes" : "Verifying originals"
-        case .published: return value.lossless ? "MKV ready" : "MP4 ready"
+        case .published: return "Export complete"
         }
     }
     private var amount: String {
+        if value.stage == .prepare || value.stage == .published || value.savingFiles { return "" }
         if value.lossless && value.stage != .copy { return "" }
         guard value.total > 0 else { return "Reading clips" }
         switch value.stage {
         case .convert,.copy,.decode:
             return ArchiveSession.time(value.done) + " / " + ArchiveSession.time(value.total)
-        case .validate: return value.savingFiles ? "" : "\(value.done) of \(max(0,value.total-1)) checked"
+        case .validate: return "\(value.done) of \(max(0,value.total-1)) checked"
         default: return value.detail
         }
     }
     private var label: String {
-        if value.stage == .prepare || value.stage == .published { return heading }
+        if stopped || value.cancelling || value.stage == .prepare || value.stage == .published { return heading }
         return "\(stage)/3  \(heading)"
     }
-    private var percentage: String { "\(Int(value.fraction*100))%" }
+    private var percentage: String { "\(value.percent)%" }
     private var reading: String {
-        value.spokenProgress + (unchanged >= 15 && !value.cancelling && value.stage != .published ? ". No change for \(unchanged) seconds." : "")
+        if stopped { return "The originals are unchanged." }
+        return value.spokenProgress + (unchanged >= 15 && !value.cancelling && value.stage != .published ? ". No change for \(unchanged) seconds." : "")
     }
     var body: some View {
         HStack(spacing:11) {
-            DeckCartridge(progress:nil,exportTurn:value.reelShare*1080,exportShare:value.reelShare)
-                .frame(width:84,height:43)
+            DeckCartridge(progress:nil,export:value)
+                .frame(width:wide ? 116 : 84,height:wide ? 59 : 43)
                 .shadow(color:Paper.shade.opacity(0.17),radius:2,y:2)
-            VStack(alignment:.leading,spacing:2) {
+            VStack(alignment:.leading,spacing:wide ? 6 : 4) {
                 HStack(spacing:4) {
                     Text(label).font(style.label.weight(.semibold))
                     Spacer(minLength:0)
-                    if value.total > 0 && value.stage != .published && !value.cancelling {
+                    if value.total > 0 && !stopped && !value.cancelling {
                         Text(percentage).font(style.label.bold()).fixedSize()
-                            .contentTransition(reduced ? .identity : .numericText(value:value.fraction))
+                            .contentTransition(reduced ? .identity : .numericText(value:Double(value.percent)))
                             .animation(reduced ? nil : TapeMotion.hover,value:percentage)
                     }
                 }
                 PassLine(value:value)
                 HStack(spacing:6) {
-                    if value.cancelling {
+                    if stopped || value.cancelling {
                         Text("Originals stay unchanged")
-                    } else if unchanged >= 15 && value.stage != .published {
+                    } else if value.stage == .published {
+                        Text(value.lossless ? "Tracks and chapters checked" : "Playback and originals checked")
+                    } else if unchanged >= 15 {
                         Text("No progress change for \(unchanged) s").foregroundStyle(Sleeve.red)
                     } else {
-                        if value.stage != .prepare && value.stage != .published && !value.savingFiles {
+                        if value.savingFiles {
+                            Text("Finishing file checks")
+                        } else if value.stage != .prepare {
                             Text(value.detail).truncationMode(.tail)
+                        } else {
+                            Text("Reading the recording")
                         }
                         Spacer(minLength:0)
                         Text(amount).fixedSize().layoutPriority(1)
@@ -133,7 +134,7 @@ struct ExportMeter: View {
         }
         .lineLimit(1).minimumScaleFactor(0.88).monospacedDigit()
         .reading(heading,reading,live:true)
-        .help("\(label) · \(reading) The percentage shows progress for this step.")
+        .help("\(label) · \(reading) Each step fills a third of the bar.")
     }
 }
 
@@ -142,6 +143,7 @@ struct ExportMeter: View {
 struct ExportTimeline<Content: View>: View {
     let job: ReviewJob
     var showStallTime = false
+    var finished: MovieProgress?
     @ViewBuilder let content: (MovieProgress,Int) -> Content
     @State private var reading: (id:ObjectIdentifier,value:MovieProgress)?
     @State private var visible = false
@@ -149,25 +151,27 @@ struct ExportTimeline<Content: View>: View {
 
     var body: some View {
         let id = ObjectIdentifier(job)
-        let value = visible && reading?.id == id ? reading?.value ?? job.progress : job.progress
-        content(value,age)
+        let active = visible && finished == nil
+        let value = finished ?? (active && reading?.id == id ? reading?.value ?? job.progress : job.progress)
+        content(value,active ? age : 0)
             .background(WindowObserver(visible:$visible))
-            .task(id:visible ? id : nil) {
-                guard visible else { return }
+            .task(id:active ? id : nil) {
+                guard active else { return }
                 for await next in job.readings() {
                     guard !Task.isCancelled else { break }
                     if reading?.id != id || reading?.value != next {
-                        age = 0
+                        age = max(0,Int(ProcessInfo.processInfo.systemUptime-job.lastProgressTime))
                         reading = (id,next)
                     }
                     if next.cancelling || next.stage == .published { break }
                 }
             }
-            .task(id:visible && showStallTime ? value : nil) {
-                guard visible, showStallTime, !value.cancelling, value.stage != .published else { return }
-                let start = ProcessInfo.processInfo.systemUptime
+            .task(id:active && showStallTime ? value : nil) {
+                guard active, showStallTime, !value.cancelling, value.stage != .published else { return }
+                let start = job.lastProgressTime
                 do {
-                    try await Task.sleep(for:.seconds(15))
+                    let delay = 15-(ProcessInfo.processInfo.systemUptime-start)
+                    if delay > 0 { try await Task.sleep(for:.seconds(delay)) }
                     while !Task.isCancelled {
                         age = Int(ProcessInfo.processInfo.systemUptime-start)
                         try await Task.sleep(for:.seconds(1))
@@ -195,7 +199,9 @@ struct ExportStatus: View {
 // Only created by the successful publication branches in both windows.
 struct MovieReceipt: View {
     let file: URL
-    var dismiss: () -> Void
+    var summary: ExportSummary?
+    var rehearsal = false
+    var dismiss: (() -> Void)?
     @Environment(\.readingStyle) private var style
     @State private var concat: URL?
     @State private var handoffNotice: String?
@@ -221,7 +227,8 @@ struct MovieReceipt: View {
     }
 
     var body: some View {
-        if file.pathExtension.lowercased() == "mkv" {
+        if let summary { details(summary) }
+        else if file.pathExtension.lowercased() == "mkv" {
             HStack(spacing:12) {
                 Label("MKV checked and saved",systemImage:"checkmark.circle.fill")
                     .font(style.title).foregroundStyle(Sleeve.teal).tapeHeading()
@@ -232,6 +239,67 @@ struct MovieReceipt: View {
         } else { mp4 }
     }
 
+    private func details(_ summary: ExportSummary) -> some View {
+        let folder = file.deletingLastPathComponent()
+        let stats = [Paper.clock(summary.durationMS,precise:summary.durationMS < 60_000),
+                     summary.bytes.map(StorageText.size),Spoken.count(summary.chapters,"chapter")]
+        let edits = [summary.clips > 1 ? Spoken.count(summary.clips,"clip") : nil,
+                     summary.excerpt ? "Selected range" : nil,
+                     summary.cuts > 0 ? Spoken.count(summary.cuts,"cut") : nil].compactMap { $0 }
+        return VStack(alignment:.leading,spacing:15) {
+            Text(summary.lossless ? "MKV saved" : "MP4 saved").font(style.pageTitle).tapeHeading()
+            VStack(alignment:.leading,spacing:5) {
+                if summary.lossless {
+                    Text(file.lastPathComponent).font(style.title).help(file.path)
+                } else { movieLabel }
+                Label(folder.lastPathComponent,systemImage:"folder")
+                    .font(style.label).lineLimit(2).truncationMode(.middle)
+                    .foregroundStyle(Enamel.muted).help(folder.path)
+                    .accessibilityLabel("Folder, " + folder.path)
+            }
+            VStack(alignment:.leading,spacing:4) {
+                Text(stats.compactMap { $0 }.joined(separator:"   ·   ")).monospacedDigit()
+                    .help("Duration " + Paper.clock(summary.durationMS,precise:true))
+                if !edits.isEmpty { Text(edits.joined(separator:"   ·   ")).foregroundStyle(Enamel.muted) }
+            }
+            ViewThatFits(in:.horizontal) {
+                actions(compact:false).fixedSize()
+                actions(compact:true).fixedSize()
+            }
+            .disabled(rehearsal)
+            if let handoffNotice {
+                Text(handoffNotice).foregroundStyle(Enamel.gold)
+            } else if !summary.lossless {
+                Text("Drag the MP4 name into an editor. The timing notes are in the same folder.")
+                    .font(style.label).foregroundStyle(Enamel.muted)
+            }
+        }
+        .fixedSize(horizontal:false,vertical:true)
+        .task(id:file) {
+            if !summary.lossless && !rehearsal { concat = EditorHandoff.concatApplication }
+        }
+    }
+
+    private var movieLabel: some View {
+        Label(file.lastPathComponent,systemImage:"hand.draw")
+            .font(summary == nil ? style.label : style.title)
+            .lineLimit(summary == nil ? 1 : 2).truncationMode(.middle)
+            .foregroundStyle(summary == nil ? Sleeve.muted : Enamel.type)
+            .contentShape(Rectangle())
+            .onDrag {
+                guard !rehearsal else { return NSItemProvider() }
+                if let provider = EditorHandoff.dragProvider(for:file) {
+                    handoffNotice = nil
+                    return provider
+                }
+                handoffNotice = "Couldn’t find the MP4 at its saved location."
+                return NSItemProvider()
+            }
+            .accessibilityLabel("Exported MP4, \(file.lastPathComponent)")
+            .accessibilityHint("Drag into an editor or use Show in Finder to locate the file.")
+            .help(file.path)
+    }
+
     private var mp4: some View {
         VStack(alignment:.leading,spacing:3) {
             HStack(spacing:12) {
@@ -240,20 +308,7 @@ struct MovieReceipt: View {
                     .accessibilityHidden(true)
                 VStack(alignment:.leading,spacing:3) {
                     Text("MP4 checked and ready").font(style.title).foregroundStyle(Sleeve.teal).tapeHeading()
-                    Label(file.lastPathComponent,systemImage:"hand.draw")
-                        .font(style.label).lineLimit(1).truncationMode(.middle).foregroundStyle(Sleeve.muted)
-                        .contentShape(Rectangle())
-                        .onDrag {
-                            if let provider = EditorHandoff.dragProvider(for:file) {
-                                handoffNotice = nil
-                                return provider
-                            }
-                            handoffNotice = "Couldn’t find the MP4 at its saved location."
-                            return NSItemProvider()
-                        }
-                        .accessibilityLabel("Exported MP4, \(file.lastPathComponent)")
-                        .accessibilityHint("Drag into an editor or use Show in Finder to locate the file.")
-                        .help(file.path)
+                    movieLabel
                 }
                 Spacer(minLength:0)
                 ViewThatFits(in:.horizontal) {
@@ -291,8 +346,10 @@ struct MovieReceipt: View {
             .buttonStyle(PaperKey(compact:true,emphasized:true))
             .accessibilityLabel(file.pathExtension == "mkv" ? "Show exported MKV in Finder" : "Show exported MP4 in Finder")
             .help("Show in Finder")
-            Button("Done",action:dismiss).buttonStyle(PaperKey(compact:true))
-                .accessibilityLabel("Dismiss export confirmation")
+            if let dismiss {
+                Button("Done",action:dismiss).buttonStyle(PaperKey(compact:true))
+                    .accessibilityLabel("Dismiss export confirmation")
+            }
         }
     }
 }

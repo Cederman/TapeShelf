@@ -19,7 +19,7 @@ import AppKit
     // AppKit can retain the original command action. Resolve the latest
     // notes, but never let a retired draft move a different playhead.
     func jump(in model: ShelfModel,studio: StudioState?,next: Bool) {
-        guard self === model.reviewDraft, model.inReview, desk.page == .notes,
+        guard self === model.reviewDraft, model.inReview, !model.showingExport, desk.page == .notes,
               studio == nil || studio?.page == .archive, let clip = model.take,
               model.player.link == clip.id else { return }
         let notes = model.reviewNotes
@@ -105,14 +105,12 @@ struct TapeReview: View {
     @ViewBuilder private func matte(_ clip: TakeLink, height: CGFloat) -> some View {
         ZStack {
             Color.black
-            let job = model.exportClips.contains(clip.id) ? model.screen.exportJob : nil
             let master = fromFile && player.message == nil ? player.master : nil
-            let showPicture = job == nil || player.running || player.auditioning
             let fixture = desk.fixture && !desk.tiles.isEmpty
-            ReviewRoom(model:model,clip:clip,message:player.message,height:height,job:job,
-                       picture:showPicture && (master != nil || fixture))
-                .id(clip.id)
-            if showPicture, let master {
+            if master == nil && !fixture {
+                ReviewRoom(model:model,clip:clip,message:player.message,height:height)
+            }
+            if let master {
                 if let message = player.tvMessage {
                     VStack(spacing:12) {
                         Image(systemName:"airplayvideo").font(.system(size:36)).foregroundStyle(Enamel.mint)
@@ -139,7 +137,7 @@ struct TapeReview: View {
                 }
             } else {
                 #if PREVIEW_TEST
-                if showPicture && fixture {
+                if fixture {
                     AtPlayhead(position:player.position) { ms in
                         if let tile = desk.tiles.min(by:{ abs($0.time-ms) < abs($1.time-ms) }) {
                             Image(decorative:tile.image,scale:1).resizable().aspectRatio(contentMode:.fit)

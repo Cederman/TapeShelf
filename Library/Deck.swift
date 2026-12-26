@@ -6,17 +6,18 @@ import SwiftUI
 struct DeckCartridge: View {
     let progress: CaptureProgress?
     // When exporting, the two reels indicate file work, never tape position.
-    var exportTurn: Double?
-    var exportShare: Double?
+    var export: MovieProgress?
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var turn: Double {
-        if let exportTurn { return reduced ? 0 : exportTurn }
         guard let progress, !reduced else { return 0 }
         return Double(max(progress.video * 40,progress.audio / 48))*0.103
     }
-    private var running: Bool { progress?.phase == .writing || exportTurn != nil }
+    private var running: Bool {
+        if let export { return export.stage != .published && !export.cancelling }
+        return progress?.phase == .writing
+    }
     private var light: Color {
-        if let exportShare { return exportShare < 1/3 ? Enamel.flame : exportShare < 2/3 ? Enamel.gold : Enamel.mint }
+        if let export { return Enamel.stripe[export.pass-1] }
         switch progress?.phase {
         case .writing: return Enamel.flame
         case .armed,.finishing,.interrupted: return Enamel.gold
@@ -42,11 +43,9 @@ struct DeckCartridge: View {
                 let glass = rect(5,9,90,31,3)
                 g.fill(glass,with:.color(.black.opacity(0.9)))
                 g.stroke(glass,with:.color(.white.opacity(0.25)),lineWidth:0.75)
-                for x in [22,78] {
+                for x in [22,78] where export == nil {
                     let p = CGPoint(x:x,y:25)
-                    let share = exportShare.map { x == 22 ? 1-$0 : $0 } ?? 1
                     for i in 0...5 {
-                        if let _ = exportShare, Double(5-i) > 5*sqrt(share) { continue }
                         let r = CGFloat(14-i)
                         let rim = Path(ellipseIn:CGRect(x:p.x-r,y:p.y-r,width:2*r,height:2*r))
                         g.stroke(rim,with:.color(.white.opacity(i%2==0 ? 0.21 : 0.08)),lineWidth:0.8)
@@ -61,37 +60,46 @@ struct DeckCartridge: View {
                 g.fill(rect(41,31,12,0.7,0),with:.color(Sleeve.ink.opacity(0.36)))
                 g.fill(rect(41,34,8,0.7,0),with:.color(Sleeve.ink.opacity(0.35)))
             }
-            GeometryReader { geo in
-                ForEach(0..<2,id:\.self) { i in
-                    Canvas { g,b in
-                        g.translateBy(x:b.width/2,y:b.height/2)
-                        let scale = b.width/18
-                        g.scaleBy(x:scale,y:scale)
-                        func ring(_ r:CGFloat) -> Path {
-                            Path(ellipseIn:CGRect(x:-r,y:-r,width:2*r,height:2*r))
-                        }
-                        g.fill(ring(9),with:.color(Enamel.type))
-                        g.stroke(ring(8.2),with:.color(.gray),lineWidth:0.65)
-                        g.fill(ring(3.2),with:.color(Enamel.night))
-                        for j in 0..<6 {
-                            g.fill(Path(ellipseIn:CGRect(x:-1.22,y:-7.1,width:2.44,height:3)),
-                                   with:.color(j == 0 ? TapeInk.brick.paint : Enamel.face))
-                            g.rotate(by:.degrees(60))
-                        }
-                    }
-                    .frame(width:geo.size.width*0.18,height:geo.size.width*0.18)
-                    .rotationEffect(.degrees(turn*(i == 0 ? 1 : 0.83)))
-                    .animation(!running || reduced ? nil : .linear(duration:0.24),value:turn)
-                    .position(x:geo.size.width*(i == 0 ? 0.22 : 0.78),y:geo.size.height*25/51)
-                }
+            if let export {
+                ExportReels(travel:reduced ? 0 : export.tapeTravel)
+                    .animation(reduced || export.cancelling ? nil : .linear(duration:export.stage == .published ? 0.4 : 0.22),value:export.tapeTravel)
+            } else {
+                captureReels
             }
-            .overlay(alignment:.bottomTrailing) {
-                Capsule().fill(light).frame(width:7,height:2).shadow(color:light,radius:running ? 2 : 0)
-                    .padding(.trailing,6).padding(.bottom,4)
-            }
+        }
+        .overlay(alignment:.bottomTrailing) {
+            Capsule().fill(light).frame(width:7,height:2).shadow(color:light,radius:running ? 2 : 0)
+                .padding(.trailing,6).padding(.bottom,4)
         }
         .aspectRatio(100/51,contentMode:.fit)
         .accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private var captureReels: some View {
+        GeometryReader { geo in
+            ForEach(0..<2,id:\.self) { i in
+                Canvas { g,b in
+                    g.translateBy(x:b.width/2,y:b.height/2)
+                    let scale = b.width/18
+                    g.scaleBy(x:scale,y:scale)
+                    func ring(_ r:CGFloat) -> Path {
+                        Path(ellipseIn:CGRect(x:-r,y:-r,width:2*r,height:2*r))
+                    }
+                    g.fill(ring(9),with:.color(Enamel.type))
+                    g.stroke(ring(8.2),with:.color(.gray),lineWidth:0.65)
+                    g.fill(ring(3.2),with:.color(Enamel.night))
+                    for j in 0..<6 {
+                        g.fill(Path(ellipseIn:CGRect(x:-1.22,y:-7.1,width:2.44,height:3)),
+                               with:.color(j == 0 ? TapeInk.brick.paint : Enamel.face))
+                        g.rotate(by:.degrees(60))
+                    }
+                }
+                .frame(width:geo.size.width*0.18,height:geo.size.width*0.18)
+                .rotationEffect(.degrees(turn*(i == 0 ? 1 : 0.83)))
+                .animation(!running || reduced ? nil : .linear(duration:0.24),value:turn)
+                .position(x:geo.size.width*(i == 0 ? 0.22 : 0.78),y:geo.size.height*25/51)
+            }
+        }
     }
 }
 

@@ -90,16 +90,19 @@ import SwiftUI
         guard studio.page == .archive, model.inReview, window.attachedSheet == nil else { return }
         if let job = screen.exportJob {
             let value = job.progress
-            if value.cancelling || value.stage == .published {
-                model.rehearseExport(nil)
+            if value.cancelling {
+                model.rehearseExport(job,outcome:.cancelled)
             } else if value.pass == 1 {
                 job.update(.copy,50_600,92_000,"Picture & sound",lossless:true)
             } else if value.pass == 2 {
                 job.update(.validate,3,4,"Checking chapters",lossless:true)
             } else {
                 job.update(.published,1,1,"MKV ready",lossless:true)
+                let sample = ExportSummary(file:model.movies.appendingPathComponent("Recording.mkv"),
+                                           durationMS:92_000,chapters:3)
+                model.rehearseExport(job,outcome:.saved(sample))
             }
-        } else {
+        } else if model.exportPage == nil {
             let job = ReviewJob()
             job.update(.checkSource,3,20,"Checking capture",lossless:true)
             model.rehearseExport(job)

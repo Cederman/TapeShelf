@@ -6,7 +6,7 @@ enum TubeChannel: Equatable {
     case meter(MovieProgress)
 
     var level: Double {
-        if case .meter(let value) = self { return value.reelShare }
+        if case .meter(let value) = self { return value.overall }
         return 0
     }
 
@@ -41,7 +41,7 @@ struct TubeGlass: View, Equatable {
                     MotionLayer(running:true,framesPerSecond:channel == .waiting ? 18 : 30) { time in
                         if channel == .waiting {
                             let t = sample ?? max(0,(time ?? entered)-entered)
-                            raster(.ignite(t/0.4),sweep:t)
+                            raster(.ignite(t/BeamEnvelope.warmUp),sweep:t)
                         } else if let transition {
                             raster(transition.beam(at:time ?? transition.start),sweep:nil)
                         }

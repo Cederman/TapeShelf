@@ -22,7 +22,7 @@ struct DeskHeader: View {
         return Int64(exactly:(Double(bytes)*60_000/Double(ms)).rounded())
     }
     private var disabled: Bool {
-        draft.changing || model.take == nil ||
+        model.showingExport || draft.changing || model.take == nil ||
           (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true))
     }
     private func export(reviewed: Bool) {

@@ -5,6 +5,18 @@ import SwiftUI
 @MainActor final class StudioWindow: NSWindow {
     weak var studio: StudioState?
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // On Swedish keyboards the left bracket itself needs Option.
+        // Match the character in the current layout, never a physical key.
+        if event.modifierFlags.intersection([.command,.option,.control,.shift]) == [.command,.option],
+           event.characters(byApplyingModifiers:.option) == "[",
+           let studio, studio.canGoBack, !(firstResponder is NSTextView) {
+            studio.goBack()
+            return true
+        }
+        return super.performKeyEquivalent(with:event)
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty,
            let key = event.specialKey, key == .leftArrow || key == .rightArrow,
@@ -21,7 +33,7 @@ import SwiftUI
             return model.screen.replay.stepFrame(offset)
         case .archive:
             guard model.inReview, let clip = model.take, model.player.link == clip.id,
-                  !model.exportClips.contains(clip.id) else { return false }
+                  !model.showingExport else { return false }
             return model.player.stepFrame(offset)
         case .guide:
             return false
@@ -108,6 +120,16 @@ enum StudioPage: String, CaseIterable {
         return true
     }
 
+    var canGoBack: Bool {
+        page == .archive && library.inReview && !library.reviewDraft.changing &&
+            NSApp.keyWindow?.sheetParent == nil && NSApp.keyWindow?.attachedSheet == nil
+    }
+    func goBack() {
+        guard canGoBack else { return }
+        if let page = library.exportPage, !page.minimized { library.returnToReview(page.job) }
+        else { library.back() }
+    }
+
     var cinema: Bool { fullScreen && page == .live }
     static let minimum = CGSize(width:706,height:580)
     static func horizontal(width: CGFloat, large: Bool) -> Bool {
@@ -131,7 +153,9 @@ struct StudioCommands: EnvironmentKey {
         self.owner = owner
         self.page = page
     }
-    @MainActor var active: Bool { owner?.page == page }
+    @MainActor var active: Bool {
+        owner?.page == page && (page != .archive || owner?.library.showingExport != true)
+    }
     @MainActor func callAsFunction(_ action: @escaping () -> Void) -> () -> Void {
         { if active { action() } }
     }

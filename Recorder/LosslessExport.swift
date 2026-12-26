@@ -82,9 +82,8 @@ struct MKVExport: Sendable {
             try LocalStore.save(project.saved.bytes(),to:prepared)
         }
         guard try existing() == prior else { throw ArchiveError("The destination changed. Check the existing MKV before replacing it.") }
-        // Keep lengthy project writes and folder syncs off the lock read by
-        // progress and Cancel. Only the final renames commit the export.
-        try job.publishMKV {
+        // Commit the two renames together and confirm the folder before reporting success.
+        try job.publish(lossless:true) {
             let mode = UInt32(prior == nil ? RENAME_EXCL : RENAME_SWAP)
             guard renamex_np(temp.path,destination.path,mode) == 0 else {
                 throw ArchiveError("Couldn’t save the verified MKV safely on this volume. The original files are unchanged.")
@@ -102,8 +101,8 @@ struct MKVExport: Sendable {
                 if changed { throw ArchiveError("The destination changed during export. Check the existing movie.") }
                 throw ArchiveError("Couldn’t save the project. Its previous movie and chapters are unchanged.")
             }
+            try LocalStore.syncFolder(root)
         }
-        try LocalStore.syncFolder(root)
         keepStage = false
     }
 

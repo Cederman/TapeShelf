@@ -68,6 +68,9 @@ Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then
 | Chapter titles and the detected count | `ui-chapters,ui-chapters-large,ui-chapter-detected-large,ui-chapter-medium,ui-chapter-long-large` |
 | A saved MKV, changed chapters or a missing original | `ui-chapter-mkv,ui-chapter-stale,ui-chapter-missing` |
 | The three export passes and the TV at different widths | `ui-tv-1,ui-tv-2,ui-tv-3,ui-tv-detail,ui-tv-tall,ui-tv-wide` |
+| Export, cancellation and return | `ui-flow-writing,ui-flow-checking,ui-flow-ready,ui-flow-mp4,ui-flow-cancelled,ui-flow-failed` and their `-small` variants |
+| Cassette and top bar | `ui-reels-start,ui-reels-half,ui-reels-full,ui-reels-return,ui-reels-park,ui-pass-line` |
+| Saved files from `make test-preview` | `archive-exported-real,archive-exported-real-small,archive-exported-mkv` |
 | Power, progress and cancellation on the TV | `ui-tube-off,ui-tube-warm,ui-tube-first,ui-tube-stalled,ui-tube-cancel,ui-tube-published,ui-tube-line,ui-tube-spot,ui-tube-tail,ui-tube-end` |
 
 See [the review fixtures](Tests/ReviewDeskTests.swift). For other screens, find the relevant `as:` name in [the interface tests](Tests/InterfaceTests.swift) and add the `ui-` prefix. The motion test writes `.build/Viewfinder-Motion.mp4`. Attach the relevant synthetic evidence to the PR and leave it out of Git.

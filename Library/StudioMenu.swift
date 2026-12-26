@@ -40,6 +40,8 @@ import AppKit
             option.keyEquivalentModifierMask = [.option,.command]
             option.target = self
         }
+        archive.addItem(.separator())
+        archive.addItem(withTitle:"Back to Archive",action:#selector(back(_:)),keyEquivalent:"[").target = self
         let section = NSMenuItem(title:"Archive",action:nil,keyEquivalent:"")
         section.submenu = archive
         bar.addItem(section)
@@ -55,7 +57,7 @@ import AppKit
     }
     private var review: ReviewDesk? {
         let model = studio.library, desk = model.reviewDraft.desk
-        guard studio.page == .archive, model.inReview, desk.page != .notes,
+        guard studio.page == .archive, model.inReview, !model.showingExport, desk.page != .notes,
               NSApp.keyWindow?.sheetParent == nil, NSApp.keyWindow?.attachedSheet == nil,
               let clip = model.take, desk.canUndo(clip),
               desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) else { return nil }
@@ -72,14 +74,24 @@ import AppKit
             return review != nil
         }
         let model = studio.library, draft = model.reviewDraft, i = menuItem.tag
+        if menuItem.action == #selector(back(_:)) {
+            if model.showingExport {
+                menuItem.title = model.exportPage?.outcome == nil ? "Review While Exporting" : "Back to Review"
+            } else { menuItem.title = "Back to Archive" }
+            return studio.canGoBack
+        }
         guard ReviewPage.allCases.indices.contains(i), ShelfStyle.allCases.indices.contains(i) else { return false }
         let tool = ReviewPage.allCases[i], style = ShelfStyle.allCases[i]
         menuItem.title = model.inReview ? tool.rawValue : style.rawValue
         let selected = model.inReview ? draft.desk.page == tool : model.index.style == style
         menuItem.state = selected && studio.page == .archive ? .on : .off
-        guard studio.page == .archive, NSApp.keyWindow?.sheetParent == nil,
+        guard studio.page == .archive, !model.showingExport, NSApp.keyWindow?.sheetParent == nil,
               NSApp.keyWindow?.attachedSheet == nil else { return false }
         return model.inReview ? model.take != nil && !draft.changing : !model.loading
+    }
+
+    @objc private func back(_ item: NSMenuItem) {
+        studio.goBack()
     }
 
     @objc private func toggleSound() { studio.screen.tubeSound.enabled.toggle() }

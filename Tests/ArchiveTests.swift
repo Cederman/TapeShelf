@@ -210,6 +210,24 @@ import SwiftUI
         precondition(model.player.master === decoder && model.player.point == 480)
         // No export may replace the original player or reset its position.
         let viewing = model.latest!
+        func finished(_ movie: URL, chapters: Int, cuts: Int, length: Int) throws {
+            guard let page = model.exportPage, case .saved(let summary) = page.outcome else {
+                throw ArchiveError(model.notice ?? "No export summary.")
+            }
+            precondition(model.showingExport && screen.exportJob == nil && !screen.libraryExport)
+            precondition(page.power.closing?.stage == .published && page.power.closing?.percent == 100)
+            precondition(summary.file == movie && summary.chapters == chapters && summary.cuts == cuts)
+            let size = try movie.resourceValues(forKeys:[.fileSizeKey]).fileSize!
+            precondition(summary.bytes == Int64(size) && size > 0 && summary.durationMS == length)
+            if summary.lossless { try render(model,"exported-mkv",1060,784) }
+            else if cuts == 0 { try render(model,"exported-real",1060,784) }
+            else { try render(model,"exported-real-small",706,522,enhanced:true) }
+            model.returnToReview(page.job)
+            precondition(model.exportPage == nil && model.latest == nil && model.player.master === decoder)
+            precondition(model.player.point == 480 && !model.player.running)
+        }
+        let timing: ReviewLog = try LocalStore.load(viewing.deletingPathExtension().appendingPathExtension("json"))
+        try finished(viewing,chapters:0,cuts:0,length:timing.frames*20)
         let desk = model.reviewDraft.desk
         let base = model.take!
         let protected = TapeEdits.Omission(cut:ReviewedCut(startMS:0,endMS:120,reason:"manual"))
@@ -238,6 +256,35 @@ import SwiftUI
         precondition(proof.reviewedCuts == [cut.cut] && proof.chapters?.first?.movieMS == 280)
         precondition(model.ready?.copy == viewing && model.player.master === decoder && model.player.available)
         precondition(CatalogStore.playbackLog(derivative,for:saved) == nil)
+        try finished(derivative,chapters:2,cuts:1,length:proof.frames*20)
+        precondition(desk.page == .chapters && desk.zoomed)
+        let lossless = try MKVExport(clip:model.take!,session:saved)
+        model.makeMKV(lossless,replacing:nil)
+        PreviewTests.wait { !model.busy }
+        try finished(lossless.destination,chapters:lossless.markers.count,cuts:0,length:lossless.duration)
+        precondition(model.take?.lastExport?.chapters == lossless.markers)
+        let digest = try LocalStore.hash(lossless.destination)
+        // Refusing a replacement must leave the saved copy intact and
+        // offer no file actions for the failed attempt.
+        model.makeMKV(lossless,replacing:nil)
+        PreviewTests.wait { !model.busy }
+        guard let failed = model.exportPage, case .failed = failed.outcome else {
+            throw ArchiveError("Missing explanation for an existing MKV.")
+        }
+        let unchanged = try LocalStore.hash(lossless.destination)
+        precondition(digest == unchanged && model.latest == nil && failed.power.closing?.stage != .published)
+        model.returnToReview(failed.job)
+        let copies = try inventory().filter { $0.hasSuffix(".mp4") }
+        model.makeMovie(single,options:ReviewOptions(destination:root))
+        let cancelled = screen.exportJob!
+        cancelled.cancel()
+        PreviewTests.wait { !model.busy }
+        let remaining = try inventory().filter { $0.hasSuffix(".mp4") }
+        precondition(model.exportPage?.outcome == .cancelled && model.latest == nil && Set(copies) == Set(remaining))
+        model.returnToReview(cancelled)
+        precondition(model.exportPage == nil && model.player.master === decoder && model.player.point == 480)
+        print("PASS refused replacement and cancelled MP4 showed distinct results. The existing movies stayed intact.")
+        print("PASS saved MP4 and MKV summaries include verified size, duration and chapter count. Same paused playhead on return.")
         desk.undo(model)
         desk.undo(model)
         precondition(model.take?.edits == base.edits)

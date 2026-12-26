@@ -283,7 +283,11 @@ import SwiftUI
                      minimize?.keyEquivalent == "m" && minimize?.keyEquivalentModifierMask == .command)
         let undo = bar.item(withTitle:"Edit")?.submenu?.item(withTitle:"Undo")
         precondition(undo?.target === commands && undo?.keyEquivalent == "z" && undo?.keyEquivalentModifierMask == .command)
-        let tools = bar.item(withTitle:"Archive")!.submenu!.items
+        let menu = bar.item(withTitle:"Archive")!.submenu!
+        let tools = Array(menu.items.prefix(3))
+        let back = menu.item(withTitle:"Back to Archive")!
+        precondition(back.keyEquivalent == "[" && back.keyEquivalentModifierMask == .command)
+        precondition(!commands.validateMenuItem(back))
         precondition(tools.map(\.keyEquivalent) == ["1","2","3"] &&
                      tools.allSatisfy { $0.keyEquivalentModifierMask == [.option,.command] })
         let live = StudioCommands(state,page:.live)
@@ -297,7 +301,19 @@ import SwiftUI
         model.select(model.index.tapes[0])
         commands.selectTool(tools[2])
         precondition(model.reviewDraft.desk.page == .chapters && tools[2].title == "Chapters")
+        let demo = ReviewJob()
+        model.rehearseExport(demo)
+        precondition(!archive.active && !commands.validateMenuItem(tools[0]) && !commands.validateMenuItem(undo!))
+        precondition(commands.validateMenuItem(back) && back.title == "Review While Exporting")
+        precondition(NSApp.sendAction(back.action!,to:back.target,from:back))
+        precondition(archive.active && model.screen.exportJob === demo && !model.showingExport)
+        model.showExport(demo)
+        model.rehearseExport(demo,outcome:.cancelled)
+        precondition(commands.validateMenuItem(back) && back.title == "Back to Review")
+        precondition(NSApp.sendAction(back.action!,to:back.target,from:back))
+        precondition(archive.active && model.inReview && model.exportPage == nil)
         model.reviewDraft.changing = true
+        precondition(!commands.validateMenuItem(back))
         commands.selectTool(tools[0])
         precondition(model.reviewDraft.desk.page == .chapters)
         model.reviewDraft.changing = false

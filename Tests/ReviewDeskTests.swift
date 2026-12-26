@@ -84,7 +84,9 @@ import AppKit
         let closeUp = scene.frame(width:1536,height:1024).offset(x:-244,y:80)
         try InterfaceTests.render(closeUp,as:"tv-detail",width:500,height:382)
         job.update(.checkSource,39,80,"Checking part 40 of 77",lossless:true)
-        let narrow = ReviewRoom(model:model,clip:model.take!,message:nil,height:264,job:job)
+        var narrow: some View {
+            RoomCaption(progress:job.progress,transition:nil) { ExportLegend(value:job.progress) }
+        }
         try InterfaceTests.render(ExportMeter(value:job.progress).padding().background(Paper.recess),
                                   as:"mkv-meter",width:590,height:85)
         try InterfaceTests.render(ExportMeter(value:job.progress).padding().background(Paper.recess),
@@ -93,8 +95,7 @@ import AppKit
         job.update(.validate,56,80,"Checking sound",lossless:true)
         print("PASS separate red, gold and mint fills on the illustrated TV through all three export passes.")
         for (tag,w,h) in [("tall",360.0,575.0),("high",360,202),("standard",539,422)] {
-            let room = ReviewRoom(model:model,clip:model.take!,message:nil,height:h,job:job)
-            try InterfaceTests.render(room,as:"tv-caption-"+tag,width:w,height:h,enhanced:tag=="high")
+            try InterfaceTests.render(narrow,as:"tv-caption-"+tag,width:w,height:h,enhanced:tag=="high")
         }
         job.update(.decode,61_200,87_400,"Picture & sound")
         try InterfaceTests.render(narrow,as:"tv-mp4",width:380,height:264,enhanced:true)
@@ -129,37 +130,98 @@ import AppKit
         precondition(readings == [[initial],[initial],[cancelled.progress]])
         for n in 1...400 { job.update(.copy,n,800,"Copying",lossless:true) }
         let latest = job.progress
+        let changed = job.lastProgressTime
+        job.update(.copy,400,800,"Copying",lossless:true)
+        precondition(job.lastProgressTime == changed)
         try until { readings[0].last == latest && readings[1].last == latest }
         job.update(.validate,3,4,"Checking MKV",lossless:true)
-        try job.publishMKV {}
+        try job.publish(lossless:true) {}
         let published = job.progress
         try until { readings[0].last == published && readings[1].last == published }
         precondition(readings[0] == [initial,latest,published] && readings[1] == readings[0])
+        let fast = ReviewJob()
+        try fast.publish(lossless:false) {
+            fast.cancel()
+            precondition(!fast.progress.cancelling)
+        }
+        fast.cancel()
+        precondition(fast.progress.stage == .published && !fast.progress.cancelling)
+        var renamed = false
+        do {
+            try cancelled.publish(lossless:false) { renamed = true }
+            preconditionFailure("Published a cancelled movie.")
+        } catch { precondition(!renamed) }
         print("PASS both export meters agree after 400 updates. Cancellation and completion replace queued progress.")
     }
 
+    static func progressGraphics() throws {
+        // Check the whole track, including the two seams and the moving
+        // edge. A white position marker or separate capsules fail this.
+        let partial = MovieProgress(stage:.validate,done:1,total:2)
+        let bar = try InterfaceTests.render(PassLine(value:partial).background(Enamel.night)
+            .frame(width:450,height:24).background(Enamel.night),as:"pass-line",width:450,height:24)
+        func rgb(_ x: Int,_ y: Int) -> SIMD3<Double> {
+            let c = bar.colorAt(x:x*bar.pixelsWide/450,y:y*bar.pixelsHigh/24)!.usingColorSpace(.sRGB)!
+            return SIMD3(c.redComponent,c.greenComponent,c.blueComponent)
+        }
+        let fills = [rgb(50,12),rgb(200,12),rgb(330,12),rgb(410,12)]
+        precondition(fills[0].x > fills[0].y && fills[1].y > fills[0].y && fills[2].y > fills[2].x)
+        for x in 6..<444 {
+            let colour = fills[x < 150 ? 0 : x < 300 ? 1 : x < 375 ? 2 : 3]
+            for y in 1..<23 {
+                let target = (8..<16).contains(y) ? colour : rgb(0,0)
+                let delta = rgb(x,y)-target
+                guard (delta*delta).sum() < 0.001 else {
+                    throw ArchiveError("Unexpected export bar colour at \(x), \(y).")
+                }
+            }
+        }
+        for step in 0...200 {
+            let t = Double(step)/100
+            let a = ExportReel(travel:t,left:true), b = ExportReel(travel:t,left:false)
+            let area = ExportReel.hub*ExportReel.hub+ExportReel.full*ExportReel.full
+            precondition(abs(a.radius*a.radius+b.radius*b.radius-area) < 0.00001)
+            let mirror = ExportReel(travel:2-t,left:true)
+            precondition(abs(mirror.degrees-a.degrees) < 0.00001)
+        }
+        precondition(ExportReel(travel:0.1,left:true).degrees < ExportReel(travel:0.1,left:false).degrees)
+        for lossless in [false,true] {
+            var last = MovieProgress()
+            let phases: [MovieProgress.Stage] = lossless ? [.checkSource,.copy,.validate] : [.convert,.decode,.validate]
+            for stage in phases {
+                for n in 0..<(stage == .validate ? 20 : 21) {
+                    let p = MovieProgress(stage:stage,done:n,total:20,lossless:lossless)
+                    precondition(p.percent >= last.percent && p.percent < 100 && p.tapeTravel >= last.tapeTravel)
+                    if stage == .copy || stage == .convert, n == 20 { precondition(p.tapeTravel == 1) }
+                    last = p
+                }
+            }
+            precondition(last.savingFiles && last.tapeTravel == 2 && last.overall < 1)
+        }
+        for (name,stage,n) in [("start",MovieProgress.Stage.convert,0),("half",.convert,10),
+                               ("full",.convert,20),("return",.decode,15),("park",.validate,19)] {
+            let p = MovieProgress(stage:stage,done:n,total:20)
+            try InterfaceTests.render(DeckCartridge(progress:nil,export:p).background(Enamel.night),
+                                      as:"reels-"+name,width:300,height:153)
+        }
+        print("PASS one continuous 8 pt progress bar, equal tape area and rewind before file publication for MP4 and MKV.")
+    }
+
     static func tube() throws {
-        let clip = UUID(), job = ReviewJob()
+        let job = ReviewJob()
         job.update(.convert,15,100,"Picture")
-        let idle = TubeSource(recording:clip,job:nil)
-        let active = TubeSource(recording:clip,job:job)
-        let other = TubeSource(recording:UUID(),job:nil)
         let first = job.progress
-        let opening = TubeTransition.change(from:idle,to:active,during:nil,at:0)!
-        let closing = TubeTransition.change(from:active,to:idle,during:nil,at:0)!
+        let opening = TubeTransition(start:0,closing:nil)
+        let closing = TubeTransition(start:0,closing:first)
         precondition(closing.closing == first && opening.closing == nil)
         precondition(opening.beam(at:0) == .off && opening.beam(at:1) == .on)
         precondition(closing.beam(at:0) == .on && closing.beam(at:1) == .off)
-        precondition(TubeTransition.change(from:active,to:other,during:opening,at:0.1) == nil)
-        precondition(TubeTransition.change(from:other,to:active,during:nil,at:0) == nil)
-        var playback = idle
-        playback.picture = true
-        precondition(TubeTransition.change(from:active,to:playback,during:nil,at:0) == nil)
-        var reduced = active
-        reduced.reduced = true
-        precondition(TubeTransition.change(from:idle,to:reduced,during:nil,at:0) == nil)
-        let reversal = TubeTransition.change(from:idle,to:active,during:closing,at:0.12)!
-        precondition(reversal.beam(at:0.12) == closing.beam(at:0.12))
+        let instant = opening.switchOff(first,at:0.12)
+        for n in 0...20 { precondition(instant.beam(at:0.12+Double(n)*0.03).light == 0) }
+        let reversal = opening.switchOff(first,at:0.47)
+        precondition(reversal.beam(at:0.47) == opening.beam(at:0.47))
+        precondition(BeamEnvelope.ignite(0.44).light == 0 && BeamEnvelope.ignite(0.44).bloom > 0.8)
+        precondition(BeamEnvelope.ignite(0.8).light > 0.7)
         let warm = BeamEnvelope.ignite(0.25), spot = BeamEnvelope.collapse(0.55)
         precondition(warm.width > 0.8 && warm.height > 0.65 && warm.spark == 0 && spot.spark > 0.9 && spot.width == 0)
         precondition((1.02...1.03).contains(BeamEnvelope.ignite(0.55).width))
@@ -167,9 +229,9 @@ import AppKit
         precondition(TubeChannel.meter(first).smooth(reduced:false) && !TubeChannel.meter(first).smooth(reduced:true))
         job.cancel()
         precondition(job.progress.cancelling && !TubeChannel.meter(job.progress).smooth(reduced:false))
-        precondition(job.progress.reelShare == first.reelShare && closing.closing == first)
+        precondition(job.progress.overall == first.overall && closing.closing == first)
         let published = MovieProgress(stage:.published)
-        precondition(!TubeChannel.meter(published).smooth(reduced:false) && published.reelShare == 1)
+        precondition(!TubeChannel.meter(published).smooth(reduced:false) && published.overall == 1)
         let screen = Screen()
         precondition(TubeSound.allowed(enabled:true,system:true,visible:true,screen:screen))
         precondition(!TubeSound.allowed(enabled:false,system:true,visible:true,screen:screen))
@@ -356,8 +418,67 @@ import AppKit
         print("PASS clearing and undoing a title in the field editor keeps every chapter and the previous trim.")
     }
 
+    static func exportJourney(_ model: ShelfModel) throws {
+        let desk = model.reviewDraft.desk, previous = desk.page
+        desk.page = .chapters
+        let point = model.player.point
+        func shots(_ tag: String) throws {
+            // Stable frames independent of how fast the host lays out.
+            let page = model.exportPage!
+            let clock = page.power.start+page.power.duration
+            let view = ArchiveView(model:model).environment(\.illustrationTime,clock)
+            try InterfaceTests.render(view,as:"flow-"+tag,width:1060,height:784)
+            try InterfaceTests.render(view,as:"flow-"+tag+"-small",width:706,height:522,enhanced:true)
+        }
+        let movie = URL(fileURLWithPath:"/Movies/Recording.mkv")
+        let work = ReviewJob()
+        work.update(.copy,50_600,92_000,"Picture & sound",lossless:true)
+        model.rehearseExport(work)
+        precondition(model.showingExport && work.progress.percent == 51)
+        let page = model.exportPage!
+        precondition(page.transition(at:page.power.start,reduced:false) == page.power)
+        precondition(page.transition(at:page.power.start,reduced:true) == nil)
+        precondition(page.transition(at:page.power.start+1,reduced:false) == nil)
+        try shots("writing")
+        model.returnToReview(work)
+        precondition(!model.showingExport && model.screen.exportJob === work)
+        model.showExport(work)
+        work.update(.validate,3,4,"Checking chapters",lossless:true)
+        try shots("checking")
+        work.cancel()
+        try shots("cancel")
+        model.rehearseExport(work,outcome:.cancelled)
+        precondition(model.exportPage?.outcome == .cancelled && model.screen.exportJob == nil)
+        try shots("cancelled")
+        model.returnToReview(work)
+
+        let fail = ReviewJob()
+        fail.update(.decode,20,100,"Checking format")
+        model.rehearseExport(fail,outcome:.failed("Check that the destination drive is still connected."))
+        try shots("failed")
+        model.returnToReview(fail)
+
+        for file in [movie,URL(fileURLWithPath:"/Movies/VHS 2026-04-15T09-53-00Z FEC9F411-E25D-4548-863D-BFFEB9F69C99.mp4")] {
+            let job = ReviewJob()
+            let summary = ExportSummary(file:file,durationMS:92_000,chapters:3)
+            try job.publish(lossless:summary.lossless) {}
+            model.rehearseExport(job,outcome:.saved(summary))
+            model.returnToReview(work)
+            precondition(model.exportPage?.outcome == .saved(summary) && model.showingExport)
+            precondition(model.exportPage?.power.closing?.stage == .published && job.progress.percent == 100)
+            try shots(summary.lossless ? "ready" : "mp4")
+            model.returnToReview(job)
+            precondition(model.exportPage == nil && model.reviewDraft.desk === desk &&
+                         desk.page == .chapters && model.player.point == point)
+        }
+        desk.page = previous
+        print("PASS export in the foreground and background, cancellation, failure, two saved summaries and explicit return.")
+    }
+
     static func run(_ model: ShelfModel) throws {
+        try progressGraphics()
         try exportScreen(model)
+        try exportJourney(model)
         try progressReadings()
         try tube()
         let draft = model.reviewDraft

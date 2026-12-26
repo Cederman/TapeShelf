@@ -69,7 +69,7 @@ struct ArchiveView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduced
     private func returnToShelf() {
-        guard model.inReview, !edit, !locations, !confirmRecovery, model.reviewDraft.desk.saveName(model) else { return }
+        guard model.inReview, !model.showingExport, !edit, !locations, !confirmRecovery, model.reviewDraft.desk.saveName(model) else { return }
         resumeFocus = model.index.selected
         model.back()
     }
@@ -444,7 +444,14 @@ struct ArchiveView: View {
         GeometryReader { geo in
             let h = geo.size.height
             let cover = h < 570 ? 96.0 : min(162,max(110,h*0.18))
-            archive(coverHeight:cover)
+            Group {
+                if let page = model.exportPage, !page.minimized {
+                    ArchiveExportView(model:model,page:page)
+                        .id(ObjectIdentifier(page.job))
+                } else {
+                    archive(coverHeight:cover)
+                }
+            }
                 .onChange(of:model.search) { _,_ in
                     resumeFocus = nil
                     position.scrollTo(edge:.top)
@@ -464,7 +471,21 @@ struct ArchiveView: View {
                 if !model.index.tapes.isEmpty { filters }
             }
             Divider()
-            if let progress = model.progress {
+            if let page = model.exportPage {
+                HStack(spacing:12) {
+                    if let outcome = page.outcome {
+                        Text(outcome.stopped ?? "Export complete").font(style.title)
+                        Spacer()
+                        Button("Show Summary") { model.showExport(page.job) }
+                        Button("Done") { model.returnToReview(page.job) }
+                    } else {
+                        ExportStatus(job:page.job)
+                        Button("Show Export") { model.showExport(page.job) }
+                    }
+                }
+                .buttonStyle(PaperKey(compact:true))
+                .padding(.horizontal,20).padding(.vertical,10).background(Paper.recess)
+            } else if let progress = model.progress {
                 Group {
                     if let job = model.screen.exportJob {
                         ExportStatus(job:job)
@@ -492,13 +513,8 @@ struct ArchiveView: View {
             }
             if model.inReview, let tape = model.current {
                 TapeReview(model:model,tape:tape,player:model.player)
-                    .onKeyPress(keys:["["]) { key in
-                        guard key.modifiers == .command else { return .ignored }
-                        returnToShelf()
-                        return .handled
-                    }
             } else { collection }
-            if !model.inReview {
+            if !model.inReview && !model.index.tapes.isEmpty {
                 Divider()
                 HStack(spacing:10) {
                     if model.loading { ProgressView().controlSize(.mini) }
