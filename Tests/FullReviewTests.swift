@@ -102,12 +102,30 @@ enum FullReviewTests {
             throw ArchiveError("Capture found \(automatic.map(\.atMS)) ms. Find Scenes found \(changes.map(\.atMS)) ms.")
         }
         precondition(project.edits.suggestions(report.runs,duration:session.lengthMS).count == 1)
-        var plan = project.edits
+        let store = CatalogStore(directory:root.appendingPathComponent("Test library",isDirectory:true))
+        var catalog = CatalogStore.refresh(FamilyCatalog(),specific:[folder.deletingLastPathComponent()]).catalog
+        guard let take = catalog.tapes.first?.takes.first, take.id == session.id,
+              take.edits == project.edits, var named = automatic.first(where:{ $0.atMS == scene.atMS }) else {
+            throw ArchiveError("Archive didn’t pick up the detected chapters.")
+        }
+        var plan = take.edits
+        named.title = "Kväll hemma"
+        named.atMS = 64_000
+        try plan.approve(named)
         plan.removeAutomaticChapters()
         plan.removals = plan.suggestions(report.runs,duration:session.lengthMS)
         precondition(plan.cuts.count == 1 && plan.cuts[0].startMS == 22_000 && plan.cuts[0].endMS == 41_000)
-        try plan.approve(ApprovedChapter(atMS:64_000,title:"Kväll hemma",suggestedMS:scene.atMS))
         try plan.checked(duration:session.lengthMS,marks:session.moments.map(\.atMS))
+        try catalog.edit(session.id) { $0.decisions = plan }
+        _ = try store.commit(catalog)
+        let reopened = try store.load()
+        var saved = reopened.tapes[0].takes[0].edits
+        precondition(saved == plan && saved.chapters.count == 1 && !saved.chapters[0].isAutomatic)
+        saved.addScenes(changes)
+        precondition(saved == plan && saved.dismissed == [42_000])
+        saved.restoreScenes(origin:project.originMS)
+        precondition(saved.chapters.count == 2 && saved.chapters[0].isAutomatic && saved.chapters[1] == plan.chapters[0])
+        print("PASS Archive reopened the renamed and moved chapter. A rescan respected removal. Restore brought back the other chapter.")
         let request = MovieSelection(folder,session:session,cuts:plan.cuts,chapters:plan.chapters)
         let copy = try ReviewJob().export(selections:[request],options:ReviewOptions(destination:root))
         try ChapterExportTests.inspect(copy,tools:tools,starts:[0,45_000],names:["Opening","Kväll hemma"],length:73_000)
