@@ -64,6 +64,7 @@ struct ArchiveView: View {
     @Environment(\.readingStyle) private var style
     @State private var resumeFocus: UUID?
     @State private var placedSelection = false
+    @State private var rowIdentity = false
     @State private var position = ScrollPosition()
 
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -396,11 +397,7 @@ struct ArchiveView: View {
                                 if !title.isEmpty { Text(title).font(Paper.title(19)).tapeHeading().padding(.top,3) }
                                 group(grouped[title] ?? [],layout:layout,columns:columns,width:width)
                             }
-                        }
-                        // Reusing the previous layout's rows can leave the
-                        // list blank when the last tape has keyboard focus.
-                        .id(model.index.style)
-                        .padding(.horizontal,20).padding(.vertical,14)
+                        }.id(rowIdentity).padding(.horizontal,20).padding(.vertical,14)
                     }
                     .scrollPosition($position)
                     .onChange(of:focused ?? model.index.selected) { _,id in
@@ -410,6 +407,13 @@ struct ArchiveView: View {
                         if let id, !searching { studio?.priorTape = id }
                     }
                     .onChange(of:model.index.style) { _,_ in
+                        // Keep the first screen cheap. After scrolling, old
+                        // rows can leave a blank list or handle arrow keys
+                        // with the previous layout's column count.
+                        if position.isPositionedByUser || position.edge == .bottom ||
+                           (focused ?? model.index.selected) != layout.ids.first {
+                            rowIdentity.toggle()
+                        }
                         if !searching, let focused { resumeFocus = focused }
                     }
                     .onChange(of:columns) { _,_ in
