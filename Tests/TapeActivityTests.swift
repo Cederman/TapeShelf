@@ -4,7 +4,7 @@ import Foundation
 // Numeric observations only. These tests never open a camera, a family
 // recording, a media helper or an audio device.
 enum TapeActivityTests {
-    private static func reading(idle: Bool) -> CaptureReading {
+    static func reading(idle: Bool) -> CaptureReading {
         CaptureReading(endHostNS:"1",intervalMS:1_000,
             classification:idle ? "uncertain" : "movingWithAudio",
             blankState:"watching",idleRunMS:0,playbackSeen:false,

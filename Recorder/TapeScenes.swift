@@ -26,40 +26,57 @@ enum TapeScenes {
     static func identify(frames: [SceneFrame], activity: TapeActivity?, durationMS: Int) -> [TapeChapter] {
         guard ArchiveSession.times.contains(durationMS), durationMS > 0,
               activity == nil || activity?.durationMS == durationMS else { return [] }
-        var found = activity.map(returns) ?? []
-        let samples = activity?.samples ?? []
-        var cursor = 0
-        var context = [Appearance]()
-        context.reserveCapacity(side*2)
+        var detector = Detector()
         let ordered = frames.sorted { $0.atMS < $1.atMS }
         for (index, frame) in ordered.enumerated() {
             if index % 128 == 0 && Task.isCancelled { return [] }
             let t = frame.atMS
             guard (0..<durationMS).contains(t) else { continue }
-            while cursor < samples.count && samples[cursor].endMS <= t {
-                // A short loss of signal can fall between two sample times.
-                if !samples[cursor].sceneContext { context.removeAll(keepingCapacity: true) }
-                cursor += 1
-            }
-            // Never compare across a dropout, duplicate timestamp, hole in
-            // the decoder output or missing sample in the thumbnail series.
-            guard (index == 0 || ordered[index-1].atMS != t),
-                  (index+1 == ordered.count || ordered[index+1].atMS != t),
-                  (activity == nil || (cursor < samples.count && samples[cursor].sceneContext)),
-                  let next = Appearance(frame) else {
-                context.removeAll(keepingCapacity: true)
-                continue
-            }
-            if let previous = context.last, !(700...1_300).contains(t-previous.atMS) {
-                context.removeAll(keepingCapacity: true)
-            }
+            if (index > 0 && ordered[index-1].atMS == t) ||
+               (index+1 < ordered.count && ordered[index+1].atMS == t) {
+                detector.reset()
+            } else { detector.observe(frame) }
+        }
+        return detector.results(activity:activity)
+    }
+
+    // Keep twenty small picture descriptions and the time span of each
+    // likely break. During capture the verified log arrives after the video.
+    struct Detector {
+        private var context = [Appearance]()
+        private var candidates = [(span:ClosedRange<Int>,chapter:TapeChapter)]()
+
+        mutating func reset() { context.removeAll(keepingCapacity:true) }
+
+        mutating func observe(_ frame: SceneFrame) {
+            guard let next = Appearance(frame) else { reset(); return }
+            if let previous = context.last, !(700...1_300).contains(next.atMS-previous.atMS) { reset() }
             context.append(next)
             if context.count == side*2 {
-                if let change = change(in: context) { found.append(change) }
+                if let change = change(in:context) {
+                    candidates.append((context[0].atMS...next.atMS,change))
+                }
                 context.removeFirst()
             }
         }
 
+        func results(activity: TapeActivity?, limit: Int = .max) -> [TapeChapter] {
+            var found = activity.map(returns) ?? []
+            // A loss of signal can fall between two pictures. Reject any
+            // comparison that spans even a short gap or damaged interval.
+            let excluded = activity?.samples.filter { !$0.sceneContext } ?? []
+            var cursor = 0
+            for (span,chapter) in candidates {
+                while cursor < excluded.count && excluded[cursor].endMS <= span.lowerBound { cursor += 1 }
+                if cursor < excluded.count && excluded[cursor].startMS <= span.upperBound { continue }
+                if let activity, span.upperBound >= activity.durationMS { continue }
+                found.append(chapter)
+            }
+            return strongest(found,limit:limit)
+        }
+    }
+
+    private static func strongest(_ found: [TapeChapter], limit: Int) -> [TapeChapter] {
         // Give returns priority over nearby changes and retain the strongest
         // change in a burst of edits. Adjacent buckets suffice at any length.
         var kept = [Int: TapeChapter]()
@@ -74,6 +91,7 @@ enum TapeScenes {
                 return abs(candidate.atMS-other.atMS) < spacingMS
             }
             if !nearby { kept[bin] = candidate }
+            if kept.count >= limit { break }
         }
         return kept.values.sorted { $0.atMS < $1.atMS }
     }

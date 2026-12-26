@@ -124,7 +124,7 @@ Finish any open dialog first. If a save fails, Tape Shelf stays open so you can 
 
 Every attempt gets a separate folder. Inside `Capture/`, Tape Shelf normally closes a part about every 15 seconds. It can check each part while the next one records. After an interruption, recovery can use the completed parts and check what survived in the last one. Keep the numbered FFV1/PCM files with their indexes.
 
-Once checks finish, the folder also contains `Recording.tapeshelf`. Double-click it to review the recording. For a single lossless movie with the original interlaced picture and sound, choose **Archive → Chapters → Export MKV**. The movie sits beside the project. [Back up the whole folder](ARCHIVE.md#move-or-back-up).
+Once checks finish, the folder also contains `Recording.tapeshelf`. Double-click it to review the recording. **Chapters** shows any [scene breaks](SMART-TRIM.md#find-chapters) found during capture. Check the names and positions before exporting. For a single lossless movie with the original interlaced picture and sound, choose **Archive → Chapters → Export MKV**. The movie sits beside the project. [Back up the whole folder](ARCHIVE.md#move-or-back-up).
 
 By default the MP4 uses 768 × 576 square pixels at 50 frames/s. The top field first assumption matched a short PAL test. Check motion and speech on other tapes before a long transfer. The timing report estimates the difference between the capture clocks. Only watching a recognizable movement with matching sound can establish whether it looks in sync.
 

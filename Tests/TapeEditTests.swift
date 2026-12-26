@@ -17,6 +17,23 @@ enum TapeEditTests {
         var rescanned = try JSONDecoder().decode(TapeEdits.self,from:saved)
         rescanned.addScenes(scenes)
         precondition(rescanned == longTape && rescanned.chapters[1] == moved)
+        var batch = rescanned
+        var changed = batch.chapters[0]
+        changed.title = "Evening"
+        try batch.approve(changed)
+        var shifted = batch.chapters[2]
+        shifted.atMS += 40
+        try batch.approve(shifted)
+        batch.removeAutomaticChapters()
+        precondition(batch.chapters.map(\.id) == [changed.id,manual.id,shifted.id])
+        batch.addScenes(scenes)
+        precondition(batch.chapters.count == 3)
+        batch.restoreScenes(origin:0)
+        precondition(batch.chapters.count == 539 && batch.dismissed.isEmpty)
+        precondition(batch.chapters[0].title == "Evening" && batch.chapters[2].atMS == shifted.atMS)
+        let legacy = Data(#"{"atMS":8000,"id":"00000000-0000-0000-0000-000000000001","title":"Chapter 1","suggestedMS":8000}"#.utf8)
+        let original = try JSONDecoder().decode(ApprovedChapter.self,from:legacy)
+        precondition(!original.isAutomatic)
         let duration = 10_800_000
         try rescanned.checked(duration:duration)
         let snapshot = try MKVMarker.snapshot(rescanned.chapters,origin:0,end:duration)
@@ -39,6 +56,14 @@ enum TapeEditTests {
         precondition(proposed.count == 2 && edits.cuts.isEmpty)
         precondition(proposed[0].cut.startMS == 0 && proposed[0].cut.endMS == 19_000)
         precondition(proposed[1].cut.startMS == 44_040 && proposed[1].cut.endMS == 69_000)
+        // The measured return at 70,009 ms rounds to the previous PAL frame.
+        var returned = edits
+        returned.addScenes([TapeChapter(atMS:70_000,kind:.resume,strength:1,detail:"Return")])
+        precondition(returned.suggestions(runs,duration:span).map(\.cut) == proposed.map(\.cut))
+        var named = returned.chapters[0]
+        named.title = "Evening"
+        try returned.approve(named)
+        precondition(returned.protects(runs[1]))
         edits.keep(runs[0])
         precondition(edits.suggestions(runs,duration:span).count == 1)
         edits.include(proposed[1])

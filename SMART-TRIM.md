@@ -28,7 +28,7 @@ Click a chapter flag to jump to it. Closely spaced flags appear as short ticks. 
 3. **Select Likely Blanks** selects only the strongest remaining candidates. It leaves about a second of material at each inside edge. Review the shaded areas before exporting. Use **Undo** (⌘Z) for recent changes in this clip.
 4. Check **Export** in the review panel for the remaining movie duration. **Export…** (⌘E) opens a summary of the proposed movie. Check the duration, removed ranges, chapter times, picture and sound before starting the export.
 
-The project saves your decisions separately from the measurements. A valid, finished [signal log](CAPTURE-LOG.md) supplies the evidence. A missing or inconsistent log leaves manual trimming available. Long idle, dark, quiet camera and quiet still sections become visible for inspection after 8, 12, 20 and 30 seconds respectively. Batch selection requires at least 15 seconds of steady idle video with consistent low sound and evidence of recorded activity nearby. A marked moment or saved chapter within two seconds of the section protects it. A cut cannot remove an existing moment or chapter.
+The project saves your decisions separately from the measurements. A valid, finished [signal log](CAPTURE-LOG.md) supplies the evidence. A missing or inconsistent log leaves manual trimming available. Long idle, dark, quiet camera and quiet still sections become visible for inspection after 8, 12, 20 and 30 seconds respectively. Batch selection requires at least 15 seconds of steady idle video with consistent low sound and evidence of recorded activity nearby. A marked moment or chapter within two seconds protects the section. The one exception is an untouched automatic chapter right where playback resumes. A cut cannot remove an existing moment or chapter.
 
 ## Check an interrupted take
 
@@ -38,13 +38,16 @@ If footage repeats, mark the repeated section with **New Cut…**. Compare **Ori
 
 ## Find chapters
 
-1. Open **Chapters** (⌥⌘3) and choose **Find Scenes**. The scan reads the original pictures on this Mac. Cancelling leaves your saved chapters in place.
+Tape Shelf looks for scene changes as you record. After the file checks it saves up to 254 breaks in the project, leaving room for **Opening** in an MP4. It skips samples when the recorder is busy. A short recording or one without a usable signal log may open without chapters.
+
+1. Open **Chapters** (⌥⌘3). To check an older recording or look for missed scenes, choose **Find Scenes** or **Scan Again**. This reads the originals on your Mac and can take a while. Cancelling keeps your saved chapters.
 2. Review the pictures in time order. Each card shows the start time and a picture from just after the break when one is available. Click the title to rename it. **Tab** saves and moves to the next title. **Shift-Tab** goes back. Leave a name such as **Chapter 2** if you’re unsure.
 3. Choose **Preview** to play a few seconds on either side. The playhead and keyboard focus return to that chapter.
 4. Drag the playhead to a scene and choose **Add at Playhead**. To move an existing chapter, open the sliders on its card and choose **Move to Playhead** or **Adjust Time…**. The latter lets you step one frame at a time.
-5. Click the bin to remove a false break. **Undo** (⌘Z) restores it. **Scan Again** keeps your names, moves and removals. **Restore Removed Suggestions** brings back suggestions from the current scan. Archive search includes saved chapter titles.
+5. Click the bin to remove a false break. **⌘Z** restores it. While typing, **⌘Z** undoes text changes. After you save, it undoes one edit at a time. The detected chapters are your starting point.
+6. To clear the automatic chapters, open the count above the cards, for example **2 detected**, and choose **Remove 2 detected chapters**. Chapters you added, renamed or moved stay put. **⌘Z** undoes the removal. **Scan Again** respects removals. Choose **Restore** or **Restore Removed Suggestions** to bring back removed suggestions outside your cuts without another scan.
 
-With large text the cards appear in one column. Use the chapter menu to jump to a distant scene. On long lists the menu groups chapters by number.
+Archive search includes saved chapter titles. With large text the cards appear in one column. Use the chapter menu to jump to a distant scene. On long lists the menu groups chapters by number.
 
 A beach followed by a living room is a good candidate. A quick pan, flash or return to the same shot is a poor one. The scan samples roughly one picture per second, compares colour and composition over about ten seconds on each side and groups nearby suggestions. It can miss short scenes, gradual transitions and similar-looking settings. The camera’s original record button events and location are unknown.
 

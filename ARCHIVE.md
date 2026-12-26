@@ -46,7 +46,7 @@ If you quit during review, open Archive again to pick up where you paused. Tape 
 | ⌥⌘1, ⌥⌘2, ⌥⌘3 | Switch between Tape, Smart Trim and Chapters |
 | ⌥⌘← and ⌥⌘→ | Previous or next note, section or chapter in the active tool |
 | Z | Switch between the full recording and a closer view of the timeline |
-| ⌘Z | Undo a trim or chapter change in the current clip |
+| ⌘Z | Undo typing in a title, or undo the last saved trim or chapter edit |
 | Tab and Shift-Tab | Save a chapter name and move to the next or previous title |
 | ⌘E | Review MP4 export settings |
 | ⌘H | Hide Tape Shelf |

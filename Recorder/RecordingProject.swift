@@ -95,8 +95,8 @@ enum RecordingFolder {
 extension ArchiveSession {
     // Until the project is durable, keep the last in-progress manifest
     // recoverable. A finished recording must have both files.
-    func finishRecording(in folder: URL) throws {
-        if projectLayout == 1 && finished { try RecordingProject.create(for:self,in:folder) }
+    func finishRecording(in folder: URL, chapters: [TapeChapter] = []) throws {
+        if projectLayout == 1 && finished { try RecordingProject.create(for:self,in:folder,chapters:chapters) }
         try save(folder)
         try saveReport(folder)
     }
@@ -198,11 +198,16 @@ struct RecordingProject: Codable, Equatable, Sendable {
         return data
     }
 
-    static func create(for session: ArchiveSession, in capture: URL) throws {
+    static func create(for session: ArchiveSession, in capture: URL, chapters: [TapeChapter] = []) throws {
         let file = capture.deletingLastPathComponent().appendingPathComponent(RecordingFolder.projectName)
         let temp = file.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).project")
         defer { try? FileManager.default.removeItem(at:temp) }
-        try LocalStore.save(try Self(session).bytes(),to:temp)
+        var project = try Self(session)
+        // Optional chapter analysis must never prevent saving the recording.
+        var detected = TapeEdits()
+        detected.addScenes(chapters,origin:project.originMS)
+        if (try? detected.checked(duration:project.durationMS)) != nil { project.edits = detected }
+        try LocalStore.save(try project.bytes(),to:temp)
         try LocalStore.publish(temp,to:file)
     }
 

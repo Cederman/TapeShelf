@@ -9,6 +9,7 @@ struct FindingPicker<Item: Identifiable>: View where Item.ID == String {
     var description: (Item) -> String
     var choose: (Item) -> Void
     var step: (Int) -> Void
+    var concise = false
     @Environment(\.readingStyle) private var style
     var body: some View {
         let i = list.firstIndex(where:{ $0.id == selected.id }) ?? 0
@@ -27,7 +28,7 @@ struct FindingPicker<Item: Identifiable>: View where Item.ID == String {
             } label: {
                 HStack {
                     Spacer()
-                    Text("\(noun.capitalized) \(i+1) of \(list.count)").font(style.label.weight(.semibold))
+                    Text((concise ? "" : noun.capitalized + " ") + "\(i+1) of \(list.count)").font(style.label.weight(.semibold))
                         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.86)
                     Image(systemName:"chevron.down").font(.caption2)
                     Spacer()
@@ -153,7 +154,6 @@ struct EditFooter: View {
             .lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength:0)
             Button(action:commands { desk.undo(model) }) { Label("Undo",systemImage:"arrow.uturn.backward") }
-                .keyboardShortcut("z",modifiers:.command)
                 .accessibilityLabel("Undo last trim or chapter change")
                 .buttonStyle(DeckButton(compact:true))
                 .disabled(!desk.canUndo(clip) || (model.fileBusy && !desk.fixture))

@@ -43,7 +43,14 @@ import AppKit
         bar.addItem(section)
     }
 
-    private var editor: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+    // Removing or moving a chapter can focus the next title. Until the
+    // first keystroke, Undo still belongs to the last saved change.
+    private var editor: NSTextView? {
+        guard let view = NSApp.keyWindow?.firstResponder as? NSTextView else { return nil }
+        let desk = studio.library.reviewDraft.desk
+        if desk.titleField?.currentEditor() === view, desk.pendingName == nil { return nil }
+        return view
+    }
     private var review: ReviewDesk? {
         let model = studio.library, desk = model.reviewDraft.desk
         guard studio.page == .archive, model.inReview, desk.page != .notes,
@@ -54,7 +61,10 @@ import AppKit
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(undoEdit) { return editor?.undoManager?.canUndo == true || review != nil }
+        if menuItem.action == #selector(undoEdit) {
+            if let editor { return editor.undoManager?.canUndo == true }
+            return review != nil
+        }
         let model = studio.library, draft = model.reviewDraft, i = menuItem.tag
         guard ReviewPage.allCases.indices.contains(i), ShelfStyle.allCases.indices.contains(i) else { return false }
         let tool = ReviewPage.allCases[i], style = ShelfStyle.allCases[i]
@@ -75,7 +85,10 @@ import AppKit
     }
 
     @objc private func undoEdit() {
-        if let manager = editor?.undoManager, manager.canUndo { manager.undo() }
-        else { review?.undo(studio.library) }
+        if let editor {
+            if let manager = editor.undoManager, manager.canUndo { manager.undo() }
+            return
+        }
+        review?.undo(studio.library)
     }
 }

@@ -199,6 +199,7 @@ final class CaptureWriter: @unchecked Sendable {
     private var leadReadings = [CaptureReading]()
     private var lastFlag = [String:Int]()
     private let priority = RecordingPriority()
+    private let scenes = CaptureScenes()
     private var recentFrames = [FrameLocation]()
     private var waitingMarks = [UInt64:[Int]]()
 
@@ -660,6 +661,7 @@ final class CaptureWriter: @unchecked Sendable {
                 do {
                     try drain()
                     try seal()
+                    scenes.pause()
                     if manual {
                         cancelLimit()
                         progress.phase = .paused
@@ -918,6 +920,7 @@ final class CaptureWriter: @unchecked Sendable {
         }
         try current?.write(block)
         if block.source.video, let part = current?.part {
+            scenes.observe(block,available:priority.available)
             progress.video += 1
             let frame = FrameLocation(host:block.source.hostNS,part:part.id,frame:part.videoFrames,time:block.ms,damaged:!block.source.intact)
             recentFrames.append(frame)
@@ -1066,7 +1069,12 @@ final class CaptureWriter: @unchecked Sendable {
         }
         if let folder = paths {
             do {
-                try session.finishRecording(in:folder)
+                var chapters = [TapeChapter]()
+                if session.finished, session.failure == nil, (session.captureLog?.measurements ?? 0) > 0,
+                   let activity = try? TapeActivity.read(folder:folder,session:session) {
+                    chapters = scenes.chapters(activity:activity)
+                }
+                try session.finishRecording(in:folder,chapters:chapters)
             } catch {
                 session.failure = "Couldn’t finish saving the recording folder. Check the index, report and project. " + error.localizedDescription
                 progress.phase = .failed

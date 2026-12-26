@@ -108,7 +108,7 @@ struct ReviewedMovieSheet: View {
                     }
                 }
                 if !clip.edits.custom {
-                    Text("The export includes the full recording. Apply cuts or accept chapters to include those edits.")
+                    Text("The export includes the full recording. Go back to review if you want to add chapters or make cuts.")
                         .font(style.body).fixedSize(horizontal:false,vertical:true)
                 }
                 Text(clip.trim.trimmed ? "This export applies the edits above to the whole recording. Use Export a Range for your saved excerpt." :

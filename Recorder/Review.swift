@@ -75,6 +75,10 @@ struct ApprovedChapter: Identifiable, Codable, Equatable, Sendable {
     var atMS: Int
     var title: String
     var suggestedMS: Int? = nil
+    // Older projects can link a hand-written chapter to a suggestion.
+    // Only chapters we know are untouched belong to the removable batch.
+    var automatic: Bool? = nil
+    var isAutomatic: Bool { automatic == true && suggestedMS == atMS }
 
     // Keep both the QuickTime chapter track and MP4's compact chpl table
     // representable. The latter has byte-sized counts and title lengths.

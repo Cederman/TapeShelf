@@ -52,7 +52,6 @@ import AppKit
         desk.suggestions = TapeScenes.identify(frames:[],activity:activity,durationMS:clip.duration)
         desk.suggestions.append(TapeChapter(atMS:64_000,kind:.scene,strength:0.84,
                                            detail:"A sustained change in colour and framing."))
-        desk.analyzed = true
     }
 
     static func exportScreen(_ model: ShelfModel) throws {
@@ -163,6 +162,17 @@ import AppKit
         precondition(rows.count == 539)
         desk.chapterID = rows.first!.id
         try pair("long")
+        var detected = many
+        detected.chapters = many.chapters.map { chapter in
+            var value = chapter
+            value.suggestedMS = chapter.atMS
+            value.automatic = true
+            return value
+        }
+        try model.index.edit(clip.id) { $0.decisions = detected }
+        desk.chapterID = "hint-10780000"
+        try pair("detected")
+        try model.index.edit(clip.id) { $0.decisions = many }
         let step = { (delta: Int) in desk.step(delta,in:model) }
         desk.chapterID = rows.last!.id
         step(-1)
@@ -176,13 +186,43 @@ import AppKit
         print("PASS MKV receipt, stale and missing projects, 539 chapters in a three-hour review at both text sizes.")
     }
 
+    // Reproduce clearing a title in the native field editor. Keep the
+    // window offscreen so the test never takes keyboard focus from the Mac.
+    private static func undoTyping(_ model: ShelfModel, _ desk: ReviewDesk) {
+        let plan = model.take!.edits
+        let undoCount = desk.changes.count
+        let name = ChapterName(model:model,desk:desk,rows:desk.chapters(plan),index:1,enabled:true)
+        let host = NSHostingView(rootView:name.frame(width:240,height:28))
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:240,height:28),
+                              styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func title(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField { return field }
+            return view.subviews.lazy.compactMap { title(in:$0) }.first
+        }
+        guard let field = title(in:host), window.makeFirstResponder(field),
+              let editor = field.currentEditor() as? NSTextView else { fatalError("Missing chapter editor") }
+        editor.selectAll(nil)
+        editor.deleteBackward(nil)
+        precondition(editor.string.isEmpty && desk.pendingName?.text == "")
+        precondition(editor.undoManager?.canUndo == true)
+        editor.undoManager?.undo()
+        precondition(editor.string == plan.chapters[1].title)
+        window.makeFirstResponder(nil)
+        precondition(model.take!.edits == plan && desk.changes.count == undoCount && desk.pendingName == nil)
+        print("PASS clearing and undoing a title in the field editor keeps every chapter and the previous trim.")
+    }
+
     static func run(_ model: ShelfModel) throws {
         try exportScreen(model)
         let draft = model.reviewDraft
         let desk = draft.desk
         let prior = model.take!
         precondition(desk.fixture && desk.gaps(prior.edits).count == 2 && desk.suggestions.count == 2)
-        precondition(desk.sceneSearchResult == "2 scene suggestions found")
+        precondition(desk.sceneSearchResult == nil)
         let scan = ReviewDesk()
         precondition(scan.sceneSearchResult == nil)
         scan.analyzed = true
@@ -217,27 +257,38 @@ import AppKit
         desk.analyzed = false
         try InterfaceTests.render(ArchiveView(model:model),as:"chapter-empty",width:1060,height:784)
         try InterfaceTests.render(ArchiveView(model:model),as:"chapter-empty-large",width:706,height:522,enhanced:true)
-        desk.analyzed = true
-        precondition(desk.edit(model) { $0.addScenes(desk.suggestions) })
+        desk.applyScenes(desk.suggestions,model:model)
+        precondition(desk.sceneSearchResult == "2 scene suggestions found")
+        precondition(desk.changes.count == 1, "The trim should be the only Undo entry.")
         desk.chapterID = "hint-64000"
         model.player.seek(64_000)
         try InterfaceTests.render(ArchiveView(model:model),as:"chapters",width:1060,height:784)
         try InterfaceTests.render(ArchiveView(model:model),as:"chapters-large",width:706,height:522,enhanced:true)
         let found = model.take!.edits.chapters
         precondition(found.map(\.title) == ["Chapter 1","Chapter 2"])
+        precondition(found.allSatisfy(\.isAutomatic))
+        undoTyping(model,desk)
         desk.pendingName = (found[1].id,"Kväll hemma")
         precondition(desk.saveName(model))
+        // A slow rescan can finish while a saved title is being edited.
+        desk.pendingName = (found[1].id,"")
+        desk.applyScenes(desk.suggestions,model:model)
+        precondition(desk.pendingName?.text == "" && model.take!.edits.chapters[1].title == "Kväll hemma")
+        desk.pendingName = nil
         try autoreleasepool { try chapterScreens(model,desk) }
-        precondition(desk.edit(model) {
-            $0.chapters.removeAll { $0.id == found[0].id }
-            $0.dismissed.insert(42_000)
-        })
-        precondition(desk.edit(model) { $0.addScenes(desk.suggestions) })
+        desk.removeDetected(model)
+        desk.applyScenes(desk.suggestions,model:model)
         precondition(model.take!.edits.chapters.map(\.title) == ["Kväll hemma"])
         desk.undo(model)
         precondition(desk.focus?.id == "hint-64000" && model.take!.edits.chapters.count == 2)
         desk.undo(model)
+        precondition(model.take!.edits.chapters == found && desk.changes.count == 1)
+        desk.removeChapter(ChapterChoice(approval:found[1]),model:model)
+        precondition(model.take!.edits.chapters == [found[0]])
         desk.undo(model)
+        precondition(model.take!.edits.chapters == found)
+        desk.removeDetected(model)
+        precondition(model.take!.edits.chapters.isEmpty && model.take!.edits.dismissed == [42_000,64_000])
         let chapter = ApprovedChapter(atMS:64_000,title:"Kväll hemma",suggestedMS:64_000)
         precondition(Paper.clock(64_000) == "1:04" && Paper.clock(92_000) == "1:32")
         precondition(Paper.clock(7_231_560,precise:true) == "2:00:31.560")
@@ -260,12 +311,16 @@ import AppKit
         desk.undo(model)
         precondition(model.take!.edits.chapters.isEmpty && model.take!.edits.cuts.count == 1)
         desk.undo(model)
-        precondition(model.take?.edits == prior.edits && desk.changes.isEmpty)
+        precondition(model.take!.edits.chapters == found)
+        desk.undo(model)
+        desk.undo(model)
+        precondition(model.take!.edits.cuts.isEmpty && model.take!.edits.chapters == found && desk.changes.isEmpty)
+        try model.index.edit(prior.id) { $0.decisions = prior.decisions }
         desk.page = .notes
         desk.zoomed = false
         draft.changing = true
         try InterfaceTests.render(ArchiveView(model:model),as:"range-large",width:706,height:522,enhanced:true)
         draft.changing = false
-        print("PASS signal filmstrip, protected cuts, undo, selected chapters and 19 s trim mapped to 73 s output.")
+        print("PASS Find Scenes survives Undo. Rename, remove, restore and undo a 19 s trim independently.")
     }
 }

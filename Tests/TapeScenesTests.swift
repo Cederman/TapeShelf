@@ -147,6 +147,23 @@ enum TapeScenesTests {
         let log = activity([(15_000,.program),(15_000,.idle),(65_000,.program)])
         let mixed = changes(overlapping,95,log)
         precondition(mixed.map(\.atMS) == [30_000,68_120] && mixed.map(\.kind) == [.resume,.scene])
+        var detector = TapeScenes.Detector()
+        for frame in overlapping { detector.observe(frame) }
+        precondition(detector.results(activity:log) == mixed)
+        precondition(detector.results(activity:log,limit:1) == [mixed[0]])
+
+        // A manual pause can join two very different pictures on adjacent
+        // frames. A missed sample can also break the evidence for a scene.
+        let continuous = activity([(51_000,.program)])
+        var joined = TapeScenes.Detector(), skipped = TapeScenes.Detector()
+        for (index,frame) in cut.enumerated() {
+            if index == 25 { joined.reset() }
+            joined.observe(frame)
+            if index != 24 { skipped.observe(frame) }
+        }
+        precondition(joined.results(activity:continuous).isEmpty)
+        precondition(skipped.results(activity:continuous).isEmpty)
+        print("PASS incremental scene checks respect pauses, missing seconds and the priority of a return after a gap.")
     }
 
     private static func longSession() {

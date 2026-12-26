@@ -60,7 +60,12 @@ struct TapeEdits: Codable, Equatable, Sendable {
 
     func item(_ run: TapeRun) -> Omission? { removals.first { $0.candidateMS == run.id } }
     func protects(_ run: TapeRun) -> Bool {
-        run.protected || chapters.contains { $0.atMS >= run.startMS-2_000 && $0.atMS <= run.endMS+2_000 }
+        run.protected || chapters.contains { chapter in
+            // A detected return at the end of a gap leaves the gap available
+            // to Smart Trim. Keep the wider margin for hand-placed chapters.
+            if chapter.isAutomatic && run.after && abs(chapter.atMS-run.endMS) <= 20 { return false }
+            return chapter.atMS >= run.startMS-2_000 && chapter.atMS <= run.endMS+2_000
+        }
     }
 
     mutating func keep(_ run: TapeRun) {
@@ -97,9 +102,31 @@ struct TapeEdits: Codable, Equatable, Sendable {
         return "Chapter \(number)"
     }
 
-    // The suggestion's original source time survives renames and moves.
-    // Defaults become ordinary chapters in the same edit as the scan.
     mutating func addScenes(_ scenes: [TapeChapter], origin: Int = 0) {
+        addSceneTimes(scenes.map(\.atMS),origin:origin)
+    }
+
+    mutating func restoreScenes(origin: Int) {
+        let times = dismissed
+        dismissed.removeAll()
+        addSceneTimes(Array(times),origin:origin)
+        // A cut may still cover a suggestion.
+        dismissed = times.subtracting(chapters.compactMap(\.suggestedMS))
+    }
+
+    mutating func removeAutomaticChapters() {
+        dismissed.formUnion(chapters.filter(\.isAutomatic).map(\.atMS))
+        chapters.removeAll { $0.isAutomatic }
+    }
+
+    // Carry a new scan through older Undo entries. Keep the same chapter
+    // IDs and names when an unrelated trim or title edit is undone.
+    mutating func mergeDetected(_ added: [ApprovedChapter]) {
+        let entries = Dictionary(uniqueKeysWithValues:added.map { ($0.atMS,$0) })
+        addSceneTimes(Array(entries.keys),origin:0,entries:entries)
+    }
+
+    private mutating func addSceneTimes(_ times: [Int], origin: Int, entries: [Int:ApprovedChapter] = [:]) {
         var handled = Set(chapters.compactMap(\.suggestedMS)).union(dismissed)
         var occupied = Set(chapters.map(\.atMS))
         let manual = Dictionary(chapters.indices.compactMap { i in
@@ -108,8 +135,7 @@ struct TapeEdits: Codable, Equatable, Sendable {
         let cuts = self.cuts
         var names = Set(chapters.map(\.title))
         var number = chapters.count+1, position = 0
-        for scene in scenes.sorted(by:{ $0.atMS < $1.atMS }) {
-            let time = scene.atMS
+        for time in times.sorted() {
             while position < cuts.count && cuts[position].endMS <= time { position += 1 }
             guard time >= origin, position == cuts.count || time < cuts[position].startMS,
                   handled.insert(time).inserted else { continue }
@@ -120,8 +146,12 @@ struct TapeEdits: Codable, Equatable, Sendable {
                 continue
             }
             guard occupied.insert(time).inserted else { continue }
+            if let entry = entries[time] {
+                chapters.append(entry)
+                continue
+            }
             while !names.insert("Chapter \(number)").inserted { number += 1 }
-            chapters.append(ApprovedChapter(atMS:time,title:"Chapter \(number)",suggestedMS:time))
+            chapters.append(ApprovedChapter(atMS:time,title:"Chapter \(number)",suggestedMS:time,automatic:true))
             number += 1
         }
         chapters.sort { $0.atMS < $1.atMS }
@@ -130,6 +160,8 @@ struct TapeEdits: Codable, Equatable, Sendable {
     mutating func approve(_ chapter: ApprovedChapter) throws {
         var entry = chapter
         entry.title = try ApprovedChapter.normalizedTitle(chapter.title)
+        if let prior = chapters.first(where:{ $0.id == chapter.id }),
+           prior.atMS != entry.atMS || prior.title != entry.title { entry.automatic = nil }
         if let original = chapter.suggestedMS { dismissed.remove(original) }
         chapters.removeAll { $0.id == chapter.id }
         chapters.append(entry)

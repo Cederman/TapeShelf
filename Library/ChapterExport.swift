@@ -46,7 +46,6 @@ struct ChapterExport: View {
                     else { Label("Undo",systemImage:"arrow.uturn.backward") }
                 }
                 .buttonStyle(DeckButton(compact:true))
-                .keyboardShortcut("z",modifiers:.command)
                 .accessibilityLabel("Undo last trim or chapter change")
                 .disabled(!desk.canUndo(clip) || (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true)))
                 .help("Undo last trim or chapter change  ⌘Z")

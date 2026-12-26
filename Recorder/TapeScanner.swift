@@ -16,11 +16,6 @@ extension TapeThumbnail {
     }
 }
 
-struct TapeScan: Sendable {
-    let frames: [SceneFrame]
-    let thumbnails: [TapeThumbnail]
-}
-
 /// Read only checked local originals. No proxy, generated gap frames, sound, or
 /// temporary media participate in scene detection.
 enum TapeScanner {
@@ -37,12 +32,12 @@ enum TapeScanner {
         }
     }
 
-    // The requested result itself needs 17.8 MiB per recorded hour. Put a
-    // ceiling on actual samples, rather than charging for gaps in the clock.
+    // Bound the worst case for out-of-order parts by actual picture count.
     private static let maxSamples = (256 << 20) / (48 * 36 * 3)
 
     static func scan(folder: URL, session: ArchiveSession, check: () throws -> Void,
-                     progress: (Double) -> Void) throws -> TapeScan {
+                     receive: (SceneFrame) -> Void,
+                     progress: (Double) -> Void) throws -> [TapeThumbnail] {
         try check()
         progress(0)
         let source = try verifiedSource(folder,session,check:check)
@@ -70,8 +65,10 @@ enum TapeScanner {
         let ordered = seconds.values.sorted { $0.ms < $1.ms }
         let picks = Dictionary(grouping: ordered, by: \.partID)
         let tiles = tileTimes(ordered, duration: source.lengthMS)
-        var frames = [SceneFrame]()
-        frames.reserveCapacity(ordered.count)
+        // Feed the detector immediately. Only overlapping parts can leave
+        // a picture waiting for an earlier second from the next part.
+        var remaining = ordered[...]
+        var pending = [Int:SceneFrame]()
         var thumbnails = [TapeThumbnail]()
         for part in source.segments {
             try check()
@@ -79,7 +76,11 @@ enum TapeScanner {
             let base = 0.05 + 0.94 * Double(part.id - 1) / count
             try autoreleasepool {
                 try decode(tools, folder: folder, part: part, samples: samples, seek: false, check: check) { tile in
-                    frames.append(SceneFrame(atMS: tile.atMS, rgb: reduced(tile.rgb)))
+                    pending[tile.atMS] = SceneFrame(atMS:tile.atMS,rgb:reduced(tile.rgb))
+                    while let next = remaining.first, let frame = pending.removeValue(forKey:next.ms) {
+                        receive(frame)
+                        remaining.removeFirst()
+                    }
                     if tiles.contains(tile.atMS) { thumbnails.append(tile) }
                     let fraction = Double(tile.atMS - part.startMS) / Double(max(1, part.duration))
                     progress(base + 0.94 * fraction / count)
@@ -88,10 +89,10 @@ enum TapeScanner {
             progress(0.05 + 0.94 * Double(part.id) / count)
         }
         try check()
-        guard !frames.isEmpty else { throw ArchiveError("This recording has no intact pictures to scan.") }
+        guard !ordered.isEmpty else { throw ArchiveError("This recording has no intact pictures to scan.") }
+        guard remaining.isEmpty else { throw ArchiveError("The scan didn’t find all the expected pictures.") }
         progress(1)
-        return TapeScan(frames: frames.sorted { $0.atMS < $1.atMS },
-                        thumbnails: thumbnails.sorted { $0.atMS < $1.atMS })
+        return thumbnails.sorted { $0.atMS < $1.atMS }
     }
 
     /// Return the original picture covering each requested instant. Missing,
@@ -227,7 +228,7 @@ enum TapeScanner {
                      "-map", "0:v:0", "-vf", filter, "-fps_mode:v", "passthrough",
                      "-frames:v", String(samples.count), "-threads:v", "1", "-c:v", "rawvideo",
                      "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
-            let decoder = try MasterDecoder(tools.ffmpeg,arguments:args,source:input.source,part:part)
+            let decoder = try MasterDecoder(tools.ffmpeg,arguments:args,source:input.source,part:part,background:!seek)
             for sample in samples {
                 let pixels = try decoder.read(160*120*3,check:check)
                 receive(TapeThumbnail(atMS:sample.ms,rgb:Array(pixels)))

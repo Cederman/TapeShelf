@@ -28,48 +28,82 @@ enum FullReviewTests {
     static func run() throws {
         let start = Date()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ReviewTape-"+UUID().uuidString)
-        let folder = root.appendingPathComponent("Source")
         try LocalStore.directory(root)
         defer { try? FileManager.default.removeItem(at:root) }
-        try LocalStore.directory(folder)
         let tools = try MediaTools.locate()
-        var session = ArchiveSession(profile:CaptureProfile())
-        session.title = "Silent synthetic tape"
-        session.moments = [ArchiveMark(atMS:14_160,name:"A"),ArchiveMark(atMS:48_800,name:"B")]
         let fields = (0..<5).map(field)
         let pcm = Data(repeating:0,count:384*4)
-        for t in stride(from:0,to:92_000,by:15_000) {
-            let writer = try SegmentWriter(folder:folder,id:session.segments.count+1,start:t)
-            for ms in stride(from:t,to:min(t+15_000,92_000),by:8) {
-                let sound = IncomingBlock(video:false,hostNS:UInt64(ms+8)*1_000_000,payload:pcm,intact:true)
-                try writer.write(TimestampedBlock(source:sound,ms:ms))
-                if ms%40 == 0 {
-                    let i = ms < 21_000 ? 0 : ms < 42_000 ? 1 : ms < 64_000 ? 2 : ms < 80_000 ? 3 : 4
-                    let picture = IncomingBlock(video:true,hostNS:UInt64(ms+40)*1_000_000,payload:fields[i],intact:true)
-                    try writer.write(TimestampedBlock(source:picture,ms:ms))
+        let notices = Reports()
+        // Feed faster than real time without triggering the recorder's
+        // protection for an overloaded disk or a long verification queue.
+        var options = WriteOptions()
+        options.memoryLimit = 160*1024*1024
+        options.segmentMS = 50_000
+        let writer = CaptureWriter(destination:root,profile:CaptureProfile(),options:options,update:{ notices.add($0) })
+        writer.begin()
+        var progress = notices.wait(.writing)
+        guard let folder = progress.folder else { throw ArchiveError(progress.warning ?? "Missing recording folder") }
+        func stamp(_ ms: Int) -> UInt64 { UInt64(ms+1000)*1_000_000 }
+        for ms in stride(from:0,to:92_000,by:8) {
+            pcm.withUnsafeBytes { bytes in
+                writer.receive(video:false,time:stamp(ms+8),bytes:bytes.baseAddress!,length:bytes.count,intact:true)
+            }
+            if ms%40 == 32 {
+                let t = ms-32
+                let i = t < 21_000 ? 0 : t < 42_000 ? 1 : t < 64_000 ? 2 : t < 80_000 ? 3 : 4
+                fields[i].withUnsafeBytes { bytes in
+                    writer.receive(video:true,time:stamp(ms+8),bytes:bytes.baseAddress!,length:bytes.count,intact:true)
+                }
+                if t == 14_160 || t == 48_800 { writer.mark(host:stamp(ms+8)) }
+            }
+            if (ms+8)%1000 == 0 {
+                var reading = TapeActivityTests.reading(idle:(21_000..<42_000).contains(ms))
+                reading.endHostNS = String(stamp(ms+8))
+                if ms >= 80_000 {
+                    reading.lumaP01 = 15
+                    reading.lumaP99 = 21
+                    reading.leftRMSDBFS = -67
+                    reading.leftPeakDBFS = -52
+                    reading.meanLumaChange = 1
+                }
+                writer.observeInput(reading)
+                while progress.receivedMS < ms-500 {
+                    progress = notices.wait(.writing)
+                    guard !progress.done else { throw ArchiveError(progress.warning ?? "Recording stopped early") }
                 }
             }
-            session.segments.append(try tools.finalize(writer.finish(),folder:folder))
         }
-        session.closed = Date()
-        session.state = "Verified"
-        session.incomingMS = 92_000
-        try session.save(folder)
+        writer.finish()
+        let done = notices.wait()
+        // The simulated blue interval is deliberately flagged for review.
+        guard done.phase == .review else { throw ArchiveError(done.warning ?? done.phase.rawValue) }
+        let session = try ArchiveSession.read(folder)
         precondition(session.finished && session.lengthMS == 92_000)
+        precondition(session.failure == nil && session.events.allSatisfy { $0.code == "idleVideo" || $0.code == "unstableSync" })
+        precondition(session.segments.allSatisfy { $0.verified && $0.damaged == 0 && $0.events.isEmpty })
         let hashes = session.segments.map(\.masterSHA256)
-        var rows = [TapeSample]()
-        for s in 0..<92 {
-            let kind: TapeSample.Kind = (21..<42).contains(s) ? .idle : s >= 80 ? .dark : .program
-            rows.append(TapeSample(startMS:s*1000,endMS:(s+1)*1000,kind:kind,rmsDB:kind == .program ? -17 : -61))
-        }
-        let report = TapeActivity(durationMS:session.lengthMS,samples:rows,bookmarks:session.moments.map(\.atMS))
-        let scan = try TapeScanner.scan(folder:folder,session:session,check:{},progress:{_ in})
-        let changes = TapeScenes.identify(frames:scan.frames,activity:report,durationMS:session.lengthMS)
-        precondition(scan.frames.count == 92 && changes.contains { $0.atMS == 42_000 && $0.kind == .resume })
+        let report = try TapeActivity.read(folder:folder,session:session)
+        let file = folder.deletingLastPathComponent().appendingPathComponent(RecordingFolder.projectName)
+        let project = try RecordingProject.load(file)
+        let automatic = project.edits.chapters
+        let scanStart = Date()
+        var detector = TapeScenes.Detector(), sampled = 0
+        let thumbnails = try TapeScanner.scan(folder:folder,session:session,check:{},receive:{
+            detector.observe($0)
+            sampled += 1
+        },progress:{_ in})
+        let changes = detector.results(activity:report)
+        precondition(sampled == 92 && thumbnails.count == 16 && changes.contains { $0.atMS == 42_000 && $0.kind == .resume })
         guard let scene = changes.first(where:{ $0.kind == .scene && abs($0.atMS-64_000) <= 1000 }) else {
             throw ArchiveError("Missing visual scene change near 64 seconds. Found \(changes.map(\.atMS)).")
         }
-        var plan = TapeEdits()
+        print("Full scan took \(Int(-scanStart.timeIntervalSinceNow*1000)) ms. On opening the project, chapters were already at \(automatic.map(\.atMS)) ms.")
+        guard automatic.map(\.atMS) == changes.map(\.atMS), automatic.allSatisfy(\.isAutomatic) else {
+            throw ArchiveError("Capture found \(automatic.map(\.atMS)) ms. Find Scenes found \(changes.map(\.atMS)) ms.")
+        }
+        precondition(project.edits.suggestions(report.runs,duration:session.lengthMS).count == 1)
+        var plan = project.edits
+        plan.removeAutomaticChapters()
         plan.removals = plan.suggestions(report.runs,duration:session.lengthMS)
         precondition(plan.cuts.count == 1 && plan.cuts[0].startMS == 22_000 && plan.cuts[0].endMS == 41_000)
         try plan.approve(ApprovedChapter(atMS:64_000,title:"Kväll hemma",suggestedMS:scene.atMS))
@@ -82,7 +116,7 @@ enum FullReviewTests {
         precondition(log.sourceMS(at:45_000) == 64_000 && log.movieMS(at:30_000) == nil)
         let after = try ArchiveSession.read(folder)
         precondition(after.segments.map(\.masterSHA256) == hashes && after.moments.count == 2)
-        print("PASS 92 s synthetic PAL, \(scan.frames.count) pictures sampled, return 42 s, scene \(scene.atMS) ms, adjusted to 64 s.")
+        print("PASS 92 s synthetic PAL, \(sampled) pictures sampled, return 42 s, scene \(scene.atMS) ms, adjusted to 64 s.")
         print("PASS FFprobe audio and video both 73 s, 3,650 pictures, Opening at 0 and Kväll hemma at 45 s, original references unchanged in \(Int(-start.timeIntervalSinceNow)) s.")
     }
 }

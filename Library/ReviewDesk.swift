@@ -106,6 +106,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
     @Published private(set) var focus: ChapterFocus?
     var consumedFocus: UUID?
     let chapterPictures = ChapterPictures()
+    weak var titleField: NSTextField?
     var pendingName: (id:UUID,text:String)?
     func focusChapter(_ id: String) {
         chapterID = id
@@ -251,6 +252,25 @@ struct SavedReviewEdit: Identifiable, Equatable {
         } else { chapterID = nil }
     }
 
+    func removeDetected(_ model: ShelfModel) {
+        guard saveName(model) else { return }
+        model.player.pause()
+        if edit(model,{ $0.removeAutomaticChapters() }), let clip = model.take {
+            chapterID = selectedChapter(chapters(clip.edits))?.id
+        }
+    }
+
+    func applyScenes(_ found: [TapeChapter], model: ShelfModel) {
+        // A rescan can finish while the user is typing. Leave the field
+        // editor and its Undo history alone.
+        guard self === model.reviewDraft.desk else { return }
+        let origin = model.ready?.session?.segments.first?.startMS ?? 0
+        guard edit(model,detected:true,{ $0.addScenes(found,origin:origin) }) else { return }
+        suggestions = found
+        analyzed = true
+        if let clip = model.take { chapterID = selectedChapter(chapters(clip.edits))?.id }
+    }
+
     func placeChapter(_ row: ChapterChoice?, at time: Int, model: ShelfModel) {
         guard saveName(model), let clip = model.take else { return }
         let origin = model.ready?.session?.segments.first?.startMS ?? 0
@@ -274,7 +294,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
 
     // Only edits persist. Activity and pictures live in this workspace.
     @discardableResult
-    func edit(_ model: ShelfModel, _ change: (inout TapeEdits) throws -> Void) -> Bool {
+    func edit(_ model: ShelfModel, detected: Bool = false, _ change: (inout TapeEdits) throws -> Void) -> Bool {
         guard let clip = model.take else { return false }
         if historyID != clip.id || historyKey != clip.key {
             changes.removeAll()
@@ -291,7 +311,17 @@ struct SavedReviewEdit: Identifiable, Equatable {
             try next.checked(duration:clip.duration,marks:marks)
             guard apply(next,model:model,clip:clip) else { return false }
             if next.chapters != previous.chapters && model.latest == clip.mkv { model.latest = nil }
-            changes = Array(changes.suffix(19)) + [(previous,chapterID)]
+            if detected {
+                let existing = Set(previous.chapters.map(\.id))
+                let added = next.chapters.filter { $0.isAutomatic && !existing.contains($0.id) }
+                changes = changes.map { old in
+                    var plan = old.edits
+                    plan.mergeDetected(added)
+                    return (plan,old.selection)
+                }
+            } else {
+                changes = Array(changes.suffix(19)) + [(previous,chapterID)]
+            }
             issue = nil
             savedEdit = SavedReviewEdit(previous:previous,saved:next,duration:clip.duration,undo:false)
             return true
@@ -302,6 +332,11 @@ struct SavedReviewEdit: Identifiable, Equatable {
         do {
             let marks = (model.ready?.session?.moments.map(\.atMS) ?? []) + clip.moments.map(\.atMS)
             try prior.checked(duration:clip.duration,marks:marks)
+            // AppKit still owns the displayed string in a focused field.
+            // End that editing session before restoring a saved title.
+            if let field = titleField, field.currentEditor() != nil {
+                field.window?.makeFirstResponder(nil)
+            }
             if apply(prior,model:model,clip:clip) {
                 changes.removeLast()
                 if page == .chapters {
@@ -420,7 +455,9 @@ struct SavedReviewEdit: Identifiable, Equatable {
         scanner = Task.detached(priority:.utility) { [weak self,weak model] in
             do {
                 var last = -1
-                let result = try TapeScanner.scan(folder:clip.folder,session:session,check:{ try Task.checkCancellation() }) { value in
+                var detector = TapeScenes.Detector()
+                let tiles = try TapeScanner.scan(folder:clip.folder,session:session,check:{ try Task.checkCancellation() },
+                                                 receive:{ detector.observe($0) }) { value in
                     let percent = Int(99*value)
                     guard percent > last else { return }
                     last = percent
@@ -430,28 +467,24 @@ struct SavedReviewEdit: Identifiable, Equatable {
                     }
                 }
                 try Task.checkCancellation()
-                let found = TapeScenes.identify(frames:result.frames,activity:report,durationMS:clip.duration)
+                let found = detector.results(activity:report)
                 try Task.checkCancellation()
-                await self?.finish(id,found:found,film:result.thumbnails,error:nil,model:model)
+                await self?.finish(id,clip:clip,found:found,film:tiles,error:nil,model:model)
             } catch {
-                await self?.finish(id,found:nil,film:[],error:error.localizedDescription,model:model)
+                await self?.finish(id,clip:clip,found:nil,film:[],error:error.localizedDescription,model:model)
             }
         }
     }
-    private func finish(_ id: UUID, found: [TapeChapter]?, film: [TapeThumbnail], error: String?, model: ShelfModel?) {
+    private func finish(_ id: UUID, clip: TakeLink, found: [TapeChapter]?, film: [TapeThumbnail],
+                        error: String?, model: ShelfModel?) {
         guard scanID == id else { return }
         stopScan()
+        guard let model, self === model.reviewDraft.desk, let selected = model.take,
+              selected.id == clip.id, selected.key == clip.key, selected.path == clip.path else { return }
         scanIssue = error
-        guard let found, let model, self === model.reviewDraft.desk else { return }
+        guard let found else { return }
         self.film = film
-        suggestions = found
-        let origin = model.ready?.session?.segments.first?.startMS ?? 0
-        if edit(model,{ $0.addScenes(found,origin:origin) }) {
-            analyzed = true
-            if let clip = model.take, let row = selectedChapter(chapters(clip.edits)) {
-                focusChapter(row.id)
-            }
-        }
+        applyScenes(found,model:model)
     }
 
     func comparisonFrame(at ms: Int) -> TapeThumbnail? {

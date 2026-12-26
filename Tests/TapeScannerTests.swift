@@ -66,15 +66,17 @@ enum TapeScannerTests {
         let source = try fixture(dir)
         let before = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
         var updates = [Double]()
-        let scan = try TapeScanner.scan(folder: dir, session: source, check: {}, progress: { updates.append($0) })
+        var frames = [SceneFrame]()
+        let thumbnails = try TapeScanner.scan(folder:dir,session:source,check:{},
+                                              receive:{ frames.append($0) },progress:{ updates.append($0) })
         let expected = [520, 1_503, 3_500, 4_542, 5_501] + Array(stride(from: 8_500, through: 22_500, by: 1_000))
-        precondition(scan.frames.map(\.atMS) == expected)
-        precondition(scan.thumbnails.count == 16)
-        let tiles = scan.thumbnails.map(\.atMS)
+        precondition(frames.map(\.atMS) == expected)
+        precondition(thumbnails.count == 16)
+        let tiles = thumbnails.map(\.atMS)
         precondition(Set(tiles).count == 16 && tiles == tiles.sorted() && Set(tiles).isSubset(of: expected))
         precondition(updates.first == 0 && updates.last == 1 && updates == updates.sorted())
-        for frame in scan.frames { checkPicture(frame.rgb, frame.atMS, 48 * 36 * 3) }
-        for tile in scan.thumbnails { checkPicture(tile.rgb, tile.atMS, 160 * 120 * 3) }
+        for frame in frames { checkPicture(frame.rgb, frame.atMS, 48 * 36 * 3) }
+        for tile in thumbnails { checkPicture(tile.rgb, tile.atMS, 160 * 120 * 3) }
 
         let boundary = try TapeScanner.preview(folder: dir, session: source,
             atMS: [1_502, 1_503, 1_507, 1_543, 2_500, 4_499, 4_542, 7_000, Int.min, Int.max], check: {})
@@ -95,7 +97,7 @@ enum TapeScannerTests {
         var cancel = false
         do {
             _ = try TapeScanner.scan(folder: dir, session: source, check: { if cancel { throw Cancelled() } },
-                                     progress: { if $0 > 0.051 && $0 < 0.3 { cancel = true } })
+                                     receive: { _ in cancel = true }, progress: { _ in })
             preconditionFailure("The scan ignored cancellation.")
         } catch is Cancelled {}
         let after = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
@@ -109,7 +111,7 @@ enum TapeScannerTests {
 
         func reject(_ invalid: ArchiveSession) throws {
             do {
-                _ = try TapeScanner.scan(folder: dir, session: invalid, check: {}, progress: { _ in })
+                _ = try TapeScanner.scan(folder:dir,session:invalid,check:{},receive:{_ in},progress:{_ in})
                 preconditionFailure("The scanner accepted a changed or unreadable source.")
             } catch is ArchiveError {}
         }

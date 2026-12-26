@@ -19,12 +19,12 @@ struct ChapterName: NSViewRepresentable {
     private final class TitleField: NSTextField {
         override func becomeFirstResponder() -> Bool {
             let accepted = super.becomeFirstResponder()
-            if accepted { (delegate as? Coordinator)?.selectRow() }
+            if accepted { (delegate as? Coordinator)?.selectRow(self) }
             return accepted
         }
         override func mouseDown(with event: NSEvent) {
             super.mouseDown(with:event)
-            if currentEditor() != nil { (delegate as? Coordinator)?.selectRow() }
+            if currentEditor() != nil { (delegate as? Coordinator)?.selectRow(self) }
         }
     }
 
@@ -32,10 +32,13 @@ struct ChapterName: NSViewRepresentable {
         var owner: ChapterName
         init(_ value: ChapterName) { owner = value }
 
-        func selectRow() {
+        func selectRow(_ field: NSTextField) {
+            owner.desk.titleField = field
             if owner.enabled && owner.desk.chapterID != owner.row.id { owner.desk.chapterID = owner.row.id }
         }
-        func controlTextDidBeginEditing(_ note: Notification) { selectRow() }
+        func controlTextDidBeginEditing(_ note: Notification) {
+            if let field = note.object as? NSTextField { selectRow(field) }
+        }
         func controlTextDidChange(_ note: Notification) {
             guard owner.enabled, let field = note.object as? NSTextField else { return }
             owner.desk.pendingName = (owner.row.approval.id,field.stringValue)
@@ -73,6 +76,7 @@ struct ChapterName: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let field = TitleField()
         field.delegate = context.coordinator
+        field.cell?.allowsUndo = true
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingTail
         field.bezelStyle = .roundedBezel

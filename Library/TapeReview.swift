@@ -508,6 +508,9 @@ struct TapeReview: View {
     }
     private func inspector(_ clip: TakeLink,compact: Bool,short: Bool) -> some View {
         VStack(spacing:0) {
+            if desk.page == .chapters {
+                ChapterNavigator(desk:desk,model:model,clip:clip,compact:compact)
+            }
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {

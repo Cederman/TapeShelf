@@ -58,6 +58,69 @@ private struct ChapterPicture: View {
     }
 }
 
+// Keep navigation and batch actions in reach on a long contact sheet.
+struct ChapterNavigator: View {
+    @ObservedObject var desk: ReviewDesk
+    @ObservedObject var model: ShelfModel
+    let clip: TakeLink
+    let compact: Bool
+    @Environment(\.readingStyle) private var style
+
+    var body: some View {
+        let list = desk.chapters(clip.edits)
+        let count = list.filter { $0.approval.isAutomatic }.count
+        let removed = !clip.edits.dismissed.isEmpty
+        if !list.isEmpty || removed {
+            HStack(spacing:6) {
+                if let active = desk.selectedChapter(list) {
+                    FindingPicker(noun:"chapter",list:list,selected:active,
+                                  description:{ Paper.clock($0.atMS)+"  ·  "+$0.title },
+                                  choose:{ desk.select($0,in:model) },step:{ desk.step($0,in:model) },
+                                  concise:list.count > 9 && count > 0 && (compact || style.large))
+                        .layoutPriority(1)
+                    Spacer(minLength:0)
+                    if !compact && !style.large {
+                        ViewThatFits(in:.horizontal) {
+                            Text("Tab for next title").font(style.note).foregroundStyle(Enamel.muted).fixedSize()
+                            Color.clear.frame(width:0,height:0)
+                        }
+                    }
+                }
+                Group {
+                    if count > 0 {
+                        Menu {
+                            Button("Remove " + Spoken.count(count,"detected chapter")) {
+                                desk.removeDetected(model)
+                            }
+                            if removed { restore }
+                        } label: {
+                            Text("\(count) detected").font(style.label).lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                        .menuStyle(.borderlessButton).fixedSize()
+                        .help("Remove detected chapters. Chapters you added, renamed or moved stay in place.")
+                    } else if removed {
+                        restore.buttonStyle(DeckButton(compact:true))
+                    }
+                }
+                .disabled(desk.findingScenes || model.player.auditioning ||
+                          (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true)))
+            }
+            .padding(.horizontal,compact ? 11 : 15).padding(.top,compact ? 7 : 12)
+        }
+    }
+
+    private var restore: some View {
+        Button(clip.edits.chapters.isEmpty ? "Restore Removed Suggestions" : "Restore") {
+            guard desk.saveName(model) else { return }
+            desk.edit(model) {
+                $0.restoreScenes(origin:model.ready?.session?.segments.first?.startMS ?? 0)
+            }
+        }
+        .accessibilityLabel("Restore removed chapter suggestions")
+        .help("Bring back removed suggestions at their original times without scanning again.")
+    }
+}
+
 struct ChapterReview: View {
     @ObservedObject var desk: ReviewDesk
     @ObservedObject var model: ShelfModel
@@ -80,6 +143,7 @@ struct ChapterReview: View {
     }
 
     @ViewBuilder private var scanControls: some View {
+        let scanned = desk.analyzed || !clip.edits.dismissed.isEmpty || clip.edits.chapters.contains { $0.suggestedMS != nil }
         if let progress = desk.scanProgress {
             HStack {
                 Text("Finding scenes").font(style.title)
@@ -94,11 +158,11 @@ struct ChapterReview: View {
             HStack(spacing:6) {
                 Button {
                     guard desk.saveName(model) else { return }
-                    if desk.fixture { desk.edit(model) { $0.addScenes(desk.suggestions) } }
+                    if desk.fixture { desk.applyScenes(desk.suggestions,model:model) }
                     else if let session = model.ready?.session { desk.scan(clip:clip,session:session,model:model) }
                 } label: {
-                    Label(desk.analyzed ? "Scan Again" : "Find Scenes",systemImage:"viewfinder")
-                }.buttonStyle(DeckButton(finish:desk.analyzed ? .glass : .primary,compact:true))
+                    Label(scanned ? "Scan Again" : "Find Scenes",systemImage:"viewfinder")
+                }.buttonStyle(DeckButton(finish:scanned ? .glass : .primary,compact:true))
                  .disabled(!enabled || desk.loadingFilm || desk.readingLog || player.auditioning)
                  .help("Look for scene changes in the original pictures. Saved names, moves and removals stay in place.")
                 Spacer(minLength:0)
@@ -180,7 +244,7 @@ struct ChapterReview: View {
         let list = desk.chapters(clip.edits)
         let active = desk.selectedChapter(list)
         VStack(alignment:.leading,spacing:compact ? 8 : 12) {
-            if list.isEmpty && !desk.findingScenes {
+            if list.isEmpty && !desk.findingScenes && clip.edits.dismissed.isEmpty {
                 Text(desk.analyzed ? "No chapters yet" : "Find chapter breaks").font(style.title).tapeHeading()
                 Text(desk.analyzed ? "Move the playhead to a scene and add a chapter." :
                      "Find Scenes looks for changes in the original picture. Each break gets a name you can edit.")
@@ -188,28 +252,11 @@ struct ChapterReview: View {
             }
             scanControls
             if let active {
-                HStack {
-                    FindingPicker(noun:"chapter",list:list,selected:active,
-                                  description:{ Paper.clock($0.atMS)+"  ·  "+$0.title },
-                                  choose:{ desk.select($0,in:model) },step:{ desk.step($0,in:model) })
-                    Spacer(minLength:0)
-                    if !single { Text("Tab for next title").font(style.note).foregroundStyle(Enamel.muted) }
-                }
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:single ? 1 : 2),spacing:10) {
                     ForEach(Array(list.enumerated()),id:\.element.id) { index,row in
                         card(row,index:index,list:list,selected:active.id == row.id)
                     }
                 }
-            }
-            if !clip.edits.dismissed.isEmpty {
-                Button("Restore Removed Suggestions") {
-                    guard desk.saveName(model) else { return }
-                    desk.edit(model) {
-                        $0.dismissed.removeAll()
-                        $0.addScenes(desk.suggestions,origin:model.ready?.session?.segments.first?.startMS ?? 0)
-                    }
-                }.disabled(!enabled || desk.suggestions.isEmpty).buttonStyle(DeckButton(compact:true))
-                    .help("Scan again to restore removed suggestions after reopening a project.")
             }
         }
         .onChange(of:player.auditioning) { _,playing in
