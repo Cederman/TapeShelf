@@ -97,6 +97,12 @@ struct SavedReviewEdit: Identifiable, Equatable {
 
 @MainActor final class ReviewDesk: ObservableObject {
     @Published var page: ReviewPage = .notes
+    @Published var signalTools: Set<ReviewPage> = [.gaps]
+    var showsSignals: Bool { signalTools.contains(page) }
+    func toggleSignals() {
+        if showsSignals { signalTools.remove(page) }
+        else { signalTools.insert(page) }
+    }
     @Published var gapID: String?
     @Published var chapterID: String?
     struct ChapterFocus: Equatable {

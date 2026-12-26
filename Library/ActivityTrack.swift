@@ -51,7 +51,7 @@ struct ActivityTrack: View {
         return origin..<(origin+60_000)
     }
     private var band: CGFloat { compact ? 29 : 50 }
-    private var chart: CGFloat { compact ? 30 : 42 }
+    private var chart: CGFloat { desk.showsSignals ? (compact ? 30 : 42) : 0 }
     private var height: CGFloat { 16+band+chart+19 }
     private var gutter: CGFloat { style.large ? 58 : 52 }
     private var selection: Range<Int>? {
@@ -77,9 +77,10 @@ struct ActivityTrack: View {
                     .offset(x:gutter)
                     .accessibilityHidden(true)
                 Group {
-                    Text("Picture").frame(height:band).offset(y:stripeY)
-                    Text("Motion").frame(height:chart/2).offset(y:soundY)
-                    Text("Audio").frame(height:chart/2).offset(y:soundY+chart/2)
+                    if chart > 0 {
+                        Text("Motion").frame(height:chart/2).offset(y:soundY)
+                        Text("Audio").frame(height:chart/2).offset(y:soundY+chart/2)
+                    }
                 }.font(style.note.weight(.medium)).foregroundStyle(Enamel.muted).accessibilityHidden(true)
                 AtPlayhead(position:player.position) { ms in
                     if domain.lowerBound <= ms && ms <= domain.upperBound {
@@ -117,7 +118,7 @@ struct ActivityTrack: View {
                    abs(flag.atMS-requested) <= hit {
                     desk.page = .chapters; desk.chapterID = flag.id
                     player.seek(flag.atMS)
-                } else if drag.location.y >= soundY || desk.page == .gaps,
+                } else if drag.location.y >= soundY-(chart == 0 ? 5 : 0) || desk.page == .gaps,
                           let row = desk.gaps(plan).first(where:{ $0.start <= requested && requested < $0.end }) {
                     desk.page = .gaps; desk.gapID = row.id
                 }
@@ -144,7 +145,23 @@ struct ActivityTrack: View {
         .onReceive(player.position.$ms.dropFirst()) { point in
             if desk.zoomed && (point < span.lowerBound || (point >= span.upperBound && point < player.length)) { desk.centerMS = point }
         }
-        .help("Drag to seek. Stars show moments and flags show chapters. Gold marks gaps to check, coral stripes show cuts and grey stripes show missing readings. The signal log supplies the motion and peak audio readings.")
+        .help("Drag to seek. Stars show moments and flags show chapters. Gold marks gaps to check, coral stripes show cuts and grey stripes show missing readings.")
+        .overlay(alignment:.topLeading) {
+            Button(action:desk.toggleSignals) {
+                VStack(spacing:2) {
+                    if !compact { Image(systemName:"waveform") }
+                    Text("Signals").font(style.note.weight(.medium)).lineLimit(1)
+                }
+                .foregroundStyle(desk.showsSignals ? Enamel.mint : Enamel.muted)
+                .frame(width:gutter-5,height:band-2)
+                .background(Enamel.light,in:RoundedRectangle(cornerRadius:5))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Motion and audio signals")
+            .accessibilityValue(desk.showsSignals ? "Shown" : "Hidden")
+            .help(desk.showsSignals ? "Hide the motion and audio graphs" : "Show motion and peak audio from the signal log")
+            .padding(.top,stripeY+1)
+        }
         .animation(reduced ? nil : TapeMotion.settle,value:desk.zoomed)
     }
 }
@@ -161,7 +178,7 @@ private struct TrackInk: View {
     let selection: Range<Int>?
     let style: ReadingStyle
     var body: some View {
-        let samples = desk.trace(for:span)
+        let samples = chart > 0 ? desk.trace(for:span).bins : []
         let tiles = desk.zoomed && !desk.focusTiles.isEmpty ? desk.focusTiles : desk.tiles
         let findings = desk.chapters(plan)
         let cutIDs = Set(plan.removals.compactMap(\.candidateMS))
@@ -184,7 +201,7 @@ private struct TrackInk: View {
             }
             func label(_ name: String,_ center: CGPoint) {
                 let t = g.resolve(Text(name).font(style.code).foregroundColor(Enamel.muted))
-                let size = t.measure(in:CGSize(width:width,height:chart))
+                let size = t.measure(in:CGSize(width:width,height:max(band,chart)))
                 bar(center.x-size.width/2-5,center.y-size.height/2-1,size.width+10,size.height+2,Enamel.night)
                 g.draw(t,at:center,anchor:.center)
             }
@@ -224,11 +241,11 @@ private struct TrackInk: View {
             }
             let mid = top+band
             bar(0,mid,width,chart,Enamel.night)
-            if !samples.bins.isEmpty {
-                let unit = width/CGFloat(samples.bins.count)
+            if !samples.isEmpty {
+                let unit = width/CGFloat(samples.count)
                 var movement = Path(), peaks = Path()
                 var unknown: CGFloat?
-                for (i,s) in samples.bins.enumerated() {
+                for (i,s) in samples.enumerated() {
                     let left = unit*CGFloat(i)
                     if !s.known { if unknown == nil { unknown = left }; continue }
                     if let origin = unknown {
@@ -249,8 +266,8 @@ private struct TrackInk: View {
                 let isKept = plan.kept.contains(item.id)
                 let tint = isKept ? Enamel.muted : Enamel.gold
                 bar(a,mid,w,chart,tint.opacity(isKept ? 0.11 : 0.21))
-                bar(a,mid,w,2,tint)
-                if !cutIDs.contains(item.id) { tag(isKept ? "Keep" : item.label,a,w,tint) }
+                bar(a,chart > 0 ? mid : mid-2,w,2,tint)
+                if chart > 0 && !cutIDs.contains(item.id) { tag(isKept ? "Keep" : item.label,a,w,tint) }
             }
             for n in notes where span.contains(n.time) {
                 if n.kind == .moment { symbol("star.fill",x(n.time),Enamel.gold) }
@@ -290,7 +307,7 @@ private struct TrackInk: View {
             if tiles.isEmpty {
                 label(desk.loadingFilm ? "Loading pictures…" : "Picture samples unavailable",CGPoint(x:width/2,y:theater.midY))
             }
-            if samples.bins.isEmpty {
+            if chart > 0 && samples.isEmpty {
                 label(desk.readingLog ? "Reading signal log…" : "No verified signal log",CGPoint(x:width/2,y:mid+chart/2))
             }
             if let selection, selection.overlaps(span) {

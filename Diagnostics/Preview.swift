@@ -692,6 +692,17 @@ struct MonitorView: View {
         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(style.strong ? Sleeve.ink : Paper.kraft,lineWidth:style.stroke))
     }
 
+    private var tapeLengthAbove: Bool {
+        guard screen.interruption == nil, let sample = screen.snapshot,
+              sample.videoErrors == 0, sample.audioErrors == 0,
+              !screen.showReplayBar, !screen.libraryExport else { return false }
+        if let capture = screen.capture {
+            return !capture.done && capture.phase != .finishing &&
+                !(screen.presentation.waitingForVideo && capture.phase == .writing)
+        }
+        return true
+    }
+
     private func diagnostics(_ sample: MonitorSnapshot, floating: Bool) -> some View {
         let errors = sample.videoErrors != 0 || sample.audioErrors != 0
         let waiting = screen.presentation.waitingForVideo
@@ -715,7 +726,8 @@ struct MonitorView: View {
                 .buttonStyle(InstrumentButton(compact:true))
                 .accessibilityLabel(showing ? "Hide diagnostics" : "Show diagnostics")
                 .keyboardShortcut("d",modifiers:[.command])
-                .help("Show or hide diagnostics  ⌘D")
+                .accessibilityValue(text)
+                .help(text + ". Show or hide diagnostics  ⌘D")
                 .popover(isPresented:$floatingDiagnostics) {
                     VStack(alignment:.leading,spacing:12) {
                         HStack {
@@ -737,11 +749,15 @@ struct MonitorView: View {
                     EmptyView()
                 }
                 Spacer(minLength:0)
-                Label(errors ? "USB errors" : text,systemImage:errors ? "exclamationmark.triangle.fill" :
-                        waiting ? (screen.capture?.phase == .writing ? "video.slash" : "cable.connector") : "checkmark.circle")
-                    .font(style.label.weight(.medium)).fixedSize()
-                    .foregroundStyle(errors ? Sleeve.red : waiting ? (screen.capture?.phase == .writing ? Enamel.gold : Enamel.muted) : Sleeve.teal)
-                    .accessibilityLabel(text).help(text)
+                if tapeLengthAbove {
+                    TapeLengthButton(screen:screen,elapsed:screen.capture?.receivedMS)
+                } else if errors || showing || (waiting && screen.capture?.phase == .writing) {
+                    Label(errors ? "USB errors" : text,systemImage:errors ? "exclamationmark.triangle.fill" :
+                            waiting ? (screen.capture?.phase == .writing ? "video.slash" : "cable.connector") : "checkmark.circle")
+                        .font(style.label.weight(.medium)).fixedSize()
+                        .foregroundStyle(errors ? Sleeve.red : waiting ? Enamel.gold : Enamel.muted)
+                        .accessibilityLabel(text).help(text)
+                }
             }.font(style.label)
             if errors {
                 Text(text).font(style.label.weight(.semibold)).foregroundStyle(Sleeve.red)
@@ -825,7 +841,8 @@ struct MonitorView: View {
                         diagnostics(sample,floating:crowded || (screen.showReplayBar && geo.size.height < 804))
                         Divider()
                     }
-                    CapturePanel(screen:screen).fixedSize(horizontal:false,vertical:true).layoutPriority(2)
+                    CapturePanel(screen:screen,tapeLengthAbove:tapeLengthAbove)
+                        .fixedSize(horizontal:false,vertical:true).layoutPriority(2)
                 }
                 .padding(.horizontal,Enamel.gutter).padding(.vertical,tight ? 8 : 12)
                 .background(Enamel.face)

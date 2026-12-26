@@ -627,6 +627,7 @@ struct RecordingSetup: View {
 // no independent clock to imply progress when input or the disk has stalled.
 struct CapturePanel: View {
     @ObservedObject var screen: Screen
+    var tapeLengthAbove = false
     @Environment(\.studioCommands) private var commands
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -688,6 +689,9 @@ struct CapturePanel: View {
             ViewThatFits(in:.horizontal) {
                 Label(screen.reviewAudio ? "Review sound" : screen.soundError ? "Retry sound" : screen.startingSound ? "Starting…" : screen.listening ? "Mute" : "Listen · Mono",
                     systemImage:screen.listening ? "speaker.wave.2" : "speaker.slash").fixedSize()
+                if !screen.reviewAudio && !screen.soundError && !screen.startingSound && !screen.listening {
+                    Label("Listen",systemImage:"speaker.slash").fixedSize()
+                }
                 Image(systemName:screen.listening ? "speaker.wave.2" : "speaker.slash").fixedSize()
             }
         }.buttonStyle(PaperKey(emphasized:screen.listening)).disabled(!screen.canToggleSound)
@@ -755,10 +759,10 @@ struct CapturePanel: View {
                 }
             }
             Spacer()
-            if !screen.showReplayBar && p.phase != .finishing {
-                TapeLengthButton(screen:screen,elapsed:p.receivedMS)
+            if !tapeLengthAbove && !screen.showReplayBar && p.phase != .finishing {
+                TapeLengthButton(screen:screen,elapsed:p.receivedMS).layoutPriority(-1)
             }
-            if p.storage != nil { SpaceReadout(progress:p) }
+            if p.storage != nil { SpaceReadout(progress:p).layoutPriority(p.lowSpace ? 1 : 0) }
             sound
         }
         if p.phase == .preparing {
@@ -800,7 +804,10 @@ struct CapturePanel: View {
             }
             Spacer()
             let parts = Spoken.count(p.checked,"part") + " verified"
-            if let rate = p.checkedBytesPerMinute {
+            if p.storage != nil, p.checkedBytesPerMinute != nil {
+                // Storage opens the measured rate, checked size and free space.
+                Text(parts).monospacedDigit().lineLimit(1)
+            } else if let rate = p.checkedBytesPerMinute {
                 let storage = StorageText.size(p.checkedBytes) + " checked  ·  " + StorageText.perMinute(rate)
                 ViewThatFits(in:.horizontal) {
                     Text(storage + "  ·  " + parts).fixedSize()
@@ -979,13 +986,6 @@ struct CapturePanel: View {
                 }
             } else {
                 HStack(spacing:8) {
-                    Label("Be kind, rewind. Catch the whole tape.",systemImage:"backward.fill")
-                        .font(style.label.weight(.medium)).foregroundStyle(Enamel.muted)
-                        .fixedSize(horizontal:false,vertical:true)
-                    Spacer(minLength:0)
-                    TapeLengthButton(screen:screen).fixedSize()
-                }
-                HStack(spacing:8) {
                     VStack(alignment:.leading,spacing:2) {
                         Label("Preview only",systemImage:"eye")
                             .font(style.label.weight(.semibold)).fixedSize()
@@ -996,6 +996,7 @@ struct CapturePanel: View {
                             .help("Time since Tape Shelf connected to the capture device.")
                             .reading("Capture session",Spoken.time((screen.snapshot?.elapsed ?? 0)*1000),live:true)
                     }
+                    if !tapeLengthAbove { TapeLengthButton(screen:screen).layoutPriority(-1) }
                     Spacer(minLength:0)
                     Button {
                         guard commands.active else { return }
@@ -1006,7 +1007,7 @@ struct CapturePanel: View {
                         .buttonStyle(InstrumentButton(prominent:true))
                         .accessibilityLabel("Open Capture…").help("Open a saved or interrupted recording  ⌘O")
                         .keyboardShortcut("o",modifiers:.command)
-                    sound.fixedSize()
+                    sound.layoutPriority(-1)
                     recordControls
                 }.lineLimit(1)
             }

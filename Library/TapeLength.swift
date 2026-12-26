@@ -89,15 +89,19 @@ struct TapeLengthButton: View {
                     if let choice, let remaining {
                         Text("\(choice.name) · \(remaining)").fixedSize()
                     }
-                    Text(detail ?? "Set tape length").fixedSize()
+                    HStack(spacing:4) {
+                        Text(detail ?? "Set tape length")
+                        Image(systemName:"chevron.down").font(.caption2)
+                    }.fixedSize()
+                    Text(detail ?? "Tape").fixedSize()
+                    Image(systemName:"chevron.down").font(.caption2)
                 }
-                Image(systemName:"chevron.down").font(.caption2)
             }.font(.callout.weight(.medium)).monospacedDigit()
         }
         .buttonStyle(InstrumentButton(compact:true))
         .accessibilityLabel("Set tape length")
         .accessibilityValue([choice?.name,remaining].compactMap { $0 }.joined(separator:", "))
-        .help("Estimate the time left on the tape from its label. This never stops recording.")
+        .help((detail.map { $0 + ". " } ?? "") + "Set tape length to estimate the time left. This never stops recording.")
         .popover(isPresented:$open) {
             TapeLengthMenu(screen:screen,selection:choice ?? TapeLength())
         }

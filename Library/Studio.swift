@@ -411,9 +411,7 @@ private struct ShelfGlance: View {
     var body: some View {
         let inventory = model.summary
         Button { state.select(.archive) } label: {
-            VStack(alignment:.leading,spacing:10) {
-                Landscape(alignment:.init(x:0.75,y:0.52),animate:false)
-                    .frame(height:98).clipShape(RoundedRectangle(cornerRadius:9))
+            VStack(alignment:.leading,spacing:4) {
                 HStack {
                     Text("Archive").font(style.title)
                     Spacer(minLength:0)
@@ -422,8 +420,6 @@ private struct ShelfGlance: View {
                 Text(inventory.tapes+(inventory.duration == 0 ? "" : "  ·  "+Paper.length(inventory.duration)))
                     .font(style.label.monospacedDigit()).foregroundStyle(Enamel.muted)
             }.padding(9).contentShape(Rectangle())
-                .background(.white.opacity(0.05),in:RoundedRectangle(cornerRadius:14))
-                .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(Enamel.muted.opacity(0.28)))
         }
         .buttonStyle(.plain).accessibilityLabel("Open Archive")
         .accessibilityValue(inventory.tapes+", "+Spoken.time(inventory.duration))
@@ -470,20 +466,18 @@ private struct InputGlance: View {
         return screen.connector.rawValue
     }
 
-    private var image: some View {
-        ZStack {
-            Color.black
-            if !screen.presentation.waiting {
+    @ViewBuilder private var image: some View {
+        if !screen.presentation.waiting {
+            ZStack {
+                Color.black
                 LivePicture(frames:screen.frames,wide:screen.wide,stale:screen.lastFrameAge != nil)
-            } else {
-                Landscape(painting:screen.presentation.waitingForVideo ? .room : .desk,animate:false)
             }
+            .aspectRatio(4/3,contentMode:.fit)
+            .frame(width:compact ? 50 : nil)
+            .clipShape(RoundedRectangle(cornerRadius:compact ? 4 : 7))
+            .overlay(RoundedRectangle(cornerRadius:compact ? 4 : 7).strokeBorder(Enamel.muted.opacity(0.54)))
+            .accessibilityHidden(true)
         }
-        .aspectRatio(4/3,contentMode:.fit)
-        .frame(width:compact ? 50 : nil)
-        .clipShape(RoundedRectangle(cornerRadius:compact ? 4 : 7))
-        .overlay(RoundedRectangle(cornerRadius:compact ? 4 : 7).strokeBorder(Enamel.muted.opacity(0.54)))
-        .accessibilityHidden(true)
     }
 
     private var labels: some View {

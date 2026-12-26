@@ -119,6 +119,14 @@ import SwiftUI
     static func cursor() throws {
         let player = FamilyPlayer(), desk = ReviewDesk()
         player.load(clip:UUID(),folder:nil,duration:92_000,session:nil)
+        precondition(!desk.showsSignals)
+        desk.page = .gaps
+        precondition(desk.showsSignals)
+        desk.page = .chapters
+        precondition(!desk.showsSignals)
+        desk.page = .notes
+        desk.toggleSignals()
+        precondition(desk.showsSignals)
         let bounds = NSRect(x:0,y:0,width:976,height:127)
         let window = NSWindow(contentRect:bounds,styleMask:.borderless,backing:.buffered,defer:false)
         window.isReleasedWhenClosed = false

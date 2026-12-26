@@ -8,6 +8,7 @@ import AppKit
     let desk = ReviewDesk()
     @Published var movie: MovieChoices?
     @Published var showNotes = false
+    @Published var captureDetails = false
     @Published var trim = ClipRange()
     @Published var changing = false
     let note = NoteSelection()
@@ -303,7 +304,12 @@ struct TapeReview: View {
     private func trimPanel(_ clip: TakeLink) -> some View {
         VStack(alignment:.leading,spacing:9) {
             HStack(spacing:6) {
-                Text("Clip range").font(style.title)
+                if draft.changing || clip.trim.trimmed {
+                    Text("Clip range").font(style.title)
+                } else {
+                    Button("Edit Range…") { draft.trim = clip.trim; draft.changing = true }
+                        .help("Choose the In and Out points of a separate excerpt.")
+                }
                 Spacer(minLength:0)
                 Button("Set In",action:commands { changeTrim(true) }).keyboardShortcut("i",modifiers:[])
                 Button("Set Out",action:commands { changeTrim(false) }).keyboardShortcut("o",modifiers:[])
@@ -318,24 +324,22 @@ struct TapeReview: View {
                         if model.changeRecording(clip.id,{ $0.trim = draft.trim }) { draft.changing = false }
                     }.buttonStyle(DeckButton(finish:.primary,compact:true))
                 }
-            } else {
-                if clip.trim.trimmed {
-                    HStack(spacing:5) {
-                        Button(Paper.time(clip.trim.start)) { player.seek(clip.trim.start) }
-                        Text("to")
-                        Button(Paper.time(clip.trim.end ?? clip.duration)) { player.seek(clip.trim.end ?? clip.duration) }
-                    }.font(style.code).monospacedDigit()
-                }
+            } else if clip.trim.trimmed {
+                HStack(spacing:5) {
+                    Button(Paper.time(clip.trim.start)) { player.seek(clip.trim.start) }
+                    Text("to")
+                    Button(Paper.time(clip.trim.end ?? clip.duration)) { player.seek(clip.trim.end ?? clip.duration) }
+                }.font(style.code).monospacedDigit()
                 HStack {
                     Button("Edit Range…") { draft.trim = clip.trim; draft.changing = true }
-                    if clip.trim.trimmed {
-                        Button("Export Range…") { draft.movie = MovieChoices(sources:[clip]) }
-                    }
+                    Button("Export Range…") { draft.movie = MovieChoices(sources:[clip]) }
                 }
             }
-            Text("Save In and Out points for a separate excerpt. Smart Trim uses the whole recording.")
-                .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
-        }.buttonStyle(PaperKey(compact:true)).padding(10).background(Paper.sheet,in:RoundedRectangle(cornerRadius:8))
+            if draft.changing || clip.trim.trimmed {
+                Text("Save In and Out points for a separate excerpt. Smart Trim uses the whole recording.")
+                    .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+            }
+        }.buttonStyle(PaperKey(compact:true))
             .disabled(!canShow || clip.duration == 0)
     }
     private func clipRow(_ take: TakeLink, number: Int) -> some View {
@@ -396,13 +400,29 @@ struct TapeReview: View {
 
     private func sidebar(_ items: [RibbonNote]) -> some View {
         VStack(alignment:.leading,spacing:13) {
-            HStack(alignment:.center) {
-                if let original = model.ready?.session, fromFile { PreservationStamp(source:original) }
+            let single = tape.takes.count == 1
+            HStack {
+                Button {
+                    draft.captureDetails.toggle()
+                } label: {
+                    HStack(spacing:6) {
+                        Image(systemName:draft.captureDetails ? "chevron.down" : "chevron.right")
+                            .font(style.note.bold()).frame(width:11)
+                        Text("Capture details").font(style.label.weight(.semibold))
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(draft.captureDetails ? "Expanded" : "Collapsed")
+                .help("Show the capture date, recording information and file actions")
                 Spacer(minLength:4)
                 Button("Report") { report = true }.buttonStyle(PaperKey(compact:true)).disabled(model.ready?.session == nil)
             }
-            Text([tape.label.format.rawValue,tape.code,tape.label.filmed.isEmpty ? "Undated" : tape.label.filmed].joined(separator:"   ·   "))
-                .font(style.code).foregroundStyle(Enamel.muted).lineLimit(2)
+            if draft.captureDetails {
+                if let original = model.ready?.session, fromFile { PreservationStamp(source:original) }
+                Text([tape.label.format.rawValue,tape.code,tape.label.filmed.isEmpty ? "Undated" : tape.label.filmed].joined(separator:"   ·   "))
+                    .font(style.code).foregroundStyle(Enamel.muted).lineLimit(2)
+                if single, let clip { clipRow(clip,number:1) }
+            }
             if let message = model.ready?.session?.evidence?.warning {
                 Text(message).font(style.label).foregroundStyle(Sleeve.red)
                     .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
@@ -435,18 +455,16 @@ struct TapeReview: View {
                         .frame(maxWidth:.infinity,alignment:.leading)
                 }.tint(Sleeve.teal)
             }
-            HStack {
-                Text(tape.takes.count == 1 ? "One capture" : "\(tape.takes.count) captures").font(Paper.title(17))
-                Spacer()
-                if tape.takes.count > 1 {
+            if !single {
+                HStack {
+                    Text(Spoken.count(tape.takes.count,"capture")).font(Paper.title(17))
+                    Spacer()
                     Button("All") { model.picks = Set(tape.takes.filter { model.entries[$0.id]?.state.canReview == true }.map(\.id)) }
                     Button("None") { model.picks = [] }
                 }
-            }
-            ForEach(Array(tape.takes.enumerated()),id:\.element.id) { index,take in
-                clipRow(take,number:index+1)
-            }
-            if tape.takes.count > 1 {
+                ForEach(Array(tape.takes.enumerated()),id:\.element.id) { index,take in
+                    clipRow(take,number:index+1)
+                }
                 Button("Export Selected (\(selected.count))…") { draft.movie = MovieChoices(sources:selected) }
                     .disabled(selected.isEmpty || selected.contains(where:{ model.entries[$0.id]?.state.canReview != true }) || model.fileBusy || draft.changing)
             }

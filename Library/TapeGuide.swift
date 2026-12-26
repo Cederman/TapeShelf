@@ -116,10 +116,10 @@ struct TapeGuide: View {
         case .review:
             step(1,"Archive · ⌘2","Open a tape and press ⌘I to edit its label. In the ••• menu, Capture Again adds another pass to that tape. Use New Tape for a different cassette.")
             step(2,"Tape · ⌥⌘1","Drag the playhead to scrub the original recording. Space plays or pauses. J and L skip five seconds. Press ← or → to step one frame. ⇧⌘M adds a moment.")
-            step(3,"Read the timeline","Drag to seek. Stars mark moments and flags mark chapters. The two rows under the pictures show movement and sound. Press Z to see one minute in detail.")
+            step(3,"Read the timeline","Drag to seek. Stars mark moments and flags mark chapters. Choose Signals to see motion and audio. Press Z to see one minute in detail.")
             step(4,"Smart Trim · ⌥⌘2","Gold marks sections to check. Compare both sides and choose Keep or Remove. Coral stripes show cuts in the reviewed MP4. Select Likely Blanks can choose several cuts at once. Check each one before exporting.")
             step(5,"Chapters · ⌥⌘3","New recordings can open with chapters. Try Find Scenes on older ones. Preview a break, name it and press Tab for the next title. Use ⌘Z to undo an edit. Open the detected count to remove untouched chapters.")
-            step(6,"Export the recording","In Chapters, Export MKV saves the full picture and sound with your chapters. For a smaller MP4 with your cuts, press ⌘E. Choose Show in Finder when the checks finish.")
+            step(6,"Export the recording","In Chapters, Export MKV saves the full recording. For an MP4 with your cuts, press ⌘E. After the checks, choose Show in Finder or Back to Review.")
             step(7,"Keep a backup","Choose ••• → Show Recording Folder. Back up the entire folder and Shelf.json from Add → Show Shelf Index. Double-click the .tapeshelf file after a move. Use Locate Recording to switch to a copy.")
         }
     }

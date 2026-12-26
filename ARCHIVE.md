@@ -50,7 +50,12 @@ If you quit during review, open Archive again to pick up where you paused. Tape 
 | Tab and Shift-Tab | Save a chapter name and move to the next or previous title |
 | ⌘E | Review MP4 export settings |
 | ⌘H | Hide Tape Shelf |
+| Esc or ⌘[ | Go back one screen. On a Swedish keyboard, use ⌘⌥8 for ⌘[. |
 | ⌘M | Minimize the window |
+
+On **Tape**, open **Capture details** for the tape code and the verification date. For a single capture, the clip menu is here too. If the tape has several captures, their menus and selection boxes stay visible. **Report** opens the recording log and checks.
+
+**Signals** beside the timeline shows or hides motion and peak audio. Smart Trim shows the graphs by default. You can change them separately in Tape, Smart Trim and Chapters.
 
 **Tape** groups notes by time. Use **Previous** and **Next** at the bottom of the inspector to visit moments, signal checks, joins and audio peaks. These controls stay in place as the list scrolls. A mint outline marks the selected row. Two notes at the same time remain separate stops.
 
@@ -62,7 +67,7 @@ If you see **Saved · check input**, the master files passed verification. Check
 
 **Show Log** in the clip menu or **Report → Show Log** reveals `CaptureLog.jsonl` for captures made in 0.7 and later. The [signal log guide](CAPTURE-LOG.md) covers timestamps, settings, per-second audio and image measurements, warning ranges and exact frame references. **Report → Log Guide** reveals a copy and a local reader inside the app. A recovered folder retains the original recording’s log identity. Keep both folders.
 
-**Verified** covers the files that were checked. It says nothing about whether the original recording looks good, whether the lens was showing instead of playback, or how much tape is left. For another integrity pass use **… → Check Files**.
+**Verified** covers the files that were checked. It says nothing about whether the original recording looks good, whether the lens was showing instead of playback, or how much tape is left. To check the files again, choose **… → Check Files** in the clip menu under **Capture details** or next to a clip.
 
 ## Save a picture
 

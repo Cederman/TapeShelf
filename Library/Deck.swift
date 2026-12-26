@@ -166,7 +166,7 @@ struct DeckTelemetry: View {
                 .shadow(color:.black.opacity(0.53),radius:3,y:2)
             VStack(alignment:.leading,spacing:1) {
                 HStack(alignment:.lastTextBaseline,spacing:5) {
-                    Text(String(format:"%.1f",sample.rate)).font(.system(size:compact ? 17 : 21,weight:.semibold,design:.rounded))
+                    Text(String(format:"%.1f",sample.rate)).font(.system(size:compact ? 15 : 17,weight:.medium,design:.rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                     Text("FPS").font(style.note.weight(.semibold)).foregroundStyle(Enamel.muted)

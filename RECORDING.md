@@ -60,7 +60,7 @@ The recorder gets priority. If it falls behind, Tape Shelf drops optional playba
 
 ## Estimate tape time
 
-Choose **Set tape length** before or during a recording. Pick the printed label and the speed used to record the tape. Tape Shelf remembers the choice. Open it again to change it or choose **Clear**. You can always start recording without setting a length.
+Choose **Set tape length** beside **Diagnostics** before or during a recording. In a narrow window, look for the film icon. During Replay, use the timeline controls. Pick the printed label and the speed used to record the tape. Tape Shelf remembers the choice. Open it again to change it or choose **Clear**. You can always start recording without setting a length.
 
 | Tape | Example label | SP | LP |
 | --- | --- | ---: | ---: |
