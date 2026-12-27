@@ -22,6 +22,7 @@ import SwiftUI
     private var released = false
     private var requests = 0
     private var restartDrained = false
+    private var restartAttempts = 0
     private var testWindow: NSWindow?
     private lazy var updates = TapeUpdates(studio:StudioState(library:model),
         defaults:UserDefaults(suiteName:root.lastPathComponent)!)
@@ -61,14 +62,27 @@ import SwiftUI
         panel.alphaValue = 0
         panel.orderBack(nil)
         testWindow = panel
-        updates.attach(to:panel,menu:NSMenu())
+        let menu = NSMenu()
+        updates.attach(to:panel,menu:menu)
         updates.holdsLock = true
         let item = SignedRelease(format:1,repository:SignedRelease.repository,bundle:SignedRelease.identifier,
             version:"1.0",build:101,minimum:"26.0",bytes:1,sha256:"",commit:"")
         updates.fixture(.ready(item.version),pending:.init(id:UUID(),release:item))
-        quit.afterDrain = { [self] in
-            precondition(model.archiveSaved && requests == 1)
-            restartDrained = true
+        quit.saveFailed = { [self] _ in
+            failedWrites += 1
+            precondition(failedWrites == 1 && requests == 0 && !quit.closing)
+            updates.cancelQuit()
+            precondition(menu.items.first?.isEnabled == true && updates.phase == .ready(item.version))
+            precondition(!updates.mayInstallOnQuit)
+            saveLock = nil
+            precondition(model.persist())
+            StudioQuit.nextTurn { [self] in
+                updates.show()
+                DispatchQueue.main.async { [self] in
+                    precondition(panel.attachedSheet != nil)
+                    updates.installAndReopen()
+                }
+            }
         }
         updates.show()
         DispatchQueue.main.async { [self] in
@@ -78,6 +92,17 @@ import SwiftUI
             precondition(updates.blocked && panel.attachedSheet != nil)
             model.screen.backgroundWork = nil
             updates.installAndReopen()
+            let badge = panel.titlebarAccessoryViewControllers[0].view
+            let size = badge.frame.size
+            badge.setFrameSize(NSSize(width:226,height:28))
+            let image = badge.bitmapImageRepForCachingDisplay(in:badge.bounds)!
+            badge.cacheDisplay(in:badge.bounds,to:image)
+            badge.setFrameSize(size)
+            try! ScreenProof.check(image,named:"ui-update-restart")
+            guard menu.items.first?.isEnabled == false else {
+                print("FAIL Check for Updates is still enabled after Update & Reopen.")
+                exit(2)
+            }
         }
     }
 
@@ -277,7 +302,12 @@ import SwiftUI
         }
         if mode == "restart" {
             precondition(testWindow?.attachedSheet == nil && updates.mayInstallOnQuit)
-            updates.closing()
+            restartAttempts += 1
+            if restartAttempts == 1 { saveLock = try! DiskLease(db.directory) }
+            quit.afterDrain = { [self] in
+                precondition(model.archiveSaved && requests == 1 && restartAttempts == 2)
+                restartDrained = true
+            }
         }
         let answer = quit.request(model,inputActive:mode == "input-first" || mode == "shelf-first") { self.requests += 1 }
         if model.screen.hasCapture {
@@ -286,6 +316,7 @@ import SwiftUI
             return answer
         }
         precondition(answer == .terminateLater && quit.closing && !model.screen.canQuickRecord)
+        if mode == "restart" { updates.closing() }
         precondition(quit.request(model,inputActive:true) { preconditionFailure() } == .terminateLater)
         if mode == "input-first" {
             precondition(model.busy)
@@ -328,7 +359,7 @@ import SwiftUI
             precondition(saved.tapes.first?.takes.first?.edits.chapters.first?.title == "Last edit before Quit")
         } else if mode == "restart" {
             let saved = try! db.load()
-            precondition(restartDrained && saved == model.index && saved.tapes.count == 125)
+            precondition(restartDrained && failedWrites == 1 && saved == model.index && saved.tapes.count == 125)
         } else if mode != "idle" {
             precondition(released)
             let saved = try! db.load()

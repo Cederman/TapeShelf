@@ -6,33 +6,40 @@ struct UpdateNotice: View {
     let label: String
     let version: String
     let symbol: String
-    let show: () -> Void
+    let show: (() -> Void)?
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
     @FocusState private var focused: Bool
     @State private var hovered = false
 
-    var body: some View {
-        Button(action:show) {
-            HStack(spacing:5) {
-                Image(systemName:symbol)
-                    .accessibilityHidden(true)
-                Text(label)
-            }
-            .font(.system(size:style.large ? 13 : 12,weight:.semibold))
-            .foregroundStyle(hovered ? Enamel.type : Enamel.mint)
-            .padding(.horizontal,10).frame(height:23)
-            .background(Capsule().fill(Color(red:0.07,green:hovered ? 0.30 : 0.22,blue:0.22)))
-            .overlay(Capsule().strokeBorder(Enamel.mint.opacity(style.strong ? 1 : 0.26)))
-            .contentShape(Capsule())
+    private var badge: some View {
+        HStack(spacing:5) {
+            Image(systemName:symbol)
+                .accessibilityHidden(true)
+            Text(label)
         }
-        .buttonStyle(TapeTabKey(radius:12))
-        .focusable(true).focused($focused).tapeFocus(focused,radius:12)
-        .onHover { hovered = $0 }
-        .animation(reduced ? nil : .easeOut(duration:0.12),value:hovered)
-        .accessibilityLabel(version.isEmpty ? label : label + ", Tape Shelf " + version)
-        .accessibilityHint("Show update options")
-        .help((version.isEmpty ? label : "Tape Shelf " + version) + " · Show update options")
+        .font(.system(size:style.large ? 13 : 12,weight:.semibold))
+        .foregroundStyle(hovered ? Enamel.type : Enamel.mint)
+        .padding(.horizontal,10).frame(height:23)
+        .background(Capsule().fill(Color(red:0.07,green:hovered ? 0.30 : 0.22,blue:0.22)))
+        .overlay(Capsule().strokeBorder(Enamel.mint.opacity(style.strong ? 1 : 0.26)))
+    }
+
+    var body: some View {
+        Group {
+            if let show {
+                Button(action:show) { badge.contentShape(Capsule()) }
+                    .buttonStyle(TapeTabKey(radius:12))
+                    .focusable(true).focused($focused).tapeFocus(focused,radius:12)
+                    .onHover { hovered = $0 }
+                    .animation(reduced ? nil : .easeOut(duration:0.12),value:hovered)
+                    .accessibilityLabel(version.isEmpty ? label : label + ", Tape Shelf " + version)
+                    .accessibilityHint("Show update options")
+                    .help((version.isEmpty ? label : "Tape Shelf " + version) + " · Show update options")
+            } else {
+                badge
+            }
+        }
         .fixedSize().padding(.horizontal,9).frame(height:28)
     }
 }

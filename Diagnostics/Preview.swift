@@ -1131,8 +1131,10 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         screen.quitWhenSaved = { NSApp.terminate(nil) }
         quit.saveFailed = { [weak self] reason in
             DispatchQueue.main.async {
-                guard let self, let panel = self.window else { return }
+                guard let self else { return }
                 self.input.cancelShutdown()
+                if !self.prototype { self.updates.cancelQuit() }
+                guard let panel = self.window else { return }
                 self.showSaveFailure(reason,in:panel)
             }
         }
@@ -1359,13 +1361,17 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if let self, !self.prototype { self.updates.finishQuit(eligible:eligible) }
             }
         }
-        return quit.request(library,input:input) { [self] in
-            if !prototype { updates.closing() }
+        let reply = quit.request(library,input:input) { [self] in
             preparation?.cancel()
             screen.air.stop(restoreSound:false)
             if screen.watchingReplay { screen.replay.leave(stopTV:true) }
             library.player.clear()
         }
+        if !prototype {
+            if reply == .terminateLater { updates.closing() }
+            else if reply == .terminateCancel { updates.cancelQuit() }
+        }
+        return reply
     }
 }
 #endif

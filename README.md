@@ -81,6 +81,8 @@ If you see **Local build ahead** in the title bar, click it to compare the versi
 | Notify me | **Update available** appears in the title bar. Click it to see the version and download size. |
 | Check manually | Choose **Check for Updates…** whenever you want to check. |
 
+**Update & Reopen** shows **Preparing to restart…** while Tape Shelf saves the archive and closes the input. If saving fails, Tape Shelf stays open and makes the update controls available again.
+
 With either automatic option, the next check is due 12 hours after the last successful one. Tape Shelf checks whether it’s due about 20 seconds after opening, then every 15 minutes. Automatic checks wait while you record, export or review. You can still check by hand. Downloads and installation wait until you finish.
 
 Tape Shelf verifies the publisher’s signature before installing. Each Mac keeps its own recordings and archive.
