@@ -38,7 +38,7 @@ private extension DeliveredFormat.Ratio {
         case .unsupported: return "Preview unavailable"
         case .interrupted: return "Preview interrupted"
         case .failed: return "Couldn’t open the source"
-        case .unsafe: return "Restart Tape Shelf Preview"
+        case .unsafe: return "Restart "+appName
         }
     }
 
@@ -51,7 +51,7 @@ private extension DeliveredFormat.Ratio {
         case .permission: return "Allow camera access to see video from this source."
         case .denied:
             return cameraAccess == .restricted ? "Check the camera restrictions on this Mac." :
-                "Allow Tape Shelf Preview to use the camera in System Settings, then return here."
+                "Allow "+appName+" to use the camera in System Settings, then return here."
         case .missing: return "Reconnect the same device or choose another video source."
         case .starting: return "Checking the format supplied by the device."
         case .waiting: return "Check the video cable and make sure the source is playing."
@@ -60,7 +60,7 @@ private extension DeliveredFormat.Ratio {
             return "Tape Shelf can’t display the delivered \(reading.format.video?.pixelFormat ?? "video") format. Try another source."
         case .interrupted: return "Wait for the camera to return or choose Refresh to try again."
         case .failed: return "Close other apps using the device and choose Refresh, or select another source."
-        case .unsafe: return "The device didn’t stop. Quit this preview app before trying again."
+        case .unsafe: return "The device didn’t stop. Quit and reopen the app before trying again."
         }
     }
 
@@ -131,6 +131,60 @@ private struct CameraPicture: View {
     }
 }
 
+struct CameraSourceCount: View {
+    @ObservedObject var camera: CameraPreview
+    @Environment(\.readingStyle) private var style
+    var body: some View {
+        let video = Spoken.count(camera.videos.count,"video input")
+        let audio = Spoken.count(camera.microphones.count,"audio input")
+        Label(video+" · "+audio,systemImage:"video")
+            .font(style.label).foregroundStyle(Enamel.muted).accessibilityElement(children:.combine)
+    }
+}
+
+struct CameraSourceItems: View {
+    @ObservedObject var screen: Screen
+    @ObservedObject var camera: CameraPreview
+    let media: CameraMedia
+
+    var body: some View {
+        let video = media == .video
+        let selection = video ? camera.video : camera.audio
+        let devices = video ? camera.videos : camera.microphones
+        let access = video ? camera.cameraAccess : camera.micAccess
+        if video && !screen.previewBundle && screen.camera != nil {
+            Button(CaptureHardware.evc.name) { screen.input?.chooseElgato() }
+            Divider()
+        }
+        if selection != nil {
+            Button(video ? "Disconnect Video" : "No audio selected") {
+                if video { camera.selectVideo(nil) } else { camera.selectAudio(nil) }
+            }
+            Divider()
+        }
+        if devices.isEmpty { Text("No devices listed") }
+        ForEach(devices) { source in
+            let label = camera.displayName(source,media:media)
+            Button {
+                if video { camera.selectVideo(source) } else { camera.selectAudio(source) }
+            } label: {
+                if source.id == selection?.id { Label(label,systemImage:"checkmark") }
+                else { Text(label) }
+            }
+        }
+        Divider()
+        if access == .unknown {
+            Button(video ? "Allow Camera Access…" : "Allow Microphone Access…") { camera.authorize(media) }
+        } else if access == .denied {
+            Button("Open System Settings…") { camera.backend.showSettings(media) }
+        }
+        Button("Refresh") { camera.refresh(retry:true) }
+        if screen.camera == nil {
+            Button("Copy Input Report") { camera.copyReport() }
+        }
+    }
+}
+
 struct CameraViewfinder: View {
     @ObservedObject var screen: Screen
     @ObservedObject var camera: CameraPreview
@@ -143,33 +197,9 @@ struct CameraViewfinder: View {
         let video = media == .video
         let name = video ? "Video" : "Audio"
         let selection = video ? camera.video : camera.audio
-        let title = selection?.name ?? (video ? "Choose source" : "No audio selected")
-        let devices = video ? camera.videos : camera.microphones
-        let access = video ? camera.cameraAccess : camera.micAccess
+        let title = selection.map { camera.displayName($0,media:media,includeKind:false) } ?? (video ? "Choose source" : "No audio selected")
         return TapeMenu(name:name+" source",value:title,radius:8) {
-            if selection != nil {
-                Button(video ? "Disconnect Video" : "No audio selected") {
-                    if video { camera.selectVideo(nil) } else { camera.selectAudio(nil) }
-                }
-                Divider()
-            }
-            if devices.isEmpty { Text("No devices listed") }
-            ForEach(devices) { source in
-                let label = source.name + (source.builtIn ? " (built-in)" : "")
-                Button {
-                    if video { camera.selectVideo(source) } else { camera.selectAudio(source) }
-                } label: {
-                    if source.id == selection?.id { Label(label,systemImage:"checkmark") }
-                    else { Text(label) }
-                }
-            }
-            Divider()
-            if access == .unknown {
-                Button(video ? "Allow Camera Access…" : "Allow Microphone Access…") { camera.authorize(media) }
-            } else if access == .denied {
-                Button("Open System Settings…") { camera.backend.showSettings(media) }
-            }
-            Button("Refresh") { camera.refresh(retry:true) }
+            CameraSourceItems(screen:screen,camera:camera,media:media)
         } label: {
             HStack(spacing:5) {
                 VStack(alignment:.leading,spacing:2) {
@@ -182,7 +212,7 @@ struct CameraViewfinder: View {
                 .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(style.edge,lineWidth:style.stroke))
                 .accessibilityElement(children:.combine)
         }
-        .disabled(screen.inputSelectionLocked || (!video && camera.video == nil))
+        .disabled(!screen.canChooseSource || (!video && camera.video == nil))
         .help(name + " source · " + title)
     }
 
@@ -202,7 +232,7 @@ struct CameraViewfinder: View {
             Button { camera.refresh(retry:true) } label: {
                 Label("Refresh",systemImage:"arrow.clockwise").labelStyle(.iconOnly)
             }.buttonStyle(InstrumentButton()).help("Refresh sources and retry the selected input")
-                .disabled(screen.inputSelectionLocked)
+                .disabled(!screen.canChooseSource)
             Button { screen.toggleFullScreen?() } label: {
                 Image(systemName:screen.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
             }.buttonStyle(InstrumentButton()).accessibilityLabel(screen.fullScreen ? "Exit Full Screen" : "Enter Full Screen")
@@ -313,6 +343,7 @@ struct CameraDetails: View {
     @ObservedObject var camera: CameraPreview
     @Environment(\.readingStyle) private var style
     @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
 
     private func line(_ name: String,_ value: String?) -> some View {
         HStack(alignment:.firstTextBaseline,spacing:12) {
@@ -373,6 +404,14 @@ struct CameraDetails: View {
                         line("Received","\(r.audio.samples) audio buffers · \(r.audio.gaps) timestamp gaps")
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+            Divider()
+            HStack(spacing:12) {
+                Button(copied ? "Copied" : "Copy Report") { copied = camera.copyReport() }
+                    .buttonStyle(DeckButton(compact:true))
+                    .accessibilityLabel(copied ? "Input report copied" : "Copy input report")
+                Text("Includes formats and drop counts. Add the adapter model and connector when you share it.")
+                    .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }
         }.padding(18).frame(width:514,height:style.large ? 550 : 498)
             .foregroundStyle(Enamel.type).background(Enamel.face).environment(\.colorScheme,.dark)

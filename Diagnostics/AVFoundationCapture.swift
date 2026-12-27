@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import AVFoundation
 import AppKit
-import CoreAudio
 
 private extension CameraMedia {
     var type: AVMediaType { self == .video ? .video : .audio }
@@ -44,32 +43,7 @@ private extension CameraMedia {
 
     func discover(_ completion: @escaping ([CaptureSource]) -> Void) {
         discovery.async {
-            let session = AVCaptureDevice.DiscoverySession(
-                deviceTypes:[.external,.microphone,.builtInWideAngleCamera,.continuityCamera,.deskViewCamera],
-                mediaType:nil,position:.unspecified)
-            let devices = session.devices.filter(\.isConnected)
-            func id(_ device: AVCaptureDevice) -> CaptureSource.ID {
-                CaptureSource.ID(backend:.avFoundation,key:device.uniqueID)
-            }
-            let microphones = Set(devices.filter { $0.hasMediaType(.audio) }.map(id))
-            let sources = devices.compactMap { device -> CaptureSource? in
-                var capabilities = Set<CaptureSource.Capability>()
-                if device.hasMediaType(.video) || device.hasMediaType(.muxed) { capabilities.insert(.video) }
-                if microphones.contains(id(device)) || device.hasMediaType(.muxed) { capabilities.insert(.audio) }
-                guard !capabilities.isEmpty else { return nil }
-                let builtIn = device.deviceType == .builtInWideAngleCamera ||
-                    device.transportType == Int32(kAudioDeviceTransportTypeBuiltIn)
-                var source = CaptureSource(id:id(device),name:device.localizedName,capabilities:capabilities,builtIn:builtIn)
-                if capabilities.contains(.video) {
-                    let linked = device.linkedDevices.map(id).filter(microphones.contains)
-                    if capabilities.contains(.audio) { source.associatedAudio = source.id }
-                    else if linked.count == 1 { source.associatedAudio = linked.first }
-                }
-                return source
-            }.sorted {
-                if $0.builtIn != $1.builtIn { return !$0.builtIn }
-                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            }
+            let sources = CaptureDevices.discover()
             DispatchQueue.main.async { completion(sources) }
         }
     }

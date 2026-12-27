@@ -59,18 +59,24 @@ The [lab](Tests/InterfaceLab.swift) keeps mute in memory for one session. `make 
 
 ## Try a macOS video input
 
-The standard app uses the Elgato driver. AVFoundation discovery and access requests are off by default. To rehearse the preview without a device or a permission dialog, quit any older Interface Lab and run
+Viewfinder starts [discovery](Diagnostics/CaptureDevices.swift) alongside the Elgato driver. AVFoundation supplies connected inputs. Core Media I/O and Core Audio can identify more endpoints, which must also resolve through AVFoundation. Device IDs stay in memory. Audio pairing uses a shared endpoint, [physical links](https://developer.apple.com/documentation/avfoundation/avcapturedevice/linkeddevices) in either direction or a driver’s linked audio ID. The app never pairs by name or by list position.
+
+In the standard app, open **Video source** or click the Elgato name. Select a camera, then open **Video → Elgato Video Capture** to return. The [synthetic test](Tests/CameraTests.swift) delays the first open and release, checks that the two drivers never overlap, simulates a failed release and copies an input report to a private pasteboard.
+
+To rehearse the preview without a device or a permission dialog, quit any older Interface Lab and run
 
 ```sh
 make test-camera interface-lab
-open ".build/Interface Lab.app" --args --camera
+open ".build/Interface Lab.app" --args --inputs
 ```
+
+In **Interface Lab · Video Sources**, the Elgato is absent. Choose **USB Video** in **Video source**, then press ⌘7. Check the picture and meters. Choose **Elgato Video Capture** to return to the original menu. Quit the lab. For the isolated preview, run `open ".build/Interface Lab.app" --args --camera`.
 
 In **Interface Lab · Camera Preview**, press ⌘7 for a test card and synthetic meters. Try ⌘5 for a disconnect, ⌘6 for no frames, ⌘8 for an unsupported format and ⌘4 for denied access. The lab’s **Open System Settings** action simulates a grant. Tab to **Video**, press Space, then Esc. Focus should stay on the menu. Try ⌘D for details. With VoiceOver enabled, check that an interruption or a return to live video is announced once. Changes to meters should stay quiet. ⌘R and ⇧⌘R must never start a recording or open Plan.
 
 The [synthetic checks](Tests/CameraTests.swift) use generated Core Media buffers, including distinct markers on alternating lines. Use a logged-in Mac for Core Image and window checks. `make test-interface` includes the camera checks. `make test-replay` also checks an Archive still using a disposable recording. For [matched renders](CONTRIBUTING.md#show-the-same-scene-twice), compare `ui-camera-pal` and `ui-camera-live`, then repeat with the `-small` suffix for large text in a narrow window. Both show the same card and audio levels before recording.
 
-To try a real device, build and launch the separate app
+For an isolated permission check with a real device, build and launch the optional preview app
 
 ```sh
 make capture-prototype

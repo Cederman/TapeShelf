@@ -30,6 +30,7 @@
     <key>CFBundleShortVersionString</key><string>0.28</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>TapeShelfUpdatePublicKey</key><string>bQunzjks1PzoVLV76+TCwRIVLShOfYvNABnxaAlR4k0=</string>
+    <key>NSCameraUseContinuityCameraDeviceType</key><true/>
     <key>NSCameraUsageDescription</key>
     <string>Show live video from the camera or capture adapter you choose in Viewfinder.</string>
     <key>NSMicrophoneUsageDescription</key>

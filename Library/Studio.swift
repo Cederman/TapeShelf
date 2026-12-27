@@ -296,10 +296,15 @@ struct TapeStudio: View {
             }
         }
         .background(Enamel.night)
-        .background {
-            if let camera = state.screen.camera { CameraAnnouncements(camera:camera) }
-            else { CaptureAnnouncements(screen:state.screen) }
-        }
+        .background { InputAnnouncements(screen:state.screen) }
+    }
+}
+
+private struct InputAnnouncements: View {
+    @ObservedObject var screen: Screen
+    var body: some View {
+        if let camera = screen.camera { CameraAnnouncements(camera:camera) }
+        else { CaptureAnnouncements(screen:screen) }
     }
 }
 

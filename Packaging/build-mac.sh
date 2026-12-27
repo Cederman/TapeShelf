@@ -38,7 +38,7 @@ chmod u+w "$library"
 install_name_tool -id "@rpath/libusb-1.0.0.dylib" "$library"
 install_name_tool -change "$usb/lib/libusb-1.0.0.dylib" "@executable_path/../Frameworks/libusb-1.0.0.dylib" "$tool"
 codesign --force --sign - "$library"
-codesign --force --sign - "$bundle"
+codesign --force --sign - --entitlements Packaging/Capture.entitlements "$bundle"
 codesign --verify --deep --strict "$bundle"
 minimum=$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")
 for path in "$tool" "$library" "$contents/Helpers/"*; do

@@ -38,6 +38,10 @@ struct PALScan {
         hasCapture || activeWriter != nil || archiveWindow || reviewAudio || unsafeRetry ||
             backgroundWork != nil || exportJob != nil || libraryExport
     }
+    var canChooseSource: Bool {
+        !inputSelectionLocked && !routing && scan == nil && !releasingInput && !watchingReplay &&
+            !changingLevels && !switching && stopRequest == nil
+    }
     var canChangeInput: Bool { !inputSelectionLocked && readyForInput }
     func beginScan() {
         guard canChangeInput else { return }
@@ -134,7 +138,11 @@ struct InputMenu: View {
     var compact = false
     @Environment(\.readingStyle) private var style
     private var input: String { screen.connector.rawValue + (compact ? "" : "  ·  720 × 576") }
+    private var available: Bool {
+        screen.canChangeInput || (screen.devices != nil && screen.canChooseSource)
+    }
     private var detail: String {
+        if screen.devices != nil { return "Choose a video source or change the Elgato input." }
         let model = screen.hardware.map { "\($0.name) · USB \($0.usbID)\n" } ?? ""
         return model + "Select the capture input. Both the Panasonic and Canon use the yellow Composite input."
     }
@@ -148,9 +156,9 @@ struct InputMenu: View {
                 }
             } else {
                 Image(systemName:"cable.connector").foregroundStyle(Enamel.muted).accessibilityHidden(true)
-                Text(input).lineLimit(1)
+                Text(screen.devices == nil ? input : "Video source").lineLimit(1)
             }
-            if screen.canChangeInput { Image(systemName:"chevron.down").imageScale(.small).accessibilityHidden(true) }
+            if available { Image(systemName:"chevron.down").imageScale(.small).accessibilityHidden(true) }
         }.font(.callout.weight(.medium)).fixedSize().padding(.horizontal,11).frame(minHeight:screen.hardware == nil ? 34 : style.large ? 48 : 42)
             .foregroundStyle(Enamel.type)
             .background(Enamel.light,in:RoundedRectangle(cornerRadius:8))
@@ -158,35 +166,49 @@ struct InputMenu: View {
             .accessibilityElement(children:.combine)
     }
 
+    @ViewBuilder private var elgato: some View {
+        ForEach(PALConnector.allCases,id:\.self) { input in
+            Button { screen.chooseInput(input) } label: {
+                if input == screen.connector { Label(input.rawValue,systemImage:"checkmark") }
+                else { Text(input.rawValue) }
+            }
+        }
+        Divider()
+        Button("Find PAL Input") { screen.beginScan() }
+            .help("Check both sockets for a steady PAL picture, starting with this one. If neither works, switch back to the original.")
+        if screen.connector == .composite {
+            Button("Use Panasonic Comparison") { screen.usePanasonic() }
+                .disabled(screen.decoder.values == nil || screen.levels == nil)
+                .help("Use the temporary PAL timing test and contrast 112. Check each tape separately.")
+        }
+    }
+
     var body: some View {
-        if let model = screen.hardware, !screen.canChangeInput {
+        if let model = screen.hardware, !available {
             inputBadge
                 .reading("Connected capture device",model.name + ", PAL " + screen.connector.rawValue + ", 720 by 576")
                 .help(model.name + " · USB " + model.usbID + "\n" + input)
         } else {
-        TapeMenu(name:"PAL input, \(screen.connector.rawValue), 720 by 576",
-                 value:screen.hardware.map { $0.name + " connected" } ?? "No active capture device",radius:8) {
-            if let device = screen.hardware {
-                Text(device.name + " · USB " + device.usbID)
-                Divider()
-            }
-            ForEach(PALConnector.allCases,id:\.self) { input in
-                Button { screen.chooseInput(input) } label: {
-                    if input == screen.connector { Label(input.rawValue,systemImage:"checkmark") }
-                    else { Text(input.rawValue) }
+            let name = screen.devices == nil ? "PAL input, \(screen.connector.rawValue), 720 by 576" : "Video source"
+            let status = screen.hardware.map { $0.name + ", " + screen.connector.rawValue } ?? "No active capture device"
+            TapeMenu(name:name,value:status,radius:8) {
+                if let device = screen.hardware {
+                    Text(device.name + " · USB " + device.usbID)
+                    Divider()
                 }
-            }
-            Divider()
-            Button("Find PAL Input") { screen.beginScan() }
-                .help("Check both sockets for a steady PAL picture, starting with this one. If neither works, switch back to the original.")
-            if screen.connector == .composite {
-                Button("Use Panasonic Comparison") { screen.usePanasonic() }
-                    .disabled(screen.decoder.values == nil || screen.levels == nil)
-                    .help("Use the temporary PAL timing test and contrast 112. Check each tape separately.")
-            }
-        } label: { inputBadge }
-            .controlSize(.regular).disabled(!screen.canChangeInput)
-            .help(detail)
+                if screen.hardware != nil || screen.devices == nil {
+                    elgato.disabled(!screen.canChangeInput)
+                } else {
+                    Button("Check for Elgato") { screen.input?.connect(manual:true) }
+                }
+                if let devices = screen.devices {
+                    Divider()
+                    CameraSourceItems(screen:screen,camera:devices,media:.video)
+                        .disabled(!screen.canChooseSource)
+                }
+            } label: { inputBadge }
+                .controlSize(.regular).disabled(!available)
+                .help(detail)
         }
     }
 }

@@ -36,7 +36,7 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | --- | --- | --- |
 | Signal or timing | `make test` | Include the input pattern and expected timing. |
 | Live sound or input changes | `make test-interface` | Check first audio, mute, output failure and reconnect. Verify audible output separately. |
-| AVFoundation preview | `make test-camera capture-prototype` | Use a logged-in Mac. Check the [synthetic input and staged app](DEVELOPMENT.md#try-a-macos-video-input) separately. |
+| Video source menu, audio pairing and AVFoundation preview | `make test-camera capture-prototype` | Use a logged-in Mac. Check the [synthetic input and staged app](DEVELOPMENT.md#try-a-macos-video-input) separately. |
 | Capture session timestamps | `make test-source` | Check [field order, stereo, gaps, recovery and lossless export](DEVELOPMENT.md#check-a-source-clock). Run `make test-source-soak` on a local disk with over 25 GB free for the two-hour check. |
 | Layout or motion | `make test-interface test-motion` | Compare the affected screen at regular and large text sizes. Check keyboard focus and Reduce Motion where relevant. |
 | Capture or reconnection | `make test-recorder test-reconnect test-capture-navigation` | Compare frame and audio counts. Check the log and what happens after a dropout. |
@@ -67,7 +67,7 @@ Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then
 
 | What to inspect | Set `TAPESHELF_SNAPSHOTS` to |
 | --- | --- |
-| Preview-only Viewfinder | `ui-camera-choose,ui-camera-choose-large,ui-camera-wait,ui-camera-wait-small,ui-camera-pal,ui-camera-pal-small,ui-camera-live,ui-camera-live-small,ui-camera-missing,ui-camera-denied,ui-camera-muted,ui-camera-unsupported,ui-camera-details` |
+| Video sources | `ui-inputs-missing,ui-inputs-missing-small,ui-camera-choose,ui-camera-choose-large,ui-camera-wait,ui-camera-wait-small,ui-camera-pal,ui-camera-pal-small,ui-camera-live,ui-camera-live-small,ui-camera-missing,ui-camera-denied,ui-camera-muted,ui-camera-unsupported,ui-camera-details` |
 | Frame rate and export limits in Archive | `ui-review-regular,ui-source-review,ui-review-large,ui-source-review-large,ui-source-trim,ui-source-trim-large,ui-chapter-dialog,ui-source-chapter-dialog,ui-source-chapter-dialog-large` |
 | Missing recording folders and the last known location | `ui-folders,ui-folders-Shelf,ui-folders-Sleeves,ui-folders-Catalog,ui-folder-detail,ui-folder-detail-large` |
 | Chapter titles and the detected count | `ui-chapters,ui-chapters-large,ui-chapter-detected-large,ui-chapter-medium,ui-chapter-long-large` |

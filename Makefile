@@ -5,7 +5,7 @@ BUILD := .build
 ARCHIVE := $(sort $(wildcard Recorder/*.swift))
 PANEL := Diagnostics/CapturePanel.swift $(sort $(wildcard Library/*.swift))
 CAPTURE := Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/CaptureBackend.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift
-CAPTURE += Diagnostics/AVFoundationCapture.swift Diagnostics/CameraSamples.swift Diagnostics/CameraPreview.swift
+CAPTURE += Diagnostics/AVFoundationCapture.swift Diagnostics/CaptureDevices.swift Diagnostics/CameraSamples.swift Diagnostics/CameraPreview.swift Diagnostics/CameraReport.swift
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
 .PHONY: test-updates test-publisher release version

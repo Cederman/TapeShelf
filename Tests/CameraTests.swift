@@ -124,6 +124,8 @@ private extension DeliveredFormat.Audio {
         normalInput.shutdown {}
         off.latest.finish()
         precondition(!normalInput.working)
+        pairing()
+        try combined()
         permissions()
         identity()
         lifecycle()
@@ -132,13 +134,82 @@ private extension DeliveredFormat.Audio {
         try render(shelf)
     }
 
+    private static func pairing() {
+        let twin = CaptureSource(id:.init(backend:.avFoundation,key:"same-name"),name:mic.name,capabilities:[.audio])
+        let video = CaptureSource(id:a.id,name:a.name,capabilities:[.video])
+        let mux = CaptureSource(id:b.id,name:b.name,capabilities:[.video,.audio])
+        func pair(_ linked: Set<CaptureSource.ID>, reverse: Bool = false) -> CaptureSource.ID? {
+            let inputs = CaptureDevices.resolve([.init(source:video,links:linked),
+                .init(source:mic,links:reverse ? [video.id] : []),.init(source:twin,links:[])])
+            return inputs.first { $0.id == video.id }?.associatedAudio
+        }
+        precondition(pair([]) == nil && pair([mic.id,twin.id]) == nil)
+        precondition(pair([mic.id]) == mic.id && pair([],reverse:true) == mic.id)
+        precondition(CaptureDevices.resolve([.init(source:mux,links:[])]).first?.associatedAudio == mux.id)
+        print("PASS muxed, forward and reverse audio links. No guess from duplicate names or ambiguous inputs.")
+    }
+
+    private static func combined() throws {
+        let mac = CameraFixture(), usb = CaptureFixture()
+        let camera = CameraPreview(backend:mac)
+        let screen = Screen(inputs:.all(camera)), input = CaptureCoordinator(screen:screen,backend:usb)
+        input.start()
+        precondition(screen.camera == nil && screen.canPlan && !screen.previewBundle)
+        precondition(mac.scans == 1 && mac.prompts.isEmpty && mac.transport.opens.isEmpty)
+        let first = usb.latest
+        first.resolve(.unavailable)
+        precondition(!input.working && screen.canChooseSource && !screen.canChangeInput)
+        screen.showGuide = {}
+        let view = MonitorView(screen:screen).environment(\.illustrationTime,3.10)
+        try InterfaceTests.render(view,as:"inputs-missing",width:890,height:702)
+        try InterfaceTests.render(view,as:"inputs-missing-small",width:540,height:460,enhanced:true)
+        precondition(CaptureSpeech.current(screen).change(from:CaptureSpeech())?.contains("video source") == true)
+        camera.selectVideo(a)
+        let open = mac.latest
+        precondition(input.selected?.video == a.id && screen.camera === camera && !screen.canPlan)
+        precondition(input.selected?.audio == .endpoint(mic.id) && open.stops == 0)
+        input.chooseElgato()
+        precondition(open.stops == 0 && usb.opens.count == 1 && camera.video == nil)
+        open.resolve()
+        precondition(open.stops == 1 && usb.opens.count == 1)
+        open.finish()
+        precondition(usb.opens.count == 2 && input.selected == .elgato(.composite) && screen.camera == nil)
+        let pal = usb.latest
+        pal.resolve()
+        open.output.withCamera { _ in preconditionFailure("An old camera sent a frame to Elgato.") }
+        mac.changed?()
+        precondition(pal.stops == 0 && mac.transport.opens.count == 1)
+        screen.capture = CaptureProgress(phase:.paused)
+        camera.selectVideo(a)
+        precondition(screen.camera == nil && pal.stops == 0)
+        screen.capture = nil
+        camera.selectVideo(b)
+        precondition(pal.stops == 1 && mac.transport.opens.count == 1)
+        camera.selectVideo(a)
+        pal.finish()
+        precondition(mac.transport.opens.count == 2 && mac.latest.output.request.video == a.id)
+        mac.ready()
+        pal.output.fail(.lost)
+        precondition(!screen.awaitingTransport && input.working && screen.camera === camera)
+        screen.libraryExport = true
+        input.chooseElgato()
+        precondition(screen.camera === camera && mac.latest.stops == 0)
+        screen.libraryExport = false
+        input.chooseElgato()
+        mac.latest.finish(.unsafe)
+        precondition(screen.unsafeRetry && !input.working && usb.opens.count == 2)
+        input.shutdown {}
+        precondition(mac.changed == nil)
+        print("PASS automatic discovery alongside Elgato, no automatic camera open, locked routes, pending opens and safe handoff in both directions.")
+    }
+
     private static func permissions() {
         let backend = CameraFixture()
         backend.sources = []
         backend.accessVideo = .unknown
         backend.accessAudio = .unknown
         let camera = CameraPreview(backend:backend)
-        let input = CaptureCoordinator(screen:Screen(camera:camera))
+        let input = CaptureCoordinator(screen:Screen(inputs:.preview(camera)))
         input.start()
         precondition(camera.phase == .choose && camera.videos.isEmpty && !input.working)
         precondition(backend.prompts.isEmpty && backend.scans == 1 && input.selected == nil)
@@ -185,7 +256,7 @@ private extension DeliveredFormat.Audio {
 
     private static func identity() {
         let backend = CameraFixture()
-        let camera = CameraPreview(backend:backend), input = CaptureCoordinator(screen:Screen(camera:camera))
+        let camera = CameraPreview(backend:backend), input = CaptureCoordinator(screen:Screen(inputs:.preview(camera)))
         let twin = CaptureSource(id:.init(backend:.avFoundation,key:"another"),name:a.name,capabilities:[.video])
         let local = CaptureSource(id:mic.id,name:mic.name,capabilities:[.audio],builtIn:true)
         backend.sources = [a,local,b]
@@ -219,7 +290,7 @@ private extension DeliveredFormat.Audio {
     }
 
     private static func lifecycle() {
-        let backend = CameraFixture(), screen = Screen(camera:CameraPreview(backend:backend))
+        let backend = CameraFixture(), screen = Screen(inputs:.preview(CameraPreview(backend:backend)))
         let camera = screen.camera!, input = CaptureCoordinator(screen:screen)
         input.start()
         camera.selectVideo(a)
@@ -282,7 +353,7 @@ private extension DeliveredFormat.Audio {
     private static func previewOnly(_ shelf: PreviewShelf) throws {
         let backend = CameraFixture()
         backend.rehearsing = true
-        let camera = CameraPreview(backend:backend), screen = Screen(camera:camera)
+        let camera = CameraPreview(backend:backend), screen = Screen(inputs:.preview(camera))
         let input = CaptureCoordinator(screen:screen)
         input.start()
         backend.simulate(7,on:camera)
@@ -441,7 +512,7 @@ private extension DeliveredFormat.Audio {
         let backend = CameraFixture()
         backend.rehearsing = true
         let camera = CameraPreview(backend:backend)
-        let screen = Screen(camera:camera), input = CaptureCoordinator(screen:screen)
+        let screen = Screen(inputs:.preview(camera)), input = CaptureCoordinator(screen:screen)
         input.start()
         camera.selectVideo(a)
         let samples = CameraSamples(backend.latest.output)
@@ -480,6 +551,15 @@ private extension DeliveredFormat.Audio {
         guard let audioFormat = r.format.audio, audioFormat.rate == 44_100, audioFormat.channels == 2,
               let levels = r.levels, let separate = CameraAudio.levels(planar), separate == levels,
               abs(levels[0]+6.0206) < 0.001, abs(levels[1]+18.0618) < 0.001 else { throw ArchiveError("Unexpected stereo levels.") }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        guard camera.copyReport(to:board), let report = board.string(forType:.string),
+              report == camera.report, report.contains("30000/1001 fps"), report.contains("44100"),
+              report.contains("PTS gaps 1"), report.contains("1 late"), report.contains("2 preview queue"),
+              !report.contains(a.name), !report.contains(mic.name), !report.contains("4004/30000"),
+              !report.contains("dBFS"), !report.contains("6.020") else {
+            throw ArchiveError("Missing or identifying input report data.")
+        }
         let nv12 = try video(5,type:kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
         queue.sync { samples.consume(nv12) }
         RunLoop.main.run(until:Date().addingTimeInterval(0.03))
@@ -536,7 +616,7 @@ private extension DeliveredFormat.Audio {
 
         let backend = CameraFixture()
         backend.rehearsing = true
-        let camera = CameraPreview(backend:backend), screen = Screen(camera:camera)
+        let camera = CameraPreview(backend:backend), screen = Screen(inputs:.preview(camera))
         let model = shelf.library(for:screen)
         let input = CaptureCoordinator(screen:screen), studio = StudioState(library:model)
         input.start()
@@ -564,6 +644,7 @@ private extension DeliveredFormat.Audio {
         try proof("unsupported",540,460,true)
         backend.simulate(5,on:camera)
         try proof("missing",540,460,true)
+        precondition(camera.report.contains("Last stream before disconnect") && camera.report.contains("hvc1"))
         input.shutdown {}
         print("PASS camera chooser, denial, missing source, no frames, live, unsupported, audio denial and details at matched sizes.")
     }
