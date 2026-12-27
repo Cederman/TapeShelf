@@ -26,15 +26,7 @@ codesign --force --sign - "$library"
 # embedded libusb have no development team ID for library validation.
 codesign --force --sign - --entitlements Packaging/Capture.entitlements "$bundle"
 codesign --verify --deep --strict "$bundle"
-codesign --display --entitlements - --xml "$bundle" > "$parent/signed.plist"
-python3 - "$parent/signed.plist" <<'PY'
-import plistlib
-import sys
-from pathlib import Path
-if plistlib.loads(Path(sys.argv[1]).read_bytes()) != {
-        'com.apple.security.device.camera': True, 'com.apple.security.device.audio-input': True}:
-    raise SystemExit('Unexpected capture entitlements.')
-PY
+codesign --display --entitlements - --xml "$bundle" | python3 -B Packaging/build_info.py --verify-capture "$contents/Info.plist"
 "$tool" --verify-capture-prototype
 printf '%s\n' "$bundle" > "$parent/path"
 mv "$parent/path" .build/capture-prototype-path

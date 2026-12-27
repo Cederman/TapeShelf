@@ -24,6 +24,13 @@ import CoreMedia
             lines.append("Last stream before disconnect")
             lines += last
         }
+        if let movie = movieResult {
+            lines.append("QuickTime \(movie.phase) · \(movie.frames) pictures · \(movie.audioSamples) audio sample frames")
+            if let offset = movie.audioOffsetMS {
+                lines.append("First audio PTS minus first video PTS " + String(format:"%+.3f ms",offset))
+            }
+            if let issue = movie.issue { lines.append(issue.rawValue) }
+        }
         return lines.joined(separator:"\n")
     }
 

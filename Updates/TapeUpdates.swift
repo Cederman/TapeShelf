@@ -88,7 +88,7 @@ import SwiftUI
 
     static func canUpdate(_ studio: StudioState) -> Bool {
         let s = studio.screen, lib = studio.library, draft = lib.reviewDraft, player = lib.player
-        return s.activeWriter == nil && !s.hasCapture && s.stopRequest == nil &&
+        return s.activeWriter == nil && !s.hasCapture && !s.savingMovie && s.stopRequest == nil &&
             !s.archiveWindow && s.backgroundWork == nil && !s.stills.busy &&
             !s.libraryExport && s.exportJob == nil && !s.airExternal && !s.airPreparing && !s.airPanel &&
             !s.routing && !s.switching && s.scan == nil && !s.changingLevels &&
@@ -421,7 +421,7 @@ import SwiftUI
             if offer != nil { defaults.removeObject(forKey:Self.checkedKey) }
             return
         }
-        guard eligible, studio.library.archiveSaved, !studio.screen.hasCapture,
+        guard eligible, studio.library.archiveSaved, !studio.screen.hasCapture, !studio.screen.savingMovie,
               studio.screen.activeWriter == nil, !studio.screen.stills.busy,
               let distribution else {
             pending.discard()

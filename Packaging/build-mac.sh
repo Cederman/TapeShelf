@@ -40,6 +40,7 @@ install_name_tool -change "$usb/lib/libusb-1.0.0.dylib" "@executable_path/../Fra
 codesign --force --sign - "$library"
 codesign --force --sign - --entitlements Packaging/Capture.entitlements "$bundle"
 codesign --verify --deep --strict "$bundle"
+codesign --display --entitlements - --xml "$bundle" | python3 -B Packaging/build_info.py --verify-capture "$contents/Info.plist"
 minimum=$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")
 for path in "$tool" "$library" "$contents/Helpers/"*; do
     lipo "$path" -verify_arch arm64

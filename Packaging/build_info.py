@@ -42,10 +42,23 @@ def capture_prototype(info):
         info.pop(key, None)
     info.update(CFBundleIdentifier='local.vhscapture.capture-preview',
                 CFBundleName='Tape Shelf Preview', CFBundleDisplayName='Tape Shelf Preview',
+                NSCameraUsageDescription='Show live video from the camera or capture adapter you choose in Viewfinder.',
+                NSMicrophoneUsageDescription='Show sound levels for the audio input you choose in Viewfinder.',
                 NSCameraUseContinuityCameraDeviceType=True, TapeShelfCapturePrototype=True)
 
 
+def verify_capture(info, entitlements):
+    if entitlements != {'com.apple.security.device.camera': True, 'com.apple.security.device.audio-input': True}:
+        raise SystemExit('Unexpected capture entitlements.')
+    for key in ('NSCameraUsageDescription', 'NSMicrophoneUsageDescription'):
+        if not isinstance(info.get(key), str) or not info[key].strip():
+            raise SystemExit('Missing capture purpose string for ' + key)
+
+
 if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] == '--verify-capture':
+        verify_capture(plistlib.loads(Path(sys.argv[2]).read_bytes()), plistlib.loads(sys.stdin.buffer.read()))
+        raise SystemExit(0)
     info = plistlib.loads((ROOT / 'Diagnostics/Info.plist').read_bytes())
     if sys.argv[1:] == ['--capture-prototype']:
         capture_prototype(info)
@@ -53,5 +66,5 @@ if __name__ == '__main__':
     elif len(sys.argv) == 1:
         info[SOURCE] = source(ROOT, os.environ.get('TAPESHELF_RELEASE_COMMIT'))
     else:
-        raise SystemExit('Usage: build_info.py [--capture-prototype]')
+        raise SystemExit('Usage: build_info.py [--capture-prototype | --verify-capture Info.plist]')
     plistlib.dump(info, sys.stdout.buffer, sort_keys=False)

@@ -6,6 +6,7 @@ ARCHIVE := $(sort $(wildcard Recorder/*.swift))
 PANEL := Diagnostics/CapturePanel.swift $(sort $(wildcard Library/*.swift))
 CAPTURE := Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/CaptureBackend.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift
 CAPTURE += Diagnostics/AVFoundationCapture.swift Diagnostics/CaptureDevices.swift Diagnostics/CameraSamples.swift Diagnostics/CameraPreview.swift Diagnostics/CameraReport.swift
+CAPTURE += Diagnostics/CameraMovie.swift Diagnostics/CameraRecording.swift
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
 .PHONY: test-updates test-publisher release version
@@ -123,7 +124,7 @@ interface-lab: $(BUILD)/interface-tests
 
 INTERFACE_SRC := $(CAPTURE) Tests/InterfaceTests.swift Tests/InteractionTests.swift Tests/QuitTests.swift Tests/ReplayTests.swift Tests/Endurance.swift Tests/ConnectionTests.swift Tests/CaptureBackendTests.swift Tests/MotionProof.swift Tests/ScreenProof.swift Tests/EditorHandoffTests.swift Tests/ReviewDeskTests.swift Tests/InterfaceLab.swift Tests/FixtureShelf.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 
-INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift Tests/CaptureFixture.swift Tests/CameraTests.swift
+INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift Tests/CaptureFixture.swift Tests/CameraTests.swift Tests/CameraMovieTests.swift
 .PHONY: test-navigation test-responsiveness test-long-review
 test-long-review: $(BUILD)/navigation-tests
 	$(BUILD)/navigation-tests --navigation --long-review

@@ -60,10 +60,25 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(preview['CFBundleExecutable'], source['CFBundleExecutable'])
         for key in ('NSCameraUsageDescription', 'NSMicrophoneUsageDescription'):
             self.assertTrue(preview[key])
-            self.assertEqual(preview[key], source[key])
+            self.assertIn('press Record', source[key])
+            self.assertNotIn('Record', preview[key])
         for key in ('TapeShelfUpdatePublicKey', 'CFBundleDocumentTypes', 'UTExportedTypeDeclarations'):
             self.assertIn(key, source)
             self.assertNotIn(key, preview)
+
+    def test_both_bundles_require_capture_access_and_purpose_strings(self):
+        source = plistlib.loads((ROOT / 'Diagnostics/Info.plist').read_bytes())
+        grants = plistlib.loads((ROOT / 'Packaging/Capture.entitlements').read_bytes())
+        preview = source.copy()
+        publisher.build_info.capture_prototype(preview)
+        for info in (source, preview):
+            publisher.build_info.verify_capture(info, grants)
+            for name in grants:
+                with self.assertRaises(SystemExit):
+                    publisher.build_info.verify_capture(info, {**grants, name: False})
+            for key in ('NSCameraUsageDescription', 'NSMicrophoneUsageDescription'):
+                with self.assertRaises(SystemExit):
+                    publisher.build_info.verify_capture({**info, key: ' '}, grants)
 
     def test_build_identifies_local_changes_and_release_source(self):
         source = publisher.build_info.source

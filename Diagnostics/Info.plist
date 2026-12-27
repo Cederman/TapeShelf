@@ -32,9 +32,9 @@
     <key>TapeShelfUpdatePublicKey</key><string>bQunzjks1PzoVLV76+TCwRIVLShOfYvNABnxaAlR4k0=</string>
     <key>NSCameraUseContinuityCameraDeviceType</key><true/>
     <key>NSCameraUsageDescription</key>
-    <string>Show live video from the camera or capture adapter you choose in Viewfinder.</string>
+    <string>Preview the camera or adapter you choose in Viewfinder and save its picture when you press Record.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Show sound levels for the audio input you choose in Viewfinder.</string>
+    <string>Show sound levels for the selected input and save its audio when you press Record.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Stream live video or a saved recording to the TV you choose with AirPlay.</string>
     <key>NSAppTransportSecurity</key>

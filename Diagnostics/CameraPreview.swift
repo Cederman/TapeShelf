@@ -72,7 +72,9 @@ enum CameraMedia { case video, audio }
 
     init(backend: any CameraBackend) { self.backend = backend }
 
-    var appName: String { input?.previewBundle == false ? "Tape Shelf" : "Tape Shelf Preview" }
+    var movieResult: CameraMovieStatus? { input?.movie }
+    var previewOnly: Bool { input?.previewBundle != false }
+    var appName: String { previewOnly ? "Tape Shelf Preview" : "Tape Shelf" }
     func displayName(_ source: CaptureSource, media: CameraMedia, includeKind: Bool = true) -> String {
         let devices = media == .video ? videos : microphones
         let same = devices.filter { $0.name == source.name && $0.builtIn == source.builtIn }
@@ -111,6 +113,7 @@ enum CameraMedia { case video, audio }
     }
 
     func sleep() {
+        input?.cameraOutput?.stopMovie(.interrupted)
         asleep = true
         scan += 1
         input?.updateCamera(retry:true)
@@ -266,11 +269,13 @@ enum CameraMedia { case video, audio }
 
     func checkAge(now: Double = ProcessInfo.processInfo.systemUptime) {
         if let lastVideo, now-lastVideo > 1.5 {
+            input?.cameraOutput?.stopMovie(.stopped)
             self.lastVideo = nil
             frames.image = nil
             phase = .waiting
         }
         if let lastAudio, now-lastAudio > 1 {
+            input?.cameraOutput?.stopMovie(.stopped)
             self.lastAudio = nil
             sound = .waiting
         }

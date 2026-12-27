@@ -125,7 +125,7 @@ enum CameraAudio {
     }
 
     // Only borrow the AudioBufferList during this callback. The UI receives
-    // RMS dBFS for at most two channels. Never play or store this input.
+    // RMS dBFS for at most two channels. Meter readings stay out of movies.
     static func levels(_ sample: CMSampleBuffer) -> [Double]? {
         guard let description = sample.formatDescription,
               let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
@@ -260,6 +260,7 @@ final class CameraSamples: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     func interrupt(_ value: Bool) {
         paused = value
+        if value { output.stopMovie(.interrupted) }
         lock.withLock { generation += 1; pending = nil }
         DispatchQueue.main.async { [output] in output.withCamera { $0.interrupted(value) } }
     }
@@ -291,12 +292,14 @@ final class CameraSamples: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let time = sample.presentationTimeStamp
         switch CMFormatDescriptionGetMediaType(format) {
         case kCMMediaType_Video:
+            output.delivered(sample,video:true,format:format)
             reading.video.record(time,duration:sample.duration,fallback:slowest)
             reading.videoArrival = now
             let image = renderer.inspect(sample,reading:&reading)
             enqueue(video:true,image:image)
         case kCMMediaType_Audio:
             guard case .endpoint = output.request.audio, let audio = CameraAudio.format(format) else { return }
+            output.delivered(sample,video:false,format:format)
             reading.format.audio = audio
             reading.audio.record(time,duration:sample.duration)
             reading.audioArrival = now
