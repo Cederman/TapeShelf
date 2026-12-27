@@ -58,6 +58,7 @@ import SwiftUI
     // directly in this test would miss a deadlock in the restart button.
     private func testRestart() {
         FixtureShelf.populate(model,root:root)
+        try! LocalStore.directory(db.directory)
         let panel = NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:600),styleMask:[.titled],backing:.buffered,defer:false)
         panel.alphaValue = 0
         panel.orderBack(nil)
