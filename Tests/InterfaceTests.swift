@@ -266,6 +266,40 @@ import SwiftUI
         print("PASS delayed folder write, duplicate and queued destinations, 500 selections, resize, sort, group, title, search, filter and file changes.")
     }
 
+    private static func checkIssueDraft(_ commands: StudioMenu, in bar: NSMenu) {
+        let previousMenu = NSApp.mainMenu, previousHelp = NSApp.helpMenu
+        defer {
+            NSApp.mainMenu = previousMenu
+            NSApp.helpMenu = previousHelp
+        }
+        NSApp.mainMenu = bar
+        commands.installHelp(in:bar,guideTarget:NSApp,guideAction:#selector(NSApplication.showHelp(_:)))
+        let help = bar.item(withTitle:"Help")!.submenu!
+        let issue = help.item(withTitle:"Report an Issue on GitHub")!
+        precondition(NSApp.helpMenu === help && help.item(withTitle:"Tape Guide")?.keyEquivalent == "?")
+        precondition(issue.target === commands && issue.action == #selector(StudioMenu.openNewIssue))
+        precondition(issue.image != nil && commands.validateMenuItem(issue))
+
+        let draft = URLComponents(url:StudioMenu.newIssueURL,resolvingAgainstBaseURL:false)!
+        precondition(draft.scheme == "https" && draft.host == "github.com" && draft.path == "/Cederman/TapeShelf/issues/new")
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "Local build"
+        let fields = draft.queryItems!
+        precondition(fields.map(\.name) == ["title","body"] && fields[0].value == "Tape Shelf issue")
+        // Check the whole draft so extra diagnostics can't slip into the URL.
+        precondition(fields[1].value == """
+            ### What happened?
+
+            <!-- Tell us what you were trying to do and what happened. -->
+
+            ### Versions
+
+            - Tape Shelf: \(version)
+            - macOS: \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)
+            """)
+        print("PASS Help menu and GitHub issue URL with only the Tape Shelf and macOS versions.")
+    }
+
     // Invoke the retained actions in the same main-loop turn as the page
     // change, before a detached hosting view can unregister its shortcuts.
     static func rapidCommands() {
@@ -276,6 +310,7 @@ import SwiftUI
         let bar = NSMenu(), app = NSMenu()
         let commands = StudioMenu(state)
         commands.install(in:bar,application:app,name:"Tape Shelf")
+        checkIssueDraft(commands,in:bar)
         let suite = "TapeShelf-Sound-" + UUID().uuidString
         let settings = UserDefaults(suiteName:suite)!
         defer { settings.removePersistentDomain(forName:suite) }

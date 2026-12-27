@@ -91,7 +91,9 @@ GitHub CLI asks for access to private repositories, organisation membership and 
 
 ## How to contribute
 
-Found a bug? [Open an issue](https://github.com/Cederman/TapeShelf/issues/new) with the steps to reproduce it, what you expected and what happened. For a playback problem, include the Mac, macOS version, player and adapter. Leave out personal footage and private filenames.
+Found a bug? Choose **Help → Report an Issue on GitHub** or click **Report an Issue on GitHub** in **Guide**. Sign in with the account that has access to Tape Shelf. The draft includes your Tape Shelf and macOS versions. Describe what you were doing and what happened, then click **Create**. Leave out personal footage and private filenames.
+
+For playback problems, include your Mac model, player and adapter. If you can’t open Tape Shelf, [open an issue in your browser](https://github.com/Cederman/TapeShelf/issues/new) and include both versions if you know them.
 
 For a pull request, pick **one change a reviewer can verify**. Show matching before-and-after screenshots for UI changes. For a bug fix, include a failing example, the command you ran and the result after the fix. Say what still needs a real device.
 

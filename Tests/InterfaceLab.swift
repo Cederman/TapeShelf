@@ -80,6 +80,7 @@ import SwiftUI
         _ = StudioMenu.windowMenu(in:menu,for:window)
         main.addItem(withTitle:"Quit Interface Lab",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         NSApp.mainMenu = menu
+        studioMenu.installHelp(in:menu,guideTarget:self,guideAction:#selector(guide))
         monitor()
         NSApp.activate(ignoringOtherApps:true)
     }
