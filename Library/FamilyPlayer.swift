@@ -191,7 +191,12 @@ struct AtPlayhead<Content: View>: View {
     func stepFrame(_ offset: Int) -> Bool {
         guard available, !suspended, live?.hasCapture != true else { return false }
         pause()
-        seek(MasterPlayback.frameStep(from:point,by:offset,through:length-1))
+        let start = point
+        master?.step(from:start,by:offset,through:length-1) { [weak self,weak master] result in
+            guard let self, let master, self.master === master, self.point == start, !self.running, !self.suspended else { return }
+            do { self.seek(try result.get()) }
+            catch { self.originalFailed(error) }
+        }
         return true
     }
 
@@ -262,7 +267,8 @@ struct AtPlayhead<Content: View>: View {
 
     func still() -> (StillSource,Int)? {
         guard available, !suspended, length > 0, let master else { return nil }
-        let ms = min(length-1,playbackTime)/20*20
+        let time = min(length-1,playbackTime)
+        let ms = master.origin.media.clock == .sessionPTS ? time : time/20*20
         return (master.still(at:ms,wide:wide),ms)
     }
 
@@ -305,6 +311,7 @@ struct AtPlayhead<Content: View>: View {
     }
 
     func chooseTV() -> AVPlayer? {
+        if let reason = master?.origin.media.playbackLimit { tvIssue = reason; return nil }
         if let tv { return tv.player }
         guard let address = AirAddress.preferred(tvNetwork) else { return nil }
         prepareTV(on:address)
@@ -313,6 +320,7 @@ struct AtPlayhead<Content: View>: View {
 
     func prepareTV(on address: AirAddress) {
         guard available, !suspended, !auditioning, live?.hasCapture != true, tv == nil else { return }
+        if let reason = master?.origin.media.playbackLimit { tvIssue = reason; return }
         guard live?.airPreparing != true else {
             tvIssue = "Stop live AirPlay in the Viewfinder first."
             return

@@ -43,8 +43,11 @@ enum TapeScenes {
     // Keep twenty small picture descriptions and the time span of each
     // likely break. During capture the verified log arrives after the video.
     struct Detector {
+        private let clock: RecordingFormat.Clock
         private var context = [Appearance]()
         private var candidates = [(span:ClosedRange<Int>,chapter:TapeChapter)]()
+
+        init(clock: RecordingFormat.Clock = .arrivalEnd) { self.clock = clock }
 
         mutating func reset() { context.removeAll(keepingCapacity:true) }
 
@@ -53,7 +56,7 @@ enum TapeScenes {
             if let previous = context.last, !(700...1_300).contains(next.atMS-previous.atMS) { reset() }
             context.append(next)
             if context.count == side*2 {
-                if let change = change(in:context) {
+                if let change = change(in:context,clock:clock) {
                     candidates.append((context[0].atMS...next.atMS,change))
                 }
                 context.removeFirst()
@@ -140,7 +143,7 @@ enum TapeScenes {
     // A cut must stand out from camera motion on both sides. A different
     // look must then persist across both short and long comparisons. The
     // last two comparisons veto an excursion that returns to the same shot.
-    private static func change(in frames: [Appearance]) -> TapeChapter? {
+    private static func change(in frames: [Appearance], clock: RecordingFormat.Clock) -> TapeChapter? {
         let left = frames[side-1], right = frames[side]
         let step = left.distance(to: right)
         guard step >= 0.34 else { return nil }
@@ -162,7 +165,7 @@ enum TapeScenes {
         separation /= 6
         guard votes >= 5, step > 1.6*variation+0.14, separation >= 0.24 else { return nil }
         let strength = min(1, Double(0.35*step+0.65*separation))
-        return TapeChapter(atMS: snap(right.atMS), kind: .scene, strength: strength,
+        return TapeChapter(atMS:clock == .sessionPTS ? right.atMS : snap(right.atMS),kind:.scene,strength:strength,
             detail: "The picture changed sharply and stayed different for about ten seconds.")
     }
 

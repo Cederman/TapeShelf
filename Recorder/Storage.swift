@@ -31,14 +31,17 @@ enum StorageText {
 struct StorageBudget: Equatable, Sendable {
     static let minimumReserve: Int64 = 2_000_000_000
     static let baseWorkspace: Int64 = 1_000_000_000
-    static let planningRate: Int64 = 23_100_000
+    static let planningRate = RecordingFormat.elgatoPAL.planningRate
     static let reserveGB = [2,5,10,20,50,100]
     static let stopNote = "Stopped early to keep free space on the recording disk."
     let free: Int64
     let reserve: Int64
     let workspace: Int64
+    let rate: Int64
 
-    init(free: Int64, reserve: Int64 = minimumReserve, pendingRaw: Int64 = 0) {
+    init(free: Int64, reserve: Int64 = minimumReserve, pendingRaw: Int64 = 0,
+         media: RecordingFormat = .elgatoPAL) {
+        rate = media.planningRate
         self.free = max(0,free)
         self.reserve = max(Self.minimumReserve,min(reserve,1_000_000_000_000))
         // Includes the bounded admission queue, two short packet windows,
@@ -50,11 +53,11 @@ struct StorageBudget: Equatable, Sendable {
     var threshold: Int64 { reserve + workspace }
     var available: Int64 { max(0,free-threshold) }
     var mayRecord: Bool { free > threshold }
-    var seconds: Int { Int(available/Self.planningRate) }
-    static func mediaBytes(seconds: Int) -> Int64 {
-        Int64(min(max(0,seconds),86_400)) * planningRate
+    var seconds: Int { Int(available/rate) }
+    static func mediaBytes(seconds: Int, rate: Int64 = planningRate) -> Int64 {
+        Int64(min(max(0,seconds),86_400)) * rate
     }
-    func requirement(seconds: Int) -> Int64 { threshold + Self.mediaBytes(seconds:seconds) }
+    func requirement(seconds: Int) -> Int64 { threshold + Self.mediaBytes(seconds:seconds,rate:rate) }
     var refusal: String {
         "Recording needs more than " + StorageText.size(threshold) + " free. Choose another folder or free up space."
     }

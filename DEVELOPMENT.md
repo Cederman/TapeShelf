@@ -87,6 +87,26 @@ Live preview needs no media helpers. Archive playback and stills use the [local 
 4. Both tracks use the [session clock](https://developer.apple.com/documentation/avfoundation/avcapturesession/synchronizationclock). Count [late frames](https://developer.apple.com/library/archive/technotes/tn2445/_index.html) separately from other driver drops, replacements in the one-picture preview queue and PTS gaps. A backward or repeated timestamp, a new epoch or a jump over 1½ expected intervals counts as one gap. These counts can overlap.
 5. Unplug the source. Its name should stay visible while the picture and meters clear. Reconnect it and check for fresh frames. Disconnect the video source before leaving the test. Record hardware results separately from the synthetic checks.
 
+## Check a source clock
+
+Run `make test-source` with FFmpeg and FFprobe on a logged-in Mac. [The fixture](Tests/SourceTests.swift) supplies Core Media buffers directly to the recorder. It opens no device. The separate preview app still has no recording route.
+
+The generated format is 720 × 480 UYVY at 30000/1001 frames/s, bottom field first, with 8∶9 sample aspect and interleaved stereo PCM at 48 kHz. A moving bar marks each field. A flash coincides with a different pulse on each sound channel. The short recording includes a 250 ms gap. The checks cover the original packet times, decoded samples, field order, Archive seeks, Replay from an open part, a still, bookmarks, recovery from a torn index and a chaptered MKV.
+
+The chapter editor uses millisecond steps for these recordings. The first picture after the gap starts at 1,752 ms on the MKV clock. Saving the project and exporting the MKV should keep that marker in place. MP4, Smart Trim and AirPlay still require PAL.
+
+For a full-length check, run `make test-source-soak` with over 25 GB free. It sends 216,000 generated pictures and matching stereo PCM through Core Media and the writer as fast as verification allows. It seeks to six flash-and-click markers and verifies a chaptered MKV of the full recording. Allow about 151 GB of raw writes plus the compressed masters and export. The test removes each verified spool and deletes the temporary project when it finishes. The clock-only check in `make test-source` covers three hours without writing media.
+
+### How timestamps survive recovery
+
+Existing Elgato recordings use version 1 of `Capture.json` and the original seven-column packet index. They retain the USB arrival clock and oscillator correction. The editable `.tapeshelf` document stays at version 1 for both layouts.
+
+For session timestamps, the recorder saves [the negotiated format](Recorder/RecordingFormat.swift) in version 2 of `Capture.json` and the first line of each part’s CSV. It syncs the first header before accepting media. Each row keeps the source presentation timestamp, timescale, epoch, duration and position in the take. Three billion ticks per second represent nanoseconds, 48 kHz samples and 30000/1001 frames exactly. The packet index also records the rounded millisecond timestamps used by Matroska.
+
+A manual pause joins the next packet to the previous end. A loss leaves a gap. Resume needs the same source pair, the same format and a fresh generation. A different layout or a clock reset after loss interrupts the take before that packet can enter. Local endpoint IDs stay in memory. Recovery writes a separate project and stops at the last complete, consistent packet.
+
+A real recording mode still requires [hardware evidence](HARDWARE.md#preview-a-macos-video-source), including both fields, the associated audio and the session clock. Choose the mode from delivered samples before enabling it for a device.
+
 ## What the tests need to protect
 
 **Input ownership.** Run `make monitor preview` to build the standalone diagnostic and the app without starting either. The app opens the selected socket through [CaptureCoordinator](Diagnostics/CaptureBackend.swift). Each attempt gets its own output and stop signal. The output checks its generation under the same lock that admits packets or suspends and resumes the writer. Loss closes admission immediately. Only the completed stop releases ownership. A failed drain blocks retries.
@@ -107,7 +127,7 @@ An app pause closes the gap on the saved timeline and marks the join. A paused o
 
 **Find Scenes.** The full scan decodes the original parts at utility priority. It feeds pictures in time order to the same detector, which compares ten seconds on either side of a possible break. A completed scan adds new chapters to the starting set for Undo. Leave a title in progress alone if the scan finishes while someone is typing.
 
-**Playback.** Read the verified FFV1 and PCM parts with the bundled decoder. Use the packet indexes and the same 40 ms grid as MP4 export. Each tick presents two fields. Keep picture, sound, scrubbing, cut previews and TV playback on the original timeline. Only an explicit export should save another movie.
+**Playback.** Read the verified FFV1 and PCM parts with the bundled decoder. PAL uses the same 40 ms grid as MP4 export. A timestamped recording uses each picture’s start and duration. Both paths present two fields per picture. Keep picture, sound, scrubbing, cut previews and TV playback on the original timeline. Only an explicit export should save another movie.
 
 **Replay.** Publish written packet boundaries on the existing recorder progress callback. Read open parts through independent descriptors, then use the checked masters when the writer retires the temporary files. Playback has a separate playhead. Keep its controls separate from capture and confirm recorder changes during Replay. A bookmark must refer to the displayed part and frame. The tape label preference estimates remaining time from recorded duration and has no path to the limit timer.
 

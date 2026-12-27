@@ -528,6 +528,7 @@ struct AirPlaybackProgress: Equatable {
     // continuous playback once enough of the tape has arrived.
     func followReplay(_ source: ReplaySource, at ms: Int, play: Bool) {
         guard phase != .off, phase != .choose, let screen, screen.watchingReplay else { return }
+        if let reason = source.snapshot.media.playbackLimit { stop(message:reason); return }
         if relay == nil { prepareReplay() }
         guard let relay, phase == .sending else { return }
         let media = source.snapshot

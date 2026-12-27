@@ -157,7 +157,7 @@ test: $(BUILD)/signal-tests $(BUILD)/parser-tests $(BUILD)/timing-tests $(BUILD)
 test-signal-replay: $(BUILD)/signal-tests
 	$(BUILD)/signal-tests --replay-local
 
-$(BUILD)/clock-tests: Recorder/Matroska.swift Recorder/AudioLimits.swift Recorder/Session.swift Recorder/Packets.swift Tests/ClockTests.swift
+$(BUILD)/clock-tests: Recorder/Matroska.swift Recorder/AudioLimits.swift Recorder/Session.swift Recorder/Packets.swift Recorder/RecordingFormat.swift Tests/ClockTests.swift
 	mkdir -p $(BUILD)
 	swiftc -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 
@@ -184,9 +184,20 @@ test-log-reader:
 test-log-duration: $(BUILD)/log-duration
 	$(BUILD)/log-duration
 
-$(BUILD)/log-duration: Recorder/Matroska.swift Recorder/AudioLimits.swift Recorder/Session.swift Recorder/Packets.swift Recorder/CaptureLog.swift Diagnostics/Signal.swift Library/SignalLogBridge.swift Tests/LogDuration.swift
+$(BUILD)/log-duration: Recorder/Matroska.swift Recorder/AudioLimits.swift Recorder/Session.swift Recorder/Packets.swift Recorder/RecordingFormat.swift Recorder/CaptureLog.swift Diagnostics/Signal.swift Library/SignalLogBridge.swift Tests/LogDuration.swift
 	mkdir -p $(BUILD)
 	swiftc -O -module-cache-path $(BUILD)/module-cache $^ -o $@
+
+.PHONY: test-source test-source-soak
+test-source: $(BUILD)/source-tests
+	$(BUILD)/source-tests
+
+test-source-soak: $(BUILD)/source-tests
+	$(BUILD)/source-tests --soak
+
+$(BUILD)/source-tests: $(ARCHIVE) Library/MasterReader.swift Library/MasterSamples.swift Tests/SourceTests.swift
+	mkdir -p $(BUILD)
+	swiftc -j 4 -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 
 .PHONY: test-recorder test-review-export test-mkv test-projects
 test-projects: $(BUILD)/recorder-tests

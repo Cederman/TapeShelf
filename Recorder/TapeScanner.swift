@@ -119,7 +119,7 @@ enum TapeScanner {
                 while i < requested.count && requested[i] < row.sessionMS { i += 1 }
                 if i == requested.count { break }
                 var j = i
-                while j < requested.count && requested[j] < row.sessionMS + 40 {
+                while j < requested.count && requested[j] < row.endMS {
                     let t = requested[j]
                     if (choices[t]?.ms ?? -1) < row.sessionMS { choices[t] = Sample(row, in: part) }
                     j += 1
@@ -219,7 +219,7 @@ enum TapeScanner {
         let input = try MasterInput(path,part:part,check:check)
         if let first = samples.first {
             var args = MediaTools.base + ["-copyts", "-filter_threads", "1", "-threads:v", "4",
-                                          "-c:v", "ffv1", "-max_pixels", "414720"]
+                                          "-c:v", "ffv1", "-max_pixels", String(part.media.width*part.media.height)]
             if seek && first.pts > 120 {
                 args += ["-seek_timestamp", "1", "-noaccurate_seek", "-ss", "\(first.pts - 120)ms"]
             }

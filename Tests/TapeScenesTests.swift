@@ -81,6 +81,9 @@ enum TapeScenesTests {
         let cut = frames(51) { $0 < 25 ? coast[$0] : room }
         let result = changes(cut.reversed(),51)
         precondition(result.count == 1 && result[0].atMS == 25_120)
+        var source = TapeScenes.Detector(clock:.sessionPTS)
+        for frame in cut { source.observe(frame) }
+        precondition(source.results(activity:nil).map(\.atMS) == [25_107])
         precondition(result[0].kind == .scene && result[0].id == result[0].atMS)
         precondition((0...1).contains(result[0].strength) && !result[0].detail.isEmpty)
         precondition(changes(cut,51,activity([(51_000,.motion)])) == result)

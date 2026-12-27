@@ -557,6 +557,7 @@ extension Screen {
 
     func makeCopy(_ folder: URL, options: ReviewOptions) {
         guard !hasCapture, backgroundWork == nil, archive?.finished == true else { return }
+        if let reason = archive?.media.playbackLimit { notice = reason; return }
         let job = ReviewJob()
         notice = nil
         latestCopy = nil
@@ -1004,6 +1005,8 @@ struct CapturePanel: View {
             }
             Button("Export MP4…") { copySheet = true }
                 .buttonStyle(PaperKey(compact:true)).fixedSize()
+                .disabled(item.media.playbackLimit != nil)
+                .help(item.media.playbackLimit ?? "Export an MP4 and timing notes")
                 .sheet(isPresented:$copySheet) {
                     ReviewSetup(screen:screen,folder:folder,item:item)
                 }

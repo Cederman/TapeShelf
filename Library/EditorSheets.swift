@@ -147,6 +147,7 @@ struct MovieSheet: View {
     let choice: MovieChoices
     @State private var options = ReviewOptions()
     @State private var ranks = [TakeLink]()
+    private var limit: String? { ranks.compactMap { model.entry(for:$0)?.session?.media.playbackLimit }.first }
     @State private var edits = true
     @State private var selection = ClipRange()
     @Environment(\.dismiss) var dismiss
@@ -221,7 +222,8 @@ struct MovieSheet: View {
                     }
                 }
             }
-            Text("The export creates a new file and keeps the masters intact.").font(.callout).foregroundStyle(Sleeve.muted)
+            Text(limit ?? "The export creates a new file and keeps the masters intact.")
+                .font(.callout).foregroundStyle(Sleeve.muted).fixedSize(horizontal:false,vertical:true)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -231,7 +233,7 @@ struct MovieSheet: View {
                     guard !jobs.isEmpty, jobs.count == ranks.count else { model.notice = "Locate all selected clips first."; dismiss(); return }
                     dismiss()
                     model.makeMovie(jobs,options:options)
-                }.disabled(model.fileBusy || ranks.isEmpty || options.destination == nil)
+                }.disabled(limit != nil || model.fileBusy || ranks.isEmpty || options.destination == nil)
                     .buttonStyle(DeckButton(finish:.primary,compact:true))
             }
         }.padding(22).frame(width:500).background(Paper.base).foregroundStyle(Sleeve.ink)

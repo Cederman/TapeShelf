@@ -22,6 +22,7 @@ struct MoviePreflight {
               current.matches(session), current.duration == session.lengthMS else {
             throw ArchiveError("This capture changed. Reopen it and check the export settings.")
         }
+        if let reason = session.media.playbackLimit { throw ArchiveError(reason) }
         let check = try MoviePreflight(current,captured:session.moments.map(\.atMS))
         return MovieSelection(current.folder,session:session,cuts:check.cuts,chapters:check.chapters.map(\.source))
     }

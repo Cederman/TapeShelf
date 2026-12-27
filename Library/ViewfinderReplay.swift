@@ -24,6 +24,9 @@ import SwiftUI
         // Audio can run past the most recent picture. Pause Live on the
         // latest captured field, including the first field of a short take.
         guard let time = source?.snapshot.lastVideoMS else { return max(0,end-1) }
+        if let media = source?.snapshot.media, media.clock == .sessionPTS {
+            return max(0,min(end-1,time+SourceTime.ms(media.frameTicks/2)))
+        }
         return max(0,min(end-1,(time+19)/40*40+20))
     }
     var visible: MasterSample? {
@@ -129,7 +132,12 @@ import SwiftUI
             guard offset < 0, screen?.canReplay == true, enter() else { return false }
             start = latestField
         }
-        jump(to:MasterPlayback.frameStep(from:start,by:offset,through:latestField))
+        let before = point
+        player?.step(from:start,by:offset,through:latestField) { [weak self,weak player] result in
+            guard let self, let player, self.player === player, !self.playing, !self.dragging, self.point == before else { return }
+            do { self.jump(to:try result.get()) }
+            catch { self.failed(error) }
+        }
         return true
     }
 
@@ -157,7 +165,8 @@ import SwiftUI
     }
 
     private func show(_ ms: Int) {
-        let target = max(0,min(latestField,ms))/20*20
+        let time = max(0,min(latestField,ms))
+        let target = source?.snapshot.media.clock == .sessionPTS ? time : time/20*20
         point = target
         requested = target
         guard !seeking, let player else { return }
@@ -221,7 +230,9 @@ import SwiftUI
         return p.phase != .failed && p.video > 0 && media.end > 0 && media.priority.available
     }
     var showReplayBar: Bool { watchingReplay || (hasCapture && canReplay) }
-    var canOfferTV: Bool { watchingReplay ? canReplay : canStreamLive }
+    var canOfferTV: Bool {
+        watchingReplay ? canReplay && replay.source?.snapshot.media.playbackLimit == nil : canStreamLive
+    }
 
     func markReplayFrame() {
         guard let source = replay.source, let location = replay.visible?.location else {

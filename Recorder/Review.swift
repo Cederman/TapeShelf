@@ -122,16 +122,20 @@ struct MovieChapter: Codable, Equatable, Sendable {
             throw ArchiveError("Keep at most 255 chapters in one MP4.")
         }
         let source = try range.checked(duration)
-        let length = try ReviewedCut.retainedMS(cuts, duration: duration, range: range)
-        var index = 0, skipped = source.lowerBound/40*40
+        // The uncut MKV and the project can keep source timestamps to
+        // the millisecond. MP4 and its cut list still require PAL frames.
+        let pal = forMP4 || !cuts.isEmpty
+        let length = pal ? try ReviewedCut.retainedMS(cuts,duration:duration,range:range) : source.count
+        var index = 0, skipped = pal ? source.lowerBound/40*40 : source.lowerBound
         var ids = Set<UUID>(), suggestions = Set<Int>()
         var result = [Self]()
         for var chapter in chapters.sorted(by: { $0.atMS < $1.atMS }) {
-            guard source.contains(chapter.atMS), chapter.atMS % 40 == 0 else {
+            guard source.contains(chapter.atMS) else { throw ArchiveError("Place each chapter inside the selected clip.") }
+            guard !pal || chapter.atMS % 40 == 0 else {
                 throw ArchiveError("Place each chapter on a 40 ms frame inside the selected clip.")
             }
             if let original = chapter.suggestedMS {
-                guard (0..<duration).contains(original), original % 40 == 0,
+                guard (0..<duration).contains(original), !pal || original % 40 == 0,
                       suggestions.insert(original).inserted else {
                     throw ArchiveError("Check the original chapter suggestions for duplicate or invalid times.")
                 }
@@ -384,6 +388,7 @@ final class ReviewGrid {
     }
 
     func receive(_ packet: PacketInfo, data: Data?, location: FrameLocation? = nil, emit: (Int,ReviewTick) throws -> Void) throws {
+        guard packet.presentation == nil else { throw ArchiveError("This playback mode requires a PAL recording.") }
         let ms = packet.sessionMS
         // Packets may arrive in adjacent parts on opposite sides of a
         // boundary. Hold a small window. Missing time never shifts one
@@ -808,6 +813,7 @@ final class ReviewJob: @unchecked Sendable {
         let sources = try selections.map { request -> ArchiveSession in
             let session = try RecordingFolder.readMedia(request.folder,check:check)
             guard session.finished else { throw ArchiveError("Recover or finish the recording before exporting.") }
+            if let reason = session.media.playbackLimit { throw ArchiveError(reason) }
             guard session.id == request.id, session.mediaKey == request.key else {
                 throw ArchiveError("The chosen folder no longer matches the recording. Locate the original.")
             }

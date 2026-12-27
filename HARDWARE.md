@@ -11,6 +11,18 @@ Tape Shelf currently supports **one USB capture family and a PAL video workflow*
 | Cassette and player | A matching player is essential. The Panasonic takes full-size PAL VHS and plays SP. The Canon is an 8 mm machine. A Hitachi menu reached the Mac through SCART, but that alone does not establish tape playback. |
 | Outside the current recording support | USB webcams, other USB capture products, HDMI, direct DV/FireWire, NTSC and SECAM. A player with a compatible PAL analogue output can be tried independently of its tape format. This would be an analogue transfer. |
 
+## Capture checks by connector
+
+The December 27, 2026 check used one Elgato Video Capture V2 (`0fd9:0037`, revision `0x4002`) on Apple silicon with macOS 26.6 (25G72).
+
+| Connector and driver | Observed mode | What passed |
+| --- | --- | --- |
+| Composite through libevc | 720 × 576 UYVY, 25 frames/s, 48 kHz stereo PCM | The adapter’s blue idle output and quiet sound produced three verified parts after a pause and a simulated interruption. The driver closed and reopened. Earlier checks with the players above covered PAL pictures. |
+| S-Video through libevc | PAL socket selected, idle output | The driver opened this socket and switched back to Composite. A picture and sound from an S-Video source still need a check. |
+| Same adapter through AVFoundation | No video or audio endpoint | Use the standard app for this model. |
+
+The [fractional-rate tests](DEVELOPMENT.md#check-a-source-clock) use generated pictures and sound. AVFoundation inputs remain preview only.
+
 ## Check the connection
 
 1. **On the player**, use the video and audio **outputs**. With SCART, check the adapter points out of the player. Follow the [player-specific guide](PLAYBACK.md) for the controls.

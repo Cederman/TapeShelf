@@ -233,6 +233,8 @@ struct TapeReview: View {
         }
     }
 
+    private var playbackLimit: String? { model.ready?.session?.media.playbackLimit }
+
     @ViewBuilder private func outputKeys() -> some View {
         if player.available {
             Button { player.muted.toggle() } label: { Image(systemName:player.muted ? "speaker.slash" : "speaker.wave.2") }
@@ -251,9 +253,9 @@ struct TapeReview: View {
                     Image(systemName:"airplayvideo").foregroundStyle(player.onTV ? Enamel.mint : Enamel.type)
                 }
                 .accessibilityLabel("AirPlay recording")
-                .help(player.onTV ? "Choose another TV  ⇧⌘A. Control-click to stop AirPlay." :
-                    "Choose an AirPlay TV  ⇧⌘A. Control-click for options.")
-                .disabled(player.auditioning && !player.onTV)
+                .help(playbackLimit ?? (player.onTV ? "Choose another TV  ⇧⌘A. Control-click to stop AirPlay." :
+                    "Choose an AirPlay TV  ⇧⌘A. Control-click for options."))
+                .disabled(playbackLimit != nil || (player.auditioning && !player.onTV))
                 .popover(isPresented:$showTV) { ArchiveAirPanel(player:player) }
                 .onChange(of:player.onTV) { _,active in if active { showTV = false } }
             }
@@ -338,7 +340,7 @@ struct TapeReview: View {
                     Button("Edit Range…") { draft.trim = clip.trim; draft.changing = true }
                         .disabled(!model.canEditRange)
                     Button("Export Range…") { draft.movie = MovieChoices(sources:[clip]) }
-                        .disabled(!canShow || desk.fixture || clip.duration == 0)
+                        .disabled(playbackLimit != nil || !canShow || desk.fixture || clip.duration == 0)
                 }
             }
             if draft.changing || clip.trim.trimmed {
@@ -479,9 +481,14 @@ struct TapeReview: View {
                     clipRow(take,number:index+1)
                 }
                 Button("Export Selected (\(selected.count))…") { draft.movie = MovieChoices(sources:selected) }
-                    .disabled(selected.isEmpty || selected.contains(where:{ model.entries[$0.id]?.state.canReview != true }) || model.fileBusy || draft.changing)
+                    .disabled(selected.isEmpty || selected.contains(where:{
+                        model.entries[$0.id]?.state.canReview != true || model.entries[$0.id]?.session?.media.playbackLimit != nil
+                    }) || model.fileBusy || draft.changing)
+                if playbackLimit == nil, let reason = selected.compactMap({ model.entry(for:$0)?.session?.media.playbackLimit }).first {
+                    Text(reason).font(style.note).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
+                }
             }
-            if let clip { trimPanel(clip).id("range") }
+            if let clip, playbackLimit == nil { trimPanel(clip).id("range") }
             Divider()
             Text("Moments & checks").font(Paper.title(style.large ? 20 : 17)).tapeHeading()
             if items.isEmpty {
@@ -523,7 +530,7 @@ struct TapeReview: View {
                 HStack {
                     Button("Highlight…") {
                         draft.movie = MovieChoices(sources:[clip],highlight:.near(n.time,radius:15000,length:clip.duration))
-                    }.disabled(!canShow || clip.duration == 0).help("Adjust the range before exporting")
+                    }.disabled(playbackLimit != nil || !canShow || clip.duration == 0).help(playbackLimit ?? "Adjust the range before exporting")
                     if let id = n.savedID {
                         Button("Remove") {
                             model.changeRecording(clip.id) { $0.moments.removeAll { $0.id == id } }
@@ -547,15 +554,22 @@ struct TapeReview: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {
                         if let issue = desk.issue { DecisionNotice(desk:desk,text:issue) }
-                        if let issue = player.auditionIssue ?? player.tvIssue {
+                        if let issue = player.auditionIssue ?? player.tvIssue ?? playbackLimit {
                             Text(issue).foregroundStyle(Enamel.gold).font(style.label).fixedSize(horizontal:false,vertical:true)
                         }
                         switch desk.page {
                         case .notes: sidebar(marks)
-                        case .gaps: GapReview(desk:desk,model:model,player:player,clip:clip,compact:compact)
+                        case .gaps:
+                            if playbackLimit == nil {
+                                GapReview(desk:desk,model:model,player:player,clip:clip,compact:compact)
+                            } else {
+                                Text("Smart Trim applies cuts to an MP4. An MKV keeps the full recording.")
+                                    .font(style.label).fixedSize(horizontal:false,vertical:true)
+                                Button("Show Chapters") { desk.page = .chapters }.buttonStyle(DeckButton(compact:true))
+                            }
                         case .chapters: ChapterReview(desk:desk,model:model,player:player,clip:clip,compact:compact)
                         }
-                        if short && desk.page == .gaps {
+                        if short && desk.page == .gaps && playbackLimit == nil {
                             Divider()
                             EditFooter(desk:desk,model:model,clip:clip)
                         }
@@ -600,7 +614,7 @@ struct TapeReview: View {
                 Divider()
                 ChapterExport(desk:desk,model:model,clip:clip)
                     .padding(.horizontal,compact ? 11 : 15).padding(.vertical,compact ? 7 : 10).background(Enamel.face)
-            } else if !short && desk.page == .gaps {
+            } else if !short && desk.page == .gaps && playbackLimit == nil {
                 Divider()
                 EditFooter(desk:desk,model:model,clip:clip)
                     .padding(.horizontal,15).padding(.vertical,10).background(Enamel.face)
