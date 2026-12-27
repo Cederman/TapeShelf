@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-@MainActor final class TapeUpdates: NSObject, ObservableObject {
+@MainActor final class TapeUpdates: NSObject, ObservableObject, NSMenuItemValidation {
     enum Phase: Equatable {
         case idle, setup, installGuide, checking, signIn, authorizing(String?), available(String,Int), downloading(Double)
         case current, local(UpdateInstall.Difference), ready(String), help(String), reconnect(String)
@@ -23,6 +23,7 @@ import SwiftUI
     private weak var panel: NSWindow?
     private var sheet: NSWindow?
     private var notice: NSTitlebarAccessoryViewController?
+    private weak var menuItem: NSMenuItem?
     private var offer: UpdateInstall.Offer?
     private var client: PrivateGitHub?
     private var timer: Timer?
@@ -30,6 +31,7 @@ import SwiftUI
     private var pending: UpdateInstall.Pending?
     private var requestedRestart = false
     private var quitting = false
+    private var isClosing: Bool { quitting || requestedRestart }
     var holdsLock = false
     @Published private(set) var phase: Phase = .idle {
         didSet {
@@ -104,6 +106,7 @@ import SwiftUI
         panel = window
         let item = menu.addItem(withTitle:"Check for Updates…",action:#selector(checkFromMenu),keyEquivalent:"")
         item.target = self
+        menuItem = item
         if let reason = defaults.string(forKey:UpdateInstall.problem) {
             phase = .help(reason)
         } else if let distribution, distribution.isLocal {
@@ -135,7 +138,7 @@ import SwiftUI
         defaults.object(forKey:Self.checkedKey) == nil
     }
     private func welcome() {
-        guard !quitting, needsSetup, holdsLock, let panel else { return }
+        guard !isClosing, needsSetup, holdsLock, let panel else { return }
         guard panel.isKeyWindow, panel.attachedSheet == nil, sheet == nil, Self.canUpdate(studio) else {
             reflectStatus()
             return
@@ -177,23 +180,25 @@ import SwiftUI
     // in the same place. It never replaces the recording status or takes focus.
     private func reflectStatus() {
         let version: String, symbol: String, label: String
-        switch phase {
-        case .available(let v,_): version = v; symbol = "arrow.down.circle.fill"; label = "Update available"
-        case .ready(let v): version = v; symbol = "checkmark.circle.fill"; label = "Update ready"
-        case .local(let difference) where difference.ahead:
+        menuItem?.isEnabled = !isClosing
+        switch (isClosing, phase) {
+        case (true, _) where requestedRestart:
+            version = ""; symbol = "arrow.triangle.2.circlepath"; label = "Preparing to restart…"
+        case (false, .available(let v,_)): version = v; symbol = "arrow.down.circle.fill"; label = "Update available"
+        case (false, .ready(let v)): version = v; symbol = "checkmark.circle.fill"; label = "Update ready"
+        case (false, .local(let difference)) where difference.ahead:
             version = ""; symbol = "arrow.up.circle"; label = "Local build ahead"
-        case .signIn where preference != .manual:
+        case (false, .signIn) where preference != .manual:
             version = ""; symbol = "person.crop.circle"; label = "Connect GitHub"
-        case .idle where needsSetup && distribution != nil:
+        case (false, .idle) where needsSetup && distribution != nil:
             version = ""; symbol = "person.crop.circle"; label = "Set up updates"
         default:
             if let notice { notice.removeFromParent(); self.notice = nil }
             return
         }
         guard let panel else { return }
-        let view = NSHostingView(rootView:UpdateNotice(label:label,version:version,symbol:symbol) { [weak self] in
-            self?.show()
-        }.tapeAppearance())
+        let show: (() -> Void)? = isClosing ? nil : { [weak self] in self?.show() }
+        let view = NSHostingView(rootView:UpdateNotice(label:label,version:version,symbol:symbol,show:show).tapeAppearance())
         view.setFrameSize(view.fittingSize)
         let badge = NSTitlebarAccessoryViewController()
         badge.layoutAttribute = .right
@@ -205,15 +210,17 @@ import SwiftUI
 
     private func backgroundCheck() {
         let last = defaults.object(forKey:Self.checkedKey) as? Date ?? .distantPast
-        guard preference != .manual, holdsLock, sheet == nil, !quitting, client == nil, pending == nil,
+        guard preference != .manual, holdsLock, sheet == nil, !isClosing, client == nil, pending == nil,
               last.timeIntervalSinceNow <= -UpdateInstall.checkInterval || last > Date() || needsComparison || (automatic && offer != nil),
               panel?.attachedSheet == nil, Self.canUpdate(studio) else { return }
         check()
     }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { !isClosing }
+
     // The title bar opens an existing result. The app menu asks GitHub again.
     @objc private func checkFromMenu() { show(checkImmediately:true) }
     func show(checkImmediately: Bool = false) {
-        guard let panel, !quitting, !requestedRestart, sheet == nil, panel.attachedSheet == nil else { return }
+        guard let panel, !isClosing, sheet == nil, panel.attachedSheet == nil else { return }
         blocked = !Self.canUpdate(studio)
         if !checkImmediately, needsSetup, let distribution {
             do { try distribution.checkLocation(); phase = .setup }
@@ -270,7 +277,7 @@ import SwiftUI
         case ready(UpdateInstall.Pending)
     }
     private func start(signIn: Bool, download: UpdateInstall.Offer?) {
-        guard !quitting, !requestedRestart, client == nil,
+        guard !isClosing, client == nil,
               pending == nil || (!signIn && download == nil) else { return }
         blocked = !Self.canUpdate(studio)
         guard download == nil || !blocked else { return }
@@ -372,35 +379,44 @@ import SwiftUI
         }
     }
     func installAndReopen() {
-        guard pending != nil, holdsLock, !quitting, !requestedRestart else { return }
+        guard pending != nil, holdsLock, !isClosing else { return }
         guard Self.canUpdate(studio), let panel, let sheet, panel.attachedSheet === sheet else {
             blocked = true
             return
         }
         requestedRestart = true
+        reflectStatus()
         dismiss()
     }
-    // AppKit runs a nested event loop during terminateLater. Calling terminate
-    // inside DispatchQueue.main would block the catalog and USB callbacks on
-    // that same queue. Start on a fresh run-loop turn and recheck the guards.
     private func restartAfterSheet() {
         guard requestedRestart, !quitting else { return }
-        Timer.scheduledTimer(withTimeInterval:0, repeats:false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.requestedRestart, !self.quitting else { return }
-                if self.panel != nil, self.mayInstallOnQuit { NSApp.terminate(self) }
-                else { self.requestedRestart = false }
-            }
+        StudioQuit.nextTurn { [weak self] in
+            guard let self, self.requestedRestart, !self.quitting else { return }
+            if self.panel != nil, self.mayInstallOnQuit { NSApp.terminate(self) }
+            else { self.cancelQuit() }
         }
     }
     func closing() {
+        guard !quitting else { return }
         quitting = true
         forgetCode()
-        timer?.invalidate()
-        client?.cancel()
-        client = nil
+        if let client {
+            client.cancel()
+            self.client = nil
+            if let pending { phase = .ready(pending.release.version) }
+            else if let offer { phase = .available(offer.item.version,offer.item.bytes) }
+            else { phase = .idle }
+        }
+        reflectStatus()
+    }
+    func cancelQuit() {
+        guard isClosing else { return }
+        requestedRestart = false
+        quitting = false
+        reflectStatus()
     }
     func finishQuit(eligible: Bool) {
+        timer?.invalidate()
         guard let pending else {
             if offer != nil { defaults.removeObject(forKey:Self.checkedKey) }
             return
