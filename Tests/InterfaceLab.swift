@@ -4,11 +4,23 @@ import SwiftUI
 
 // Optional, explicitly launched keyboard and VoiceOver rehearsal. No USB
 // session, input feed, player, media helpers, or personal shelf boot.
+@MainActor private struct AbsentElgato: CaptureBackend {
+    func discover(_ completion: @escaping ([CaptureSource]) -> Void) { completion([]) }
+    func open(_ request: CaptureRequest, output: CaptureOutput,
+              completion: @escaping (Result<any CaptureConnection,CaptureEnd>) -> Void) {
+        completion(.failure(.unavailable))
+    }
+}
+
 @MainActor final class InterfaceLab: NSObject, NSApplicationDelegate {
-    private let cameraLab = CommandLine.arguments.contains("--camera") ? CameraFixture() : nil
-    private lazy var screen = cameraLab.map { Screen(camera:CameraPreview(backend:$0)) } ??
-        Screen(monitorAudio:MonitorAudio { SilentOutput() },allowsNewRecordings:false)
-    private lazy var input = CaptureCoordinator(screen:screen)
+    private let combined = CommandLine.arguments.contains("--inputs")
+    private lazy var cameraLab = combined || CommandLine.arguments.contains("--camera") ? CameraFixture() : nil
+    private lazy var screen: Screen = {
+        guard let cameraLab else { return Screen(monitorAudio:MonitorAudio { SilentOutput() },allowsNewRecordings:false) }
+        let camera = CameraPreview(backend:cameraLab)
+        return Screen(allowsNewRecordings:false,inputs:combined ? .all(camera) : .preview(camera))
+    }()
+    private lazy var input = CaptureCoordinator(screen:screen,backend:AbsentElgato())
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("TapeShelf-Lab-" + UUID().uuidString)
     private lazy var model = ShelfModel(screen:screen,store:CatalogStore(directory:root.appendingPathComponent("Shelf")),movies:root)
     private lazy var studio = StudioState(library:model)
@@ -37,8 +49,10 @@ import SwiftUI
     }
 
     private func addWindows() {
-        add(TapeStudio(state:studio,reconnect:{ [weak self] in self?.attach() }),
-            cameraLab == nil ? "Studio" : "Camera Preview",1110,760)
+        add(TapeStudio(state:studio,reconnect:{ [weak self] in
+            if self?.combined == true { self?.screen.devices?.refresh(retry:true) }
+            else { self?.attach() }
+        }),combined ? "Video Sources" : cameraLab == nil ? "Studio" : "Camera Preview",1110,760)
         let menu = NSMenu()
         let main = NSMenu()
         let item = NSMenuItem()
@@ -95,7 +109,7 @@ import SwiftUI
     @objc private func archive() { show(.archive) }
     @objc private func guide() { show(.guide) }
     @objc private func rehearseCamera(_ item: NSMenuItem) {
-        if let camera = screen.camera { cameraLab?.simulate(item.tag,on:camera) }
+        if let camera = screen.devices { cameraLab?.simulate(item.tag,on:camera) }
     }
     @objc private func unplug() { screen.handleDisconnect(1) }
     @objc private func attach() { ConnectionTests.waitForVideo(screen) }

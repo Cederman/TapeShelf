@@ -62,6 +62,7 @@ enum CameraMedia { case video, audio }
     @Published private(set) var sound = Sound.none
     @Published private(set) var active: CameraConfiguration?
     @Published private(set) var reading = CameraReading()
+    private(set) var lastMeasurements: [String]?
     private var scan = 0
     private var choice = 0
     private var asleep = false
@@ -70,6 +71,18 @@ enum CameraMedia { case video, audio }
     private var lastUpdate = 0.0
 
     init(backend: any CameraBackend) { self.backend = backend }
+
+    var appName: String { input?.previewBundle == false ? "Tape Shelf" : "Tape Shelf Preview" }
+    func displayName(_ source: CaptureSource, media: CameraMedia, includeKind: Bool = true) -> String {
+        let devices = media == .video ? videos : microphones
+        let same = devices.filter { $0.name == source.name && $0.builtIn == source.builtIn }
+        var label = source.name
+        if same.count > 1, let index = same.firstIndex(where:{ $0.id == source.id }) {
+            label += " (\(index+1))"
+        }
+        if includeKind && source.builtIn { label += " (built-in)" }
+        return label
+    }
 
     var videos: [CaptureSource] { sources.filter { $0.capabilities.contains(.video) } }
     var microphones: [CaptureSource] { sources.filter { $0.capabilities.contains(.audio) } }
@@ -138,10 +151,24 @@ enum CameraMedia { case video, audio }
         input?.chooseCamera(video:video,audio:source)
     }
 
-    func choose(video: CaptureSource?, audio: CaptureSource?) {
-        guard let input, video == nil || videos.contains(where:{ $0.id == video?.id }) || video == self.video,
-              audio == nil || video != nil && microphones.contains(where:{ $0.id == audio?.id }) else { return }
+    func canChoose(video: CaptureSource?, audio: CaptureSource?) -> Bool {
+        (video == nil || videos.contains(where:{ $0.id == video?.id }) || video == self.video) &&
+            (audio == nil || video != nil && microphones.contains(where:{ $0.id == audio?.id }))
+    }
+
+    func clearChoice() {
         choice += 1
+        video = nil
+        audio = nil
+        lastMeasurements = nil
+        reset()
+    }
+
+    func choose(video: CaptureSource?, audio: CaptureSource?) {
+        guard let input, canChoose(video:video,audio:audio) else { return }
+        choice += 1
+        lastMeasurements = nil
+        reading = CameraReading()
         self.video = video
         self.audio = audio
         input.updateCamera(retry:true)
@@ -175,6 +202,9 @@ enum CameraMedia { case video, audio }
     }
 
     func reset() {
+        if video != nil, reading.format.video != nil || reading.format.audio != nil {
+            lastMeasurements = Self.measurements(reading,active)
+        }
         frames.image = nil
         reading = CameraReading()
         active = nil

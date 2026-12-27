@@ -46,9 +46,9 @@ In Finder, press **⇧⌘H** to open your home folder. Create an **Applications*
 | Player | A VHS deck or camcorder with **PAL composite output**. We’ve tested the Panasonic NV-M5 with its VW-AM5E adapter for VHS and the Canon UC200 for 8 mm. |
 | Leads | Yellow goes to VIDEO OUT and white to AUDIO OUT. Use red for the right channel on a stereo player. Leave it unplugged for mono. |
 
-Other players can work with the same adapter if they play your cassette and output PAL composite. For SCART, set the adapter to **OUT**. You can select S-Video in the app, but we haven’t tested that socket yet.
+Other players can work with the same adapter if they play your cassette and output PAL composite. For SCART, set the adapter to **OUT**. The Elgato opened the S-Video socket in an idle check. A transfer from an S-Video player still needs testing.
 
-A different USB adapter needs a driver. The [driver checklist](HARDWARE.md#adding-a-capture-adapter) explains how to recognise a new device, read picture and sound, recover from a disconnect and check timing against a known recording. Tape Shelf doesn’t support direct FireWire DV, HDMI, NTSC or SECAM.
+**Trying another device?** In Viewfinder, open **Video source** or click the Elgato name. Tape Shelf lists cameras and adapters that macOS makes available. Choose **Audio** if the device has a separate sound input. Open **Details → Copy Report** to [share the format and timing](HARDWARE.md#preview-a-macos-video-source). The PAL recording steps below apply to Elgato.
 
 ## Your first recording
 

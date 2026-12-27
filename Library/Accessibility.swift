@@ -45,6 +45,7 @@ enum ExportFeedback: String {
 struct CaptureSpeech: Equatable {
     var phase: CaptureProgress.Phase?
     var offline = false
+    var offersSources = false
     var awaitingVideo = false
     var locked = false
     var restart = false
@@ -68,7 +69,7 @@ struct CaptureSpeech: Equatable {
     @MainActor static func current(_ screen: Screen) -> Self {
         let p = screen.capture
         let stage = screen.presentation
-        return Self(phase:p?.phase, offline:stage.waitingForDevice,
+        return Self(phase:p?.phase, offline:stage.waitingForDevice,offersSources:screen.devices != nil,
                     awaitingVideo:stage.waitingForVideo,locked:stage == .locked,restart:stage == .restart,
                     stale:screen.lastFrameAge != nil, blank:screen.visibleHint?.phase,
                     watchAlert:p?.phase == .writing && screen.watch.alert, countdown:screen.endRemaining != nil,
@@ -105,6 +106,7 @@ struct CaptureSpeech: Equatable {
         if offline && !prior.offline && phase != .interrupted {
             if phase == .finishing { return "Still checking files. Keep the recording drive connected." }
             if phase == .paused { return "Recording paused. Stop the player and reconnect the adapter." }
+            if offersSources { return "Choose a video source in Viewfinder or connect your Elgato." }
             return "Connect \(CaptureHardware.testedAdapterName) to this Mac."
         }
         if countdown && !prior.countdown { return "Quiet input. Countdown started. Choose Keep Recording to continue." }

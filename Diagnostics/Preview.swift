@@ -214,7 +214,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
     func withInput<T>(_ id: UInt64, _ deliver: (CaptureWriter?) -> T) -> T? {
         writerLock.withLock {
             guard !transportEnded, changeLock.withLock({ pictureEpoch == id }) else { return nil }
-            return deliver(allowsNewRecordings ? writer : nil)
+            return deliver(recordingEnabled ? writer : nil)
         }
     }
 
@@ -289,16 +289,45 @@ final class Screen: ObservableObject, @unchecked Sendable {
     private let monitorDefaults: UserDefaults?
     private static let muteKey = "TapeShelfMonitorMuted"
     private var monitorMuted: Bool
-    let allowsNewRecordings: Bool
-    let camera: CameraPreview?
+    enum Inputs { case elgato, all(CameraPreview), preview(CameraPreview) }
+    // Discovery continues while Elgato owns the input. Only the coordinator
+    // selects a backend. The development bundle never starts the USB driver.
+    let devices: CameraPreview?
+    let previewBundle: Bool
+    @Published private(set) var camera: CameraPreview?
+    private let recordingEnabled: Bool
+    @MainActor var allowsNewRecordings: Bool { recordingEnabled && camera == nil }
     init(monitorAudio: MonitorAudio? = nil, monitorDefaults: UserDefaults? = nil,
-         allowsNewRecordings: Bool = true, camera: CameraPreview? = nil) {
-        self.camera = camera
-        self.allowsNewRecordings = camera == nil && allowsNewRecordings
+         allowsNewRecordings: Bool = true, inputs: Inputs = .elgato) {
+        switch inputs {
+        case .elgato: devices = nil; previewBundle = false
+        case .all(let sources): devices = sources; previewBundle = false
+        case .preview(let sources): devices = sources; previewBundle = true; camera = sources
+        }
+        recordingEnabled = allowsNewRecordings && !previewBundle
         self.monitorAudio = monitorAudio
         self.monitorDefaults = monitorDefaults
         monitorMuted = monitorDefaults?.bool(forKey:Self.muteKey) ?? false
         tapeLength = TapeLength.saved(in:monitorDefaults)
+    }
+    @MainActor func showCamera(_ enabled: Bool) {
+        guard !previewBundle, enabled != (camera != nil) else { return }
+        if enabled {
+            air.liveInputEnded("AirPlay closed when you changed inputs.")
+            if connector == .composite { compositeOptions = RestoreOptions(adjusted:decoder.active,levels:levels) }
+        } else {
+            pendingRestore = connector == .composite ? compositeOptions : nil
+        }
+        endMonitorInput()
+        setHardware(nil)
+        picture = nil
+        resetPhoto()
+        snapshot = nil
+        lastFrameAge = nil
+        interruption = nil
+        reconnectHint = nil
+        probe = .idle
+        camera = enabled ? devices : nil
     }
     private(set) var listeningSpeed: Double?
     private(set) var recent: [MonitorSnapshot] = []
@@ -654,6 +683,7 @@ struct MonitorView: View {
     private var title: String {
         if screen.routing { return "Switching PAL input…" }
         if screen.scan != nil { return "Looking for PAL video…" }
+        if screen.devices != nil && screen.presentation == .needsDevice { return "Elgato offline" }
         if screen.presentation.waiting { return screen.presentation.shortLabel }
         if let n = screen.lastFrameAge { return "Last live frame · \(n) s ago" }
         if screen.state == .stable(.pal), let cue = RecentInput(rows:screen.recent).cue { return cue }
@@ -714,6 +744,8 @@ struct MonitorView: View {
             } else if screen.interruption == nil, !screen.routing, let sample = screen.snapshot {
                 DeckTelemetry(screen:screen,sample:sample,compact:compact,showingRecent:$showingRecent)
                     .fixedSize(horizontal:false,vertical:true)
+            } else if let devices = screen.devices, screen.presentation == .needsDevice {
+                CameraSourceCount(camera:devices).frame(maxWidth:.infinity,minHeight:compact ? 32 : 46,alignment:.leading)
             } else {
                 Label(screen.unsafeRetry ? "The capture device is still in use. Tape Shelf has paused reconnection." :
                         screen.presentation.waitingForDevice ? "Tape Shelf checks for a capture device automatically." :
@@ -1013,15 +1045,15 @@ struct MonitorView: View {
 private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let screen: Screen
     private let library: ShelfModel
-    private var prototype: Bool { screen.camera != nil }
+    private var prototype: Bool { screen.previewBundle }
     private var appName: String { prototype ? "Tape Shelf Preview" : "Tape Shelf" }
 
     private init(shelf: PreviewShelf?) {
         if let shelf {
-            screen = Screen(camera:CameraPreview(backend:AVFoundationCapture()))
+            screen = Screen(inputs:.preview(CameraPreview(backend:AVFoundationCapture())))
             library = shelf.library(for:screen)
         } else {
-            screen = Screen(monitorAudio:MonitorAudio(),monitorDefaults:.standard)
+            screen = Screen(monitorAudio:MonitorAudio(),monitorDefaults:.standard,inputs:.all(CameraPreview(backend:AVFoundationCapture())))
             library = ShelfModel(screen:screen)
         }
         super.init()
@@ -1149,6 +1181,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.appearance = NSAppearance(named:.darkAqua)
         panel.contentMinSize = StudioState.minimum
         panel.contentView = NSHostingView(rootView:TapeStudio(state:studio,reconnect:{ [weak self] in
+            self?.screen.devices?.refresh(retry:true)
             self?.input.connect(manual:true)
         }).tapeAppearance())
         panel.setContentSize(size)
@@ -1296,12 +1329,13 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        if !closing { screen.camera?.refresh() }
+        if !closing { screen.devices?.refresh() }
     }
 
     @objc private func wake(_ notification: Notification) {
-        if let camera = screen.camera { camera.refresh(retry:true); return }
-        guard !closing, !input.working else { return }
+        guard !closing else { return }
+        screen.devices?.refresh(retry:true)
+        guard screen.camera == nil, !input.working else { return }
         input.connect()
     }
 

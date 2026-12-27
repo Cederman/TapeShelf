@@ -29,7 +29,8 @@ struct ReviewRoom: View {
             "Reconnect the drive and refresh, or choose the folder you moved."
         case .changed: return "Choose the recording folder containing the matching originals."
         case .unfinished,.incomplete:
-            if model.screen.camera != nil { return "Use Tape Shelf to recover this recording or locate a complete folder." }
+            if model.screen.previewBundle { return "Use Tape Shelf to recover this recording or locate a complete folder." }
+            if model.screen.camera != nil { return "Choose Elgato Video Capture in Viewfinder to open recovery tools, or locate a complete folder." }
             return "Open the recovery tools or locate a complete recording folder."
         case .busy: return "Refresh Archive once the file checks finish."
         case .review,.ready: return message ?? "Connect the drive with the original files and try again."

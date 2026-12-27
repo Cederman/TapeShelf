@@ -375,7 +375,7 @@ import SwiftUI
         try wait("restore in Archive",screen) { restored.inReview && restored.player.available }
         precondition(restored.player.point == 440 && !restored.player.running)
         restored.player.clear()
-        let preview = Screen(camera:CameraPreview(backend:CameraFixture()))
+        let preview = Screen(inputs:.preview(CameraPreview(backend:CameraFixture())))
         let playback = ShelfModel(screen:preview,store:db,movies:root)
         playback.boot()
         playback.resumeReview()

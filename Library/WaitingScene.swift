@@ -72,6 +72,7 @@ struct WaitingScene: View {
         if stage == .restart { return "Restart Tape Shelf" }
         if interrupted { return stage.waitingForDevice ? "Stop the player" : "Recording paused" }
         if screen.releasingInput { return "USB disconnected" }
+        if stage == .needsDevice && screen.devices != nil && screen.probe != .checking { return "Choose a video source" }
         if stage.waitingForDevice && screen.probe == .checking { return "Checking USB" }
         if stage.waitingForDevice && screen.probe == .waiting { return "Waiting for USB" }
         switch stage {
@@ -98,6 +99,10 @@ struct WaitingScene: View {
             if let mismatch = screen.resumeMismatch { return mismatch.detail }
             return screen.capture?.phase == .interrupted && screen.choice.resumeOnPlayback ? "Check the player and cable. Recording resumes when moving video and sound return." :
                 "The capture device is connected. Check the player and video cable before choosing Resume."
+        }
+        if stage == .needsDevice && screen.devices != nil {
+            return short ? "Open the menu above or connect your Elgato." :
+                "Use the menu above for a camera or capture adapter. Tape Shelf checks for Elgato automatically."
         }
         if stage.waitingForDevice && screen.probe == .waiting {
             return short ? "Check the \(CaptureHardware.evc.compactName) USB plug and close other capture apps." :
@@ -184,7 +189,7 @@ struct WaitingScene: View {
                     .init(color:Enamel.night.opacity(tiny ? 0.66 : 0.02),location:1)
                 ],startPoint:.leading,endPoint:.trailing)
                 VStack(alignment:.leading,spacing:tiny ? 4 : tight ? 8 : wide ? 17 : 12) {
-                    if !tiny && stage != .restart {
+                    if !tiny && stage != .restart && (stage != .needsDevice || screen.devices == nil) {
                         ConnectionTrail(count:stage.connectionCount,dense:tight)
                             .padding(.bottom,tight ? 1 : 5)
                     }
