@@ -49,7 +49,6 @@ struct UpdateInstall {
         return fields
     }
 
-    var helper: URL { app.appendingPathComponent("Contents/Helpers/gh") }
     static let fm = FileManager.default
     static let locationIssue = UpdateIssue("Drag Tape Shelf into Applications, eject the installer and open the copy you just installed. If you can’t write to Applications, use the Applications folder in your home folder.")
     func checkLocation() throws {
@@ -147,12 +146,12 @@ struct UpdateInstall {
         return .current
     }
 
-    func check(_ client: PrivateGitHub) throws -> (Selection,Data) {
+    func check(_ client: PublicGitHub) throws -> (Selection,Data) {
         let release = try client.latest(), metadata = try client.metadata(release)
         return (try select(release,metadata:metadata,os:ProcessInfo.processInfo.operatingSystemVersion),metadata)
     }
 
-    func download(_ offer: Offer, _ client: PrivateGitHub, progress: (Double) -> Void) throws -> Pending {
+    func download(_ offer: Offer, _ client: PublicGitHub, progress: @escaping (Double) -> Void) throws -> Pending {
         let item = offer.item, asset = offer.asset, meta = offer.metadata
         guard item.build > installed else { throw SignedRelease.invalid }
         try checkLocation()

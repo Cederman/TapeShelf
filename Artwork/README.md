@@ -8,7 +8,9 @@ These three original illustrations were generated for Tape Shelf with OpenAI Ima
 | Studio.png | Tape guide and waiting for USB | An analog camcorder and a quiet workspace in the same evening light. Keep the subject out from under the heading. |
 | Evening.png | Exports and waiting for video | A cottage living room and CRT television. The three stripes show export progress. |
 
-[Issue #4](https://github.com/Cederman/TapeShelf/issues/4) supplied the two short switch sounds, `crt_warmup_bloom.wav` and `crt_collapse_short.wav`. **Tape Shelf → CRT Sound Effects** is off by default. The effects respect the Mac’s interface sound setting. Monitoring, playback and recording take priority. There’s no background hum.
+The project owner supplied and owns both switch sounds, `crt_warmup_bloom.wav` and `crt_collapse_short.wav`. The sounds, three illustrations, app icon and [README banner](../.github/readme-banner.webp) are available under [GPL-2.0-or-later](../LICENSE) to the extent the project holds rights. See the [name and logo policy](../BRANDING.md).
+
+**Tape Shelf → CRT Sound Effects** is off by default. The effects respect the Mac’s interface sound setting. Monitoring, playback and recording take priority. There’s no background hum.
 
 Keep artwork off the video, waveform and evidence. The waiting scenes yield to the first real picture. Arrival light stays in unused margins. The recorded image and the still export use only the source pixels. Shelf covers, control diagrams, the three-stripe icon and keyboard illustrations are native drawing code. The Panasonic PLAY and STOP diagram follows the supplied device photos. The cassette drawings show inspection points. They do not prove write protection for a particular cassette.
 

@@ -10,15 +10,14 @@ Tape Shelf records VHS and 8 mm tapes on your Mac. Drag back to replay a scene w
 
 You need an **Apple silicon Mac running macOS 26 or later**. The app includes the capture driver and video tools. You can explore Archive before you plug in a player.
 
-1. [Accept your GitHub invitation](https://github.com/Cederman/TapeShelf/invitations). Stay signed in to that account in your browser.
-2. [Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg). It’s the only file you need. Check the download as described below, then double-click it.
-3. Drag the striped **Tape Shelf** icon onto the **Applications** folder. When the copy finishes, eject the disk and open Tape Shelf from Applications.
-4. Choose **Enable Automatic Updates** to have Tape Shelf install updates when you quit. You can also choose **Not Now** and [set it up later](#automatic-updates).
+1. [Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg). Check the download as described below, then double-click it.
+2. Drag the striped **Tape Shelf** icon onto the **Applications** folder. When the copy finishes, eject the disk and open Tape Shelf from Applications.
+3. Choose **Enable Automatic Updates** to have Tape Shelf install updates when you quit. You can also choose **Not Now** and [set it up later](#automatic-updates).
 
 <details>
 <summary><strong>Check your download and open Tape Shelf the first time</strong></summary>
 
-Apple hasn’t notarized this locally signed app. Ask the person who sent you the invitation for the DMG’s SHA-256 checksum. In Terminal, run this command and compare the result with the checksum they sent you.
+Apple hasn’t notarized this locally signed app. Find `SHA256SUMS.txt` on the [same release](https://github.com/Cederman/TapeShelf/releases) as your disk image. In Terminal, run this command and compare the result with the line for `TapeShelf.dmg`. This checks the download for damage. To confirm who supplied it, compare the checksum with one you obtained independently from the publisher.
 
 ```sh
 shasum -a 256 ~/Downloads/TapeShelf.dmg
@@ -57,6 +56,8 @@ Other players can work with the same adapter if they play your cassette and outp
 3. Press **Record** (⌘R) on the Mac. Check that the recording clock advances. Choose **Stop…** and **Finish Recording**. Stop the player separately.
 4. Keep the drive connected through the file checks. Choose **Review in Archive**, then press **Space** to watch the original. Check the picture and sound before recording a whole tape.
 
+If Viewfinder or AirPlay says **Playback looks paused**, check the player. A quiet black scene can also trigger the message. Recording continues until you pause or stop it on the Mac.
+
 For a full pass, cue the player and start recording on the Mac before you press Play. You can [drag back to replay](RECORDING.md#watch-while-recording) while recording continues. To [watch on TV](ARCHIVE.md#watch-on-an-airplay-tv), click **AirPlay** in Viewfinder once you see a picture and choose your TV. **⌘3** opens the illustrated player guide.
 
 In **Archive** (⌘2), open **Chapters** to name the breaks Tape Shelf found while recording. Try **Find Scenes** on an older tape. Choose **Export MKV** for the full recording or use **Smart Trim** to preview cuts for an MP4.
@@ -67,9 +68,9 @@ The little TV in the illustration lights up during setup and shows export progre
 
 ## Automatic updates
 
-**Coming from 0.21 or 0.22?** Choose **Update when I quit**. Once you see **Update ready**, click **Later** and quit with **⌘Q**. Wait a few seconds, then reopen Tape Shelf from Applications. Those two versions can stall if you click **Update & Reopen**. Version 0.22.1 fixes that button for future updates.
+You don’t need a GitHub account. On each Mac, choose **Enable Automatic Updates** the first time you open Tape Shelf, or pick a setting later.
 
-On each Mac, choose **Enable Automatic Updates** the first time you open Tape Shelf. If you see **Sign In with GitHub**, click it, then choose **Copy Code & Open GitHub**. Paste the code with **⌘V** and approve GitHub CLI using the account that accepted the invitation. Return to Tape Shelf to see the result.
+**Moving from a private 0.x build?** Finish recording, file checks and exports. Quit normally and [install 1.0 or later from the disk image](#install-on-a-mac) once. Older versions used a different update service.
 
 Choose **Tape Shelf → Check for Updates…** to see how your copy compares with the latest release on GitHub. Click **Check Now** to refresh the result. The time beside the button shows the last successful check.
 
@@ -85,13 +86,11 @@ If you see **Local build ahead** in the title bar, click it to compare the versi
 
 With either automatic option, the next check is due 12 hours after the last successful one. Tape Shelf checks whether it’s due about 20 seconds after opening, then every 15 minutes. Automatic checks wait while you record, export or review. You can still check by hand. Downloads and installation wait until you finish.
 
-Tape Shelf verifies the publisher’s signature before installing. Each Mac keeps its own recordings and archive.
-
-GitHub CLI asks for access to private repositories, organisation membership and gists. To skip that step, choose **Check manually**, quit the app and use the latest [disk image](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg) to replace your copy.
+Tape Shelf asks GitHub for the latest release and verifies the publisher’s signature and the downloaded ZIP before installing. GitHub receives ordinary web request information, including your IP address. Tape Shelf sends no recordings, archive entries or local commit history. For manual installation, [download the disk image](#install-on-a-mac) and replace your copy after you quit.
 
 ## How to contribute
 
-Found a bug? Choose **Help → Report an Issue on GitHub** or click **Report an Issue on GitHub** in **Guide**. Sign in with the account that has access to Tape Shelf. The draft includes your Tape Shelf and macOS versions. Describe what you were doing and what happened, then click **Create**. Leave out personal footage and private filenames.
+Found a bug? Choose **Help → Report an Issue on GitHub** or click **Report an Issue on GitHub** in **Guide**. Sign in to GitHub to submit the issue. The draft includes your Tape Shelf and macOS versions. Describe what you were doing and what happened, then click **Create**. Issues are public. Leave out personal footage, file paths and credentials.
 
 For playback problems, include your Mac model, player and adapter. If you can’t open Tape Shelf, [open an issue in your browser](https://github.com/Cederman/TapeShelf/issues/new) and include both versions if you know them.
 
@@ -101,11 +100,12 @@ You can try the interface without a player. [Interface Lab](DEVELOPMENT.md#rehea
 
 [Build and test locally](CONTRIBUTING.md) · [PR template](.github/pull_request_template.md) · [Agent instructions](AGENTS.md) · [Add a capture adapter](HARDWARE.md#adding-a-capture-adapter)
 
-<details>
-<summary><strong>Invite someone or publish a release</strong></summary>
+[Release checklist](RELEASING.md) · [How builds use third-party code](Packaging/Notices.md)
 
-Open [Settings → Collaborators](https://github.com/Cederman/TapeShelf/settings/access) and click **Add people**. The download link works once the recipient accepts the invitation. [GitHub gives collaborators write access](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/repository-access-and-collaboration/permission-levels-for-a-personal-account-repository), including the ability to change code and releases. Keep the release signing key on the publisher’s Mac.
+## License
 
-The [release checklist](RELEASING.md) covers version numbers, signing and publishing. Only published releases reach the app. A push to `main` leaves installed copies alone.
+Tape Shelf’s own code, documentation, [artwork and sound effects](Artwork/README.md) are available under the [GNU General Public License, version 2](LICENSE) or any later version (`GPL-2.0-or-later`), to the extent the contributors hold rights. There is no warranty.
 
-</details>
+You may modify, share and sell copies under the GPL. Please distinguish independent builds from official releases. See the [name and logo policy](BRANDING.md).
+
+Third-party components retain their own licenses. See the [driver history](Vendor/libevc/UPSTREAM.md) and [component notices](Packaging/Notices.md). Each release includes `TapeShelf-sources.tar.gz` with the corresponding source and build scripts.

@@ -1,13 +1,13 @@
-**[Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/download/v0.31/TapeShelf.dmg)** · [Installation and hardware](https://github.com/Cederman/TapeShelf/blob/v0.31/README.md#install-on-a-mac)
+**[Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/download/v1.0/TapeShelf.dmg)** · [Installation and hardware](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#install-on-a-mac) · [Source and dependencies](https://github.com/Cederman/TapeShelf/releases/download/v1.0/TapeShelf-sources.tar.gz)
 
-### Playback looks paused
+## Tape Shelf 1.0 · Build 35
 
-When a player sends a nearly black picture with quiet audio for about two seconds, Viewfinder and AirPlay may show **Playback looks paused**. A stopped player can send the same signal. Choose **Show input** in Viewfinder to see what the player is sending.
+Record PAL tapes on an Apple silicon Mac, replay a scene while recording continues and watch on an AirPlay TV. Keep a lossless MKV with chapters or trim gaps for an MP4.
 
-The live picture returns as soon as visible detail comes back. If you’re recording, Tape Shelf keeps saving the original picture and sound.
+A quiet black picture can look like a lost signal. Viewfinder and AirPlay now show **Playback looks paused** when the picture and sound suggest the player has paused. The next picture comes straight through. This message never pauses your recording.
 
-### Install the update
+## Installing
 
-- **From 0.22.1 through 0.30**, choose **Tape Shelf → Check for Updates…**. Click **Download Update** if prompted. Once the update is ready and you’ve finished recording, exporting or reviewing, choose **Update & Reopen**. When Tape Shelf reopens, choose **Check for Updates…** again to confirm **Version 0.31 · Build 34**.
-- **From 0.21 or 0.22**, choose **Update when I quit**. Wait for **Update ready**, click **Later** and quit with **⌘Q**. Give the app a few seconds to install, then reopen it from Applications. **Update & Reopen** can stall in those two versions.
-- **Installing for the first time?** You’ll need an Apple silicon Mac with macOS 26 or later. Apple hasn’t notarized this app. Check the disk image’s SHA-256 checksum with the publisher, then drag Tape Shelf onto Applications and open the installed copy. Choose **Enable Automatic Updates** and sign in to GitHub if prompted.
+You need macOS 26 or later. The app has an ad hoc signature and hasn’t been notarized by Apple. Check the disk image against the `TapeShelf.dmg` entry in `SHA256SUMS.txt` before opening it.
+
+If you used a private 0.x build, finish recording, verification and exports, then quit normally. Install 1.0 from the disk image once. Future update checks work without a GitHub account.

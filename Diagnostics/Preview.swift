@@ -1113,9 +1113,9 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     throw ArchiveError("Missing embedded media helpers.")
                 }
                 try apps.ready()
-                let distribution = try UpdateInstall(app:Bundle.main.bundleURL)
-                guard FileManager.default.isExecutableFile(atPath:distribution.helper.path) else {
-                    throw ArchiveError("Missing GitHub download helper.")
+                _ = try UpdateInstall(app:Bundle.main.bundleURL)
+                guard !FileManager.default.fileExists(atPath:helpers.appendingPathComponent("gh").path) else {
+                    throw ArchiveError("Unexpected GitHub CLI in the public app.")
                 }
                 for scene in ArchivePainting.allCases {
                     guard let image = scene.image, image.isValid, image.size.width >= 880 else {

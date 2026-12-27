@@ -1,3 +1,4 @@
+<!-- This PR is public. Use synthetic media. Remove personal data, local paths and credentials from text and attachments. -->
 ## What changes?
 <!-- Name the problem, who sees it and the smallest fix. Link the issue if there is one. -->
 

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Modified for Tape Shelf, 2026-12-24 and 2026-12-25. See UPSTREAM.md for the local changes. */
 /*
  * libevc - user-space driver for the Elgato Video Capture (USB 0fd9:0037),
  * a Conexant CX231xx "Polaris" analogue capture device.

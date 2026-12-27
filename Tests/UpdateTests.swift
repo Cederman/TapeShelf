@@ -2,6 +2,47 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Synchronization
+
+private final class FixtureGitHub: URLProtocol, @unchecked Sendable {
+    static let directory = Mutex<URL?>(nil)
+    static let stalled = DispatchSemaphore(value:0)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let root = Self.directory.withLock { $0! }
+        let url = request.url!
+        precondition(url.scheme == "https" && url.host == "api.github.com" && request.httpMethod == "GET")
+        for field in ["Authorization","Cookie","Proxy-Authorization"] {
+            precondition(request.value(forHTTPHeaderField:field) == nil)
+        }
+        let base = "/repos/Cederman/TapeShelf"
+        let file: String
+        switch url.path {
+        case base: file = "repository"
+        case base+"/releases/latest": file = "latest"
+        case base+"/releases/assets/101": file = "manifest"
+        case base+"/releases/assets/102": file = "archive"
+        default: preconditionFailure("Unexpected URL")
+        }
+        let binary = file == "manifest" || file == "archive"
+        precondition(request.value(forHTTPHeaderField:"Accept") == (binary ? "application/octet-stream" : "application/vnd.github+json"))
+        let marker = file == "latest" ? "release" : file
+        try! Data().write(to:root.appendingPathComponent(marker+"-requested"))
+        if FileManager.default.fileExists(atPath:root.appendingPathComponent("stall").path) {
+            Self.stalled.signal()
+            return
+        }
+        let status = (try? String(contentsOf:root.appendingPathComponent("status"),encoding:.utf8)).flatMap(Int.init) ?? 200
+        let payload = try! Data(contentsOf:root.appendingPathComponent(file+(file == "archive" ? ".zip" : ".json")))
+        let response = HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:nil)!
+        client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:payload.prefix(10))
+        client?.urlProtocol(self,didLoad:payload.dropFirst(10))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
 
 @main
 enum UpdateTests {
@@ -27,12 +68,28 @@ enum UpdateTests {
                 let key = Curve25519.Signing.PrivateKey()
                 try synthetic(root, key:key)
             }
+        case let args where args.count == 3 && args[0] == "--verify-candidate":
+            try withTemporaryDirectory { root in
+                let folder = URL(fileURLWithPath:args[1],isDirectory:true)
+                let plist = try Data(contentsOf:URL(fileURLWithPath:"Diagnostics/Info.plist"))
+                let info = try PropertyListSerialization.propertyList(from:plist,format:nil) as! [String:Any]
+                let key = Data(base64Encoded:info[SignedRelease.keyName] as! String)!
+                let metadata = try Data(contentsOf:folder.appendingPathComponent(SignedRelease.metadata))
+                let item = try SignedRelease.verify(metadata,key:key)
+                try expect(item.commit == args[2] && item.version == info["CFBundleShortVersionString"] as? String &&
+                           String(item.build) == info["CFBundleVersion"] as? String,"Unexpected release commit or version")
+                let file = folder.appendingPathComponent(SignedRelease.archive)
+                try item.checkArchive(file)
+                try download(root,item:item,metadata:metadata,zip:file,key:key)
+                try install(root,item:item,metadata:metadata,zip:file,key:key)
+                print("PASS signed candidate",item.version,"build",item.build)
+            }
         case let args where args.count == 2 && args[0] == "--verify-release":
             try withTemporaryDirectory { root in
                 try verifyRelease(URL(fileURLWithPath:args[1],isDirectory:true),root:root)
             }
         default:
-            throw Failure("Usage: update-tests [--verify-release <installed app path>]")
+            throw Failure("Usage: update-tests [--verify-release <app> | --verify-candidate <directory> <commit>]")
         }
     }
 
@@ -222,73 +279,49 @@ enum UpdateTests {
     }
 
     private static func repository(_ root: URL,name: String = "Cederman/TapeShelf",
-                                   node: String? = "R_kgDOWhMXjw",isPrivate: Bool = true) throws {
+                                   node: String? = "R_kgDOWhMXjw",isPrivate: Bool = false) throws {
         var fields: [String:Any] = ["full_name":name,"private":isPrivate]
         if let node { fields["node_id"] = node }
         try JSONSerialization.data(withJSONObject:fields).write(to:root.appendingPathComponent("repository.json"))
     }
 
-    private static func mockGitHub(_ root: URL,item: SignedRelease,metadata: Data,zip: URL) throws -> URL {
-        let repo = "Cederman/TapeShelf"
+    private static func mockGitHub(_ root: URL,item: SignedRelease,metadata: Data,zip: URL) throws -> PublicGitHub {
         try repository(root)
         let assets = [asset(SignedRelease.metadata,id:101,size:metadata.count),asset(SignedRelease.archive,id:102,size:item.bytes)]
         try releaseData(item.tag,assets:assets).write(to:root.appendingPathComponent("latest.json"))
         try metadata.write(to:root.appendingPathComponent("manifest.json"))
         try fm.copyItem(at:zip,to:root.appendingPathComponent("archive.zip"))
-        let tool = root.appendingPathComponent("mock-gh")
-        let script = """
-        #!/bin/sh
-        here=${0%/*}
-        if [ "$#" -eq 9 ] && [ "$1 $2 $3 $4 $5 $6 $7 $8 $9" = "auth login --hostname github.com --web --skip-ssh-key --git-protocol https --clipboard=false" ]; then
-            printf 'Copy your one-time code: DEMO-' >&2
-            /bin/sleep 0.1
-            printf '1234\\n' >&2
-            for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-                [ -f "$here/ack" ] && exit 0
-                /bin/sleep 0.1
-            done
-            exit 3
-        fi
-        [ "$#" -eq 8 ] || exit 2
-        [ "$1 $2 $3 $4 $5" = "api --hostname github.com --method GET" ] || exit 4
-        case "$6|$7|$8" in
-          "repos/\(repo)|-H|Accept: application/vnd.github+json") exec /bin/cat "$here/repository.json";;
-          "repos/\(repo)/releases/latest|-H|Accept: application/vnd.github+json")
-            : > "$here/release-requested"
-            exec /bin/cat "$here/latest.json";;
-          "repos/\(repo)/releases/assets/101|-H|Accept: application/octet-stream")
-            : > "$here/manifest-requested"
-            exec /bin/cat "$here/manifest.json";;
-          "repos/\(repo)/releases/assets/102|-H|Accept: application/octet-stream")
-            : > "$here/archive-requested"
-            exec /bin/cat "$here/archive.zip";;
-          *) exit 5;;
-        esac
-        """
-        try Data(script.utf8).write(to:tool)
-        try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:tool.path)
-        return tool
+        let client = PublicGitHub()
+        FixtureGitHub.directory.withLock { $0 = root }
+        client.fixture = FixtureGitHub.self
+        return client
     }
 
     private static func download(_ root: URL,item: SignedRelease,metadata: Data,zip: URL,key: Data) throws {
-        let mock = try mockGitHub(root,item:item,metadata:metadata,zip:zip)
-        let client = PrivateGitHub(tool:mock)
-        var reply: String?
-        let ack = root.appendingPathComponent("ack")
-        try client.signIn { value in
-            reply = value
-            if value == "DEMO-1234" { try? Data().write(to:ack) }
+        let client = try mockGitHub(root,item:item,metadata:metadata,zip:zip)
+        defer { FixtureGitHub.directory.withLock { $0 = nil } }
+        let host = "release-assets.githubusercontent.com"
+        try expect(PublicGitHub.assetURL(URL(string:"https://"+host+"/file")!),"Rejected GitHub asset URL")
+        for name in ["http://"+host, "https://"+host+".example.org", "https://user@"+host,
+                     "https://"+host+":8080", "https://example.org"] {
+            try expect(!PublicGitHub.assetURL(URL(string:name)!),"Unexpected redirect accepted")
         }
-        try expect(reply == "DEMO-1234" && fm.fileExists(atPath:ack.path),"Split sign-in prompt was not received before the helper exited")
+        let status = root.appendingPathComponent("status")
+        for (number,expected) in [(404,GitHubIssue.unavailable),(429,.limited),(403,.limited),(503,.offline)] {
+            try Data(String(number).utf8).write(to:status)
+            do { _ = try client.latest(); throw Failure("Accepted HTTP error") }
+            catch let issue as GitHubIssue { try expect(issue == expected,"Incorrect HTTP error") }
+        }
+        try fm.removeItem(at:status)
         let prior = root.appendingPathComponent("prior/Tape Shelf.app",isDirectory:true)
         try mockApp(prior,build:item.build-1,version:"0.1",minimum:item.minimum,key:key)
         let updater = try UpdateInstall(app:prior)
         let fetchedRelease = root.appendingPathComponent("release-requested")
         for (name,node,privateRepo) in [
-            ("Cederman/TapeShelf","R_replaced",true),
-            ("other/TapeShelf","R_kgDOWhMXjw",true),
-            ("Cederman/TapeShelf","R_kgDOWhMXjw",false),
-            ("Cederman/TapeShelf",nil,true)
+            ("Cederman/TapeShelf","R_replaced",false),
+            ("other/TapeShelf","R_kgDOWhMXjw",false),
+            ("Cederman/TapeShelf","R_kgDOWhMXjw",true),
+            ("Cederman/TapeShelf",nil,false)
         ] {
             try repository(root,name:name,node:node,isPrivate:privateRepo)
             try expectAccessDenied { _ = try client.latest() }
@@ -311,7 +344,7 @@ enum UpdateTests {
         }
         let fetchedArchive = root.appendingPathComponent("archive-requested")
         try expect(offer.metadata == metadata && offer.item.build == item.build && offer.asset.id == 102,
-                   "GitHub helper changed the selected manifest or asset")
+                   "GitHub response changed the selected manifest or asset")
         try expect(!fm.fileExists(atPath:fetchedArchive.path),"Checking for updates downloaded the archive")
         try reject("Production download accepted an app outside Applications") {
             _ = try updater.download(offer,client) { _ in }
@@ -343,12 +376,21 @@ enum UpdateTests {
         bad[0] ^= 1
         try bad.write(to:downloaded)
         try reject("Same-size corrupt archive passed the signed hash check") { try offer.item.checkArchive(downloaded) }
+        try Data().write(to:root.appendingPathComponent("stall"))
+        let cancelled = DispatchSemaphore(value:0)
+        DispatchQueue.global(qos:.utility).async {
+            do { _ = try client.latest() }
+            catch GitHubIssue.cancelled { cancelled.signal() }
+            catch {}
+        }
+        try expect(FixtureGitHub.stalled.wait(timeout:.now()+5) == .success,"Fixture did not receive request")
         client.cancel()
+        try expect(cancelled.wait(timeout:.now()+5) == .success,"Cancellation did not interrupt the request")
         do {
             _ = try client.latest()
             throw Failure("Cancelled client executed a request")
         } catch GitHubIssue.cancelled {}
-        print("PASS offline sign-in, private repository and node ID checks, download limits and cancellation")
+        print("PASS anonymous GitHub requests, public repository identity, redirects, HTTP errors, size limits and cancellation")
     }
 
     private static func stage(_ item: SignedRelease,metadata: Data,_ fill: (URL) throws -> Void) throws -> UpdateInstall.Pending {
@@ -416,7 +458,7 @@ enum UpdateTests {
 
     private static func verifyRelease(_ app: URL,root: URL) throws {
         let current = try UpdateInstall(app:app)
-        let client = PrivateGitHub(tool:current.helper)
+        let client = PublicGitHub()
         let latest = try client.latest()
         let metadata = try client.metadata(latest)
         let os = ProcessInfo.processInfo.operatingSystemVersion

@@ -10,7 +10,8 @@
 
 - Use synthetic media and a temporary catalog. Keep recordings, screenshots, logs, local paths and credentials out of commits. Never assume a cassette's identity, position or remaining content.
 - Never quit or restart Tape Shelf during an active or paused take, verification, recovery or export. Avoid starting a second USB client. Use a disposable fixture to test interruption, quit or recovery.
-- Leave version changes, publishing, live installations and repository access to explicitly requested release or administration tasks.
+- Leave version changes, publishing, live installations and repository access to explicitly requested release or administration tasks. [Prepare a candidate](RELEASING.md#prepare-a-candidate) with `make prepare-release`. Only `make release` publishes. Never change visibility as part of a build.
+- Keep private archives, old tags, credentials and the separate website out of release pushes. Include matching source, licenses and notices for shipped dependencies.
 
 ## Hand off the work
 

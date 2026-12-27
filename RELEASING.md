@@ -1,55 +1,63 @@
-# Private releases
+# Releasing Tape Shelf
 
-[Install a release](README.md#install-on-a-mac) · [Manage access](https://github.com/Cederman/TapeShelf/settings/access) · [Published versions](https://github.com/Cederman/TapeShelf/releases)
+[Install a release](README.md#install-on-a-mac) · [Component notices](Packaging/Notices.md) · [Published versions](https://github.com/Cederman/TapeShelf/releases)
 
-## On the publisher’s Mac
+## Choose the right build
 
-Build releases on the Apple silicon Mac that holds the release key. You’ll need macOS 26, the Xcode command line tools, Python 3.11 or later, GitHub CLI and libusb 1.0.30. With Homebrew installed, run the commands below. Skip the login if you’re already signed in as Cederman.
+| Command | Result |
+| --- | --- |
+| `make personal-app` | A local build for development. Read `.build/prepared-path` for its location. No publisher key or GitHub account is needed. |
+| `make prepare-release` | A signed candidate in `.build/candidates/v<version>-<commit>/`. It stays on this Mac. The command creates no tag, draft or push. |
+| `make release` | A fresh build, a push of the reviewed commit to `main`, then a GitHub draft, upload checks and publication. Requires the public repository and its owner. |
+
+None of these commands installs an app, changes repository visibility or opens a capture device. Never replace a running installation. Wait until recording, verification, recovery and exports have finished before quitting or installing.
+
+## Prepare a candidate
+
+Use an Apple silicon Mac running macOS 26 or later with the Xcode command line tools, Python 3.11 or later and libusb for the [test suite](CONTRIBUTING.md#build-on-a-mac). Release builds also need the existing Ed25519 publisher key. Only the publisher needs GitHub CLI to publish. Keep the private key and its encrypted backup outside the checkout. The app carries the [public verification key](Diagnostics/Info.plist). Losing the private key without a backup would require a separately trusted reinstall.
+
+1. For a new version, run `make version VERSION=1.1`, substituting the next version. The build number must always increase, including a release that reverts a change. The public series starts at 1.0, build 35.
+2. Update [the release notes](RELEASE-NOTES.md) and their tagged installer, installation and source links. Keep the README download on `releases/latest/download/TapeShelf.dmg`.
+3. Review the code, build scripts and dependency changes. Check the [license](LICENSE), [name and logo policy](BRANDING.md), [artwork](Artwork/README.md) and [notices](Packaging/Notices.md). Preserve upstream notices and the matching sources for every shipped binary.
+4. Run `make test test-publisher test-updates test-install test-quit` and the [checks for the changed areas](CONTRIBUTING.md#choose-a-check-that-can-fail). Use `make test-release-media` to test the packaged encoders with generated video. Use a disposable catalog for any restart or recovery test.
+5. Review the full staged diff, run `git diff --cached --check` and commit on `main`. Confirm `git status --short` is empty. Check both origin URLs against `https://github.com/Cederman/TapeShelf.git`.
+6. Run `make prepare-release`. Keep the candidate private until release approval. A second preparation of the same commit refuses to overwrite the previous candidate.
+
+The publisher rebuilds the helpers from verified sources and checks the app signature, embedded tools and minimum macOS. It extracts the ZIP and compares the files with the staged bundle. It mounts the disk image without opening Finder and checks the app, Applications link, artwork and layout. The update rehearsal verifies the signed candidate and tests a corrupt download, replacement and rollback on a temporary app.
+
+For a separate check, run the following from the checkout, substituting the version if necessary.
 
 ```sh
-brew install gh libusb python
-gh auth login --hostname github.com --web
-make personal-app
+commit=$(git rev-parse HEAD)
+candidate=".build/candidates/v1.0-$commit"
+(cd "$candidate" && shasum -a 256 -c SHA256SUMS.txt)
+.build/update-tests --verify-candidate "$candidate" "$commit"
 ```
 
-The build checks the downloads for FFmpeg, FFprobe and GitHub CLI, then bundles them with the USB library. It verifies macOS compatibility and code signatures without opening a capture device. The path to the finished app is in `.build/prepared-path`. To use that copy locally, quit Tape Shelf and run `make install-personal`.
+Extract the source download into a new directory and run `make personal-app` there. It should build using only the supplied dependency archives and local tools. Compare the app version and helper configuration. A build from a source download carries a local build label and no repository history.
 
-The disk image builder downloads two Python packages, `ds_store` and `mac_alias`. It checks both against pinned SHA-256 digests and keeps them in the build cache. Neither package ships in Tape Shelf.
+## Before the first public release
 
-### Compare a local build with GitHub
+- Review Git history, commit identities, branches, issues, pull requests, uploaded files, logs and any automation that would become public. Remove private media and credentials from the proposed publication. Review repository access separately.
+- Keep prior private releases, sources and Git refs in a verified private archive. Retain the ability to supply corresponding source to earlier recipients. Never push archived tags or private branches. Removing a tag leaves its commits in history.
+- Review distribution rights, any codec patent questions in the intended markets and the app’s name and logo. The current build is ad hoc signed. It has no Developer ID signature or Apple notarization. Describe that clearly and test a downloaded copy on a separate Mac before broad distribution.
+- Arrange a one-time disk image install for anyone using a private 0.x build. Those builds expect a private repository. From 1.0 onward the app checks public releases anonymously.
+- Obtain separate approval for repository visibility and publication. The 1.0 publisher expects an empty release and tag list. Keep the website in its own repository.
 
-Choose **Tape Shelf → Check for Updates…**. The app compares the installed build with the signed release on GitHub. A higher local build number shows **Local build ahead**. When the numbers match, the same badge appears for local changes on the release commit or for a later commit that includes it.
+## Publish and verify
 
-`make personal-app` records the source commit, whether the app files have local changes and up to 128 recent ancestors. A source archive without Git history can only report the build number. If the app can’t establish which commit came first, it won’t claim to be ahead. Published apps carry only the reviewed commit and a release flag. The app never sends local history to GitHub.
-
-## Publish the next version
-
-1. Choose a version higher than the current one and run `make version VERSION=0.23`, replacing `0.23` with your version. The command also increments the build number.
-2. Update [the release notes](RELEASE-NOTES.md), including the version in the download and installation links. Test the changes on synthetic input or a disposable tape. Run `make test-quit` for changes to installation or quitting. It exercises the real update sheet with a temporary archive.
-3. Review the diff, including the build and publishing scripts. Keep recordings, local validation files and keys out of the commit. Commit the changes on `main` and check that `git status --short` prints nothing.
-4. Run `make release`. It checks the private repository and your key, runs the installer and update tests, then builds and signs the release. It mounts the disk image to check the app, the Applications link and the Finder layout. It then pushes the reviewed commit, uploads a draft and checks all five files against local SHA-256 checksums before publishing.
-5. Open [the latest release](https://github.com/Cederman/TapeShelf/releases/latest) and download `TapeShelf.dmg`. Check both labels in Finder, then eject the disk. Use **Tape Shelf → Check for Updates…** on an earlier installation to check the signed upgrade.
-
-Share the DMG checksum printed by `make release` with first-time users through a separate channel. GitHub collaborators have write access. After installation, Tape Shelf verifies the signed release details against the public key in the app, then checks the exact ZIP before replacing anything.
-
-If publication stops at the draft stage, inspect the draft on GitHub and resolve the problem before retrying. The command refuses to overwrite an existing version. Never publish an unverified draft by hand.
-
-### What gets uploaded
+After publication is approved, sign in to GitHub CLI as the owner of `Cederman/TapeShelf`. Verify the repository is public, the checkout is clean and the reviewed commit is still current. Run `make release` once. It rebuilds and tests, then checks the remote commit, draft and five asset digests before promoting the draft. The publication build can have different hashes from a rehearsal. Use the hashes from the published build.
 
 | File | Purpose |
 | --- | --- |
-| `TapeShelf.dmg` | The only file you need for a first install. Drag Tape Shelf onto Applications. |
-| `TapeShelf-macOS-arm64.zip` | Tape Shelf downloads this copy for in-app updates. |
-| `TapeShelf-update.json` | Signed version, build, minimum macOS, commit, file size and ZIP checksum. |
-| `TapeShelf-sources.tar.gz` | The reviewed source tree with matching FFmpeg and libusb source archives. |
-| `SHA256SUMS.txt` | Checksums for the other four files. |
+| `TapeShelf.dmg` | First installation or a manual upgrade. |
+| `TapeShelf-macOS-arm64.zip` | In-app updates. |
+| `TapeShelf-update.json` | Signed version, build, minimum macOS, commit, ZIP size and SHA-256. |
+| `TapeShelf-sources.tar.gz` | The reviewed tree, build scripts and matching FFmpeg, x264, libusb and pkgconf source archives. |
+| `SHA256SUMS.txt` | SHA-256 checksums for the other four files. |
 
-## Keep the key safe
+If publication stops, inspect the remote commit, tag, draft and assets before retrying. Never promote an unverified draft, overwrite a published file or reuse a tag.
 
-The private Ed25519 key is in `~/Library/Application Support/Tape Shelf Publisher/release-ed25519.key` on the publishing Mac. Keep an encrypted backup separate from the repository. No other Mac needs it to install an update. The public verification key is in [Info.plist](Diagnostics/Info.plist).
+Confirm the latest release points to the reviewed commit. Download all five assets without signing in. Check their SHA-256 values against the publisher’s results, inspect the DMG in Finder on a test Mac and verify the source download. Share the installer checksum through a separate trusted channel.
 
-If the key is lost, restore it from that backup. Creating a replacement key would require a separately trusted reinstall. Don't reuse a version number, force a tag or overwrite a published archive. Ship a higher build to roll back a change.
-
-## Scope
-
-This is a private, ad hoc signed build. Apple has not notarized it. See [component notices and sources](Packaging/Notices.md). Both the publisher and the updater check that `Cederman/TapeShelf` is private. Before making the repository public, ship an update that supports public downloads without signing in. Test the transition on an installed copy and review licenses, distribution signing and notarization.
+Run `.build/update-tests --verify-release "$(cat .build/release-path)"` from the publishing checkout to rehearse an anonymous update on a disposable older app. Check a real upgrade and restart separately on an idle test Mac. A push alone doesn’t trigger an update.

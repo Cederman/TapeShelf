@@ -13,7 +13,7 @@ cp .build/VHS.icns Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png "$c
 cp Artwork/crt_warmup_bloom.wav Artwork/crt_collapse_short.wav "$contents/Resources/"
 cp "$LIBUSB/COPYING" "$contents/Resources/Notices/libusb.txt"
 cp Vendor/libevc/LICENSE "$contents/Resources/Notices/libevc.txt"
-cp Vendor/libevc/UPSTREAM.md "$contents/Resources/Notices/"
+cp LICENSE BRANDING.md Vendor/libevc/UPSTREAM.md "$contents/Resources/Notices/"
 cp .build/evc-preview "$tool"
 cp "$LIBUSB/lib/libusb-1.0.0.dylib" "$library"
 chmod u+w "$library"
