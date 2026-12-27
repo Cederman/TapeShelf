@@ -203,6 +203,10 @@ final class Screen: ObservableObject, @unchecked Sendable {
     @MainActor private(set) var sessionID: UInt64 = 0
     let writerLock = NSLock()
     var writer: CaptureWriter?
+    var movieWriter: CameraMovie?
+    @Published var movie: CameraMovieStatus?
+    @Published var confirmMovieStop = false
+    @MainActor var savingMovie: Bool { movie?.busy == true }
     // Ordered with resume admission even before the main queue processes
     // the disconnect. Never hold this lock over a volume or driver call.
     private var transportEnded = false
@@ -297,6 +301,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
     @Published private(set) var camera: CameraPreview?
     private let recordingEnabled: Bool
     @MainActor var allowsNewRecordings: Bool { recordingEnabled && camera == nil }
+    @MainActor var allowsMovies: Bool { recordingEnabled && camera != nil }
     init(monitorAudio: MonitorAudio? = nil, monitorDefaults: UserDefaults? = nil,
          allowsNewRecordings: Bool = true, inputs: Inputs = .elgato) {
         switch inputs {
@@ -327,6 +332,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
         interruption = nil
         reconnectHint = nil
         probe = .idle
+        movie = nil
         camera = enabled ? devices : nil
     }
     private(set) var listeningSpeed: Double?
@@ -417,6 +423,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
             guard !transportEnded, changeLock.withLock({ pictureEpoch == id }) else { return false }
             transportEnded = true
             changeLock.withLock { pictureEpoch &+= 1 }
+            movieWriter?.stop(.disconnected)
             if lost { writer?.suspend() }
             return true
         }
@@ -981,6 +988,11 @@ struct MonitorView: View {
     func request(_ library: ShelfModel,inputActive: Bool,close: @escaping () -> Void) -> NSApplication.TerminateReply {
         if closing { return .terminateLater }
         let screen = library.screen
+        if screen.savingMovie {
+            library.live()
+            screen.confirmMovieStop = true
+            return .terminateCancel
+        }
         if screen.hasCapture {
             library.live()
             screen.requestQuit()
@@ -1083,7 +1095,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 defer { try? FileManager.default.removeItem(at:shelf.root) }
                 let owner = Preview(shelf:shelf)
                 guard owner.input.selected == nil, !owner.input.working, owner.prototype,
-                      !owner.screen.allowsNewRecordings, !owner.library.canPlanRecording,
+                      !owner.screen.allowsNewRecordings, !owner.screen.allowsMovies, !owner.library.canPlanRecording,
                       owner.library.movies == shelf.media, owner.screen.destination == shelf.media else {
                     throw ArchiveError("Preview isolation check failed.")
                 }
@@ -1367,7 +1379,10 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if screen.fullScreen { togglePicture() }
-        else if screen.hasCapture {
+        else if screen.savingMovie {
+            showViewfinder()
+            screen.confirmMovieStop = true
+        } else if screen.hasCapture {
             showViewfinder()
             screen.requestStop()
         } else if screen.mayQuit(), library.reviewDraft.desk.saveName(library) {

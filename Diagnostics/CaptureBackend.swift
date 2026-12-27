@@ -105,6 +105,7 @@ final class CaptureOutput: @unchecked Sendable {
     let screen: Screen
     private let ended: @MainActor (CaptureEnd) -> Void
     private var format: DeliveredFormat?
+    var movieFormat = CameraMovie.Format()
 
     @MainActor init(_ screen: Screen, request: CaptureRequest, ended: @escaping @MainActor (CaptureEnd) -> Void) {
         self.id = screen.sessionID
@@ -264,6 +265,13 @@ struct ElgatoBackend: CaptureBackend {
     private var reopenSource = false
     var working: Bool { active != nil }
     var previewBundle: Bool { screen.previewBundle }
+    var movie: CameraMovieStatus? { screen.movie }
+    var cameraOutput: CaptureOutput? {
+        guard !closing, let active, active.end == nil, active.connection != nil,
+              active.output.request.video.backend == .avFoundation,
+              active.output.request == screen.camera?.request else { return nil }
+        return active.output
+    }
 
     convenience init(screen: Screen) {
         self.init(screen:screen,backend:ElgatoBackend())
@@ -343,6 +351,7 @@ struct ElgatoBackend: CaptureBackend {
             if let active { screen.endInput(active.output.id,lost:false) }
             screen.showCamera(true)
         }
+        screen.movie = nil
         camera.choose(video:video,audio:audio)
     }
 

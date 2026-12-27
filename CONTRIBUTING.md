@@ -36,7 +36,7 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | --- | --- | --- |
 | Signal or timing | `make test` | Include the input pattern and expected timing. |
 | Live sound or input changes | `make test-interface` | Check first audio, mute, output failure and reconnect. Verify audible output separately. |
-| Video source menu, audio pairing and AVFoundation preview | `make test-camera capture-prototype` | Use a logged-in Mac. Check the [synthetic input and staged app](DEVELOPMENT.md#try-a-macos-video-input) separately. |
+| Video source menu, audio pairing and QuickTime recording | `make test-camera test-quit capture-prototype` | Use a logged-in Mac with at least 3 GB free. Check [generated movie readback and the separate preview app](DEVELOPMENT.md#try-a-macos-video-input). |
 | Capture session timestamps | `make test-source` | Check [field order, stereo, gaps, recovery and lossless export](DEVELOPMENT.md#check-a-source-clock). Run `make test-source-soak` on a local disk with over 25 GB free for the two-hour check. |
 | Layout or motion | `make test-interface test-motion` | Compare the affected screen at regular and large text sizes. Check keyboard focus and Reduce Motion where relevant. |
 | Capture or reconnection | `make test-recorder test-reconnect test-capture-navigation` | Compare frame and audio counts. Check the log and what happens after a dropout. |

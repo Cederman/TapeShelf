@@ -95,6 +95,7 @@ extension Screen {
         (!hasCapture || capture?.recorded?.priority.available != false)
     }
     var recordingBlocker: String? {
+        if allowsMovies { return "Use Record in Viewfinder to save a QuickTime movie." }
         if !allowsNewRecordings { return "This input supports preview only. Recording is unavailable." }
         if hasCapture || activeWriter != nil { return "Finish the current recording first." }
         if backgroundWork != nil || exportJob != nil { return "Wait for file work to finish." }
@@ -127,6 +128,7 @@ extension Screen {
                        captureDevice:hardware?.name,usbID:hardware?.usbID,usbRevision:hardware?.revisionLabel)
     }
     func mayQuit() -> Bool {
+        if savingMovie { confirmMovieStop = true; return false }
         if stills.busy {
             notice = "Finish saving the still before quitting."
             return false

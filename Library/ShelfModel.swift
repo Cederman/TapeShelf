@@ -143,7 +143,8 @@ import Combine
             }
             return success ? nil : self.notice ?? "Couldn’t save the tape label."
         }
-        screen.$capture.map { $0?.done == false }.removeDuplicates()
+        screen.$capture.combineLatest(screen.$movie)
+            .map { $0?.done == false || $1?.busy == true }.removeDuplicates()
             .sink { [weak self] value in
                 self?.transferring = value
                 self?.player.captureChanged(value)

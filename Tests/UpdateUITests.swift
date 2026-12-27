@@ -56,6 +56,12 @@ extension InterfaceTests {
             precondition(!TapeUpdates.canUpdate(studio))
         }
         screen.capture = nil
+        for phase in [CameraMovieStatus.Phase.preparing,.recording,.finishing] {
+            screen.movie = CameraMovieStatus(phase:phase)
+            precondition(!TapeUpdates.canUpdate(studio) && shelf.transferring)
+        }
+        screen.movie = nil
+        precondition(TapeUpdates.canUpdate(studio) && !shelf.transferring)
         screen.setAirExternal(true)
         precondition(!TapeUpdates.canUpdate(studio))
         screen.setAirExternal(false)

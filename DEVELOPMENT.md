@@ -63,6 +63,16 @@ Viewfinder starts [discovery](Diagnostics/CaptureDevices.swift) alongside the El
 
 In the standard app, open **Video source** or click the Elgato name. Select a camera, then open **Video → Elgato Video Capture** to return. The [synthetic test](Tests/CameraTests.swift) delays the first open and release, checks that the two drivers never overlap, simulates a failed release and copies an input report to a private pasteboard.
 
+The standard app also offers [experimental QuickTime recording](HARDWARE.md#record-a-test-movie). Only the selected inputs feed the [movie writer](Diagnostics/CameraMovie.swift). It receives the original sample buffers before RGB preview rendering. Video passes through to a local MOV. PCM is interleaved at the delivered rate and precision. A selected audio input needs live meters and a session clock. Choose **No audio selected** for a silent movie. There is no separate-device drift correction.
+
+The [admission check](Diagnostics/CameraRecording.swift) compares the generation and formats again after folder selection. The writer holds at most 48 buffers and 96 MB awaiting append. A format change, clock reset, missing input, queue overrun or low disk space ends the file. The app checks duration and reads each track before offering **Show in Finder**. These files stay outside the catalog and have no archive recovery journal.
+
+Run `make test-camera` in a logged-in session with at least 3 GB free. The [movie checks](Tests/CameraMovieTests.swift) write generated samples to a temporary directory, decode all pictures, verify timing and stereo levels and exercise Quit and input loss. For a matched comparison use
+
+```sh
+TAPESHELF_SNAPSHOTS=ui-camera-live,ui-movie-ready,ui-camera-live-small,ui-movie-ready-small,ui-movie-rolling-small,ui-movie-saved,ui-movie-problem make test-camera
+```
+
 To rehearse the preview without a device or a permission dialog, quit any older Interface Lab and run
 
 ```sh

@@ -2,6 +2,8 @@
 
 [Supported hardware and inputs](HARDWARE.md) · [Player setup](PLAYBACK.md) · [Review and edit](SMART-TRIM.md)
 
+These steps cover Elgato PAL recordings in Archive. For another camera or adapter, use **Video source** in the same Viewfinder and [record a short QuickTime test movie](HARDWARE.md#record-a-test-movie).
+
 **Open Tape Shelf · Viewfinder**. The picture and sound can stay on between tapes. **Preview only** means nothing is being saved. **⌘H** hides Tape Shelf. Closing the idle window minimizes it. Click its Dock icon or use **Window → Show Viewfinder** (⌘1). **Window → Keep Tape Shelf in Front** keeps it above other windows. A Mac reboot or explicit Quit ends the app.
 
 ## Read the viewfinder

@@ -9,7 +9,8 @@ Tape Shelf records PAL through **Elgato Video Capture V2**. Viewfinder also [lis
 | Picture | Yellow composite, PAL 625/50. Tested with the Panasonic NV-M5 and VW-AM5E adapter, and the Canon UC200. The S-Video socket can be selected in the app. A real S-Video transfer is still to be checked. |
 | Sound | The white input carries left or mono. Leave red disconnected for a mono source. Both incoming channels are preserved. Listening in mono sends the white input to both ears. True stereo separation remains to be verified with a two-channel source. |
 | Cassette and player | A matching player is essential. The Panasonic takes full-size PAL VHS and plays SP. The Canon is an 8 mm machine. A Hitachi menu reached the Mac through SCART, but that alone does not establish tape playback. |
-| Outside the current recording support | USB webcams, other USB capture products, HDMI, direct DV/FireWire, NTSC and SECAM. A player with a compatible PAL analogue output can be tried independently of its tape format. This would be an analogue transfer. |
+| Other macOS video inputs | Experimental preview, meters and QuickTime test movies for compatible AVFoundation inputs. Try a short test pattern before relying on any device. |
+| Outside the current archival support | USB webcams, other USB capture products, HDMI, direct DV/FireWire, NTSC and SECAM. A player with a compatible PAL analogue output can be tried independently of its tape format. This would be an analogue transfer. |
 
 ## Capture checks by connector
 
@@ -21,7 +22,7 @@ The December 27, 2026 check used one Elgato Video Capture V2 (`0fd9:0037`, revis
 | S-Video through libevc | PAL socket selected, idle output | The driver opened this socket and switched back to Composite. A picture and sound from an S-Video source still need a check. |
 | Same adapter through AVFoundation | No video or audio endpoint | Use the standard app for this model. |
 
-The [fractional-rate tests](DEVELOPMENT.md#check-a-source-clock) use generated pictures and sound. AVFoundation inputs remain preview only.
+The [fractional-rate tests](DEVELOPMENT.md#check-a-source-clock) use generated pictures and sound. Only Elgato PAL has an archival recording path in the app.
 
 ## Check the connection
 
@@ -56,11 +57,19 @@ A disconnected source keeps its name in Viewfinder. Plugging it back in can reop
 
 The tested Elgato Video Capture V2 uses vendor-specific USB interfaces. On macOS 26.6 it did not appear as an AVFoundation video or audio input. Use the standard app for that adapter.
 
-**Preview only** means you can check the picture, audio meters and delivered format. Recording, live stills and live AirPlay are off. A working stream can show the adapter’s own idle picture. Check for recognizable motion before drawing conclusions about the source.
-
 The preview can display common RGB and YUV image buffers and individual JPEG frames. The meters read the first two channels of supported uncompressed audio. **Details** shows the actual dimensions, cadence, field information and audio format. A device can supply progressive frames even when its analogue input is interlaced. Missing field order or colour information stays unknown.
 
-To share results, choose **Details → Copy Report**. If the device never appeared, choose **Copy Input Report** from the video source menu. Paste the text into [issue #5](https://github.com/Cederman/TapeShelf/issues/5) and add the adapter model, revision, connector and what happened. Check the text before posting. The app leaves out names, device IDs, paths and media.
+### Record a test movie
+
+1. Use the standard **Tape Shelf** app. Pick a disposable test source with clear motion and a sound cue. Check the selected picture and meters. A connected adapter may be sending its own idle screen. If you want silent video, choose **Audio → No audio selected**.
+2. Press **Record…** (⌘R). Choose a local folder and click **Record**. Start with five seconds. Video can be uncompressed. For example, 1920 × 1080 BGRA at 30 fps takes about 250 MB per second. Keep an eye on free space.
+3. Press **Stop** and wait for **Movie saved**. Click the folder icon, then open the movie in QuickTime Player. Other players may have trouble with the native video format. Check the picture, sound, channel order and sync. The app checks that the requested tracks are readable. The movie stays outside Archive. Plan, Pause, Resume, live stills and live AirPlay are unavailable for this source.
+4. If the input disappears, changes format or stops sending data, Tape Shelf ends the movie. Keep any partial file and check it. Reconnecting can restore the preview. Press **Record…** again for a new file.
+5. Before pressing **Done**, choose **Details → Copy Report**. If the device never appeared, choose **Copy Input Report** from the video source menu. Review the text and paste it into [issue #5](https://github.com/Cederman/TapeShelf/issues/5). Add your Mac model, adapter model and revision, connector, expected signal and what you saw and heard. The app leaves out device names, IDs, paths and media. It sends nothing automatically.
+
+The report includes the first audio timestamp relative to the first picture. A positive value means the first audio sample starts later. Use a visible and audible cue to check sync and repeat it near the end to check for drift.
+
+The optional developer app **Tape Shelf Preview** and Interface Lab remain read-only for live inputs.
 
 No AVFoundation mode has passed an archival recording test. To evaluate one, use a known test pattern with different markers on alternate lines, separate left and right cues and an audio and video sync point. Check an external UVC source first, then an analogue USB adapter. Record the Mac and OS, model, revision, connector, delivered layout, cadence, sound, timestamps and drops. Omit endpoint IDs, serial numbers, paths and media. Release the device before testing a disposable PAL take in the standard app.
 

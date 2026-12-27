@@ -85,7 +85,8 @@ private extension DeliveredFormat.Ratio {
         case .waiting: return heading + ". " + detail
         case .live:
             let audioWarning = [.denied,.missing,.unsupported,.failed].contains(sound)
-            return "Receiving video. Preview only." + (audioWarning ? " "+soundStatus+"." : "")
+            let message = previewOnly ? "Receiving video. Preview only." : "Receiving video."
+            return message + (audioWarning ? " "+soundStatus+"." : "")
         default: return nil
         }
     }
@@ -107,15 +108,20 @@ struct CameraGlance: View {
     let state: StudioState
     let compact: Bool
     @Environment(\.readingStyle) private var style
+    private var status: String {
+        if let movie = state.screen.movie { return movie.title }
+        return state.screen.allowsMovies ? "Video source" : "Preview only"
+    }
     var body: some View {
         Button { state.select(.live) } label: {
             VStack(alignment:.leading,spacing:4) {
-                Label("Preview only",systemImage:"viewfinder").font(style.label.bold()).foregroundStyle(Enamel.mint)
+                Label(status,systemImage:state.screen.savingMovie ? "record.circle" : "viewfinder")
+                    .font(style.label.bold()).foregroundStyle(state.screen.savingMovie ? Enamel.gold : Enamel.mint)
                 Text(camera.heading).font(style.note).foregroundStyle(Enamel.type)
                 if !compact, let name = camera.video?.name { Text(name).font(style.note).foregroundStyle(Enamel.muted) }
             }.lineLimit(compact ? 1 : 2).padding(compact ? 0 : 9).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("Show Viewfinder")
-            .accessibilityValue("Preview only. "+camera.heading)
+            .accessibilityValue(status+". "+camera.heading)
     }
 }
 
@@ -204,7 +210,14 @@ struct CameraViewfinder: View {
             HStack(spacing:5) {
                 VStack(alignment:.leading,spacing:2) {
                     Text(name).font(style.note.weight(.medium)).foregroundStyle(Enamel.muted)
-                    Text(title).font(style.label.bold()).lineLimit(1).truncationMode(.middle)
+                    if selection == nil {
+                        ViewThatFits(in:.horizontal) {
+                            Text(title).fixedSize()
+                            Text(video ? "Choose" : "No audio")
+                        }.font(style.label.bold()).lineLimit(1)
+                    } else {
+                        Text(title).font(style.label.bold()).lineLimit(1).truncationMode(.middle)
+                    }
                 }.frame(maxWidth:.infinity,alignment:.leading)
                 Image(systemName:"chevron.down").font(style.note.bold()).accessibilityHidden(true)
             }.padding(.horizontal,11).frame(width:width,height:style.large ? 51 : 46)
@@ -297,7 +310,8 @@ struct CameraViewfinder: View {
                 } else if camera.sound == .unsupported, let audio = camera.reading.format.audio {
                     Text(audio.summary).font(style.note)
                 } else if camera.video != nil && camera.sound == .none {
-                    Text("Choose an input for meters.").font(style.note).foregroundStyle(Enamel.muted)
+                    Text(screen.allowsMovies ? "Choose an input to include sound." : "Choose an input for meters.")
+                        .font(style.note).foregroundStyle(Enamel.muted)
                 }
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
@@ -324,7 +338,9 @@ struct CameraViewfinder: View {
                 }.frame(minHeight:style.large ? 62 : 54).layoutPriority(1)
                 Divider()
                 HStack(spacing:12) {
-                    CapturePanel(screen:screen)
+                    if screen.allowsMovies {
+                        CameraMovieControls(screen:screen,camera:camera)
+                    } else { CapturePanel(screen:screen) }
                     Spacer(minLength:0)
                     Button(action:commands { details = true }) {
                         Label("Details…",systemImage:"slider.horizontal.3")
@@ -392,7 +408,7 @@ struct CameraDetails: View {
                     line("Reported rate",r.format.video?.cadence?.fps)
                     line("Last PTS delta",time(r.video.delta) + (DeliveredFormat.Ratio.rate(r.video.delta).map { " · "+$0.fps } ?? ""))
                     line("PTS · duration",timing(r.video))
-                    line("Received","\(r.video.samples) video buffers · \(r.video.gaps) timestamp gaps")
+                    line("Received",Spoken.count(r.video.samples,"video buffer")+" · "+Spoken.count(r.video.gaps,"timestamp gap"))
                     line("Dropped","\(r.lateDrops) late · \(r.otherDrops) other AVFoundation · \(r.queueDrops) preview queue")
                     Divider()
                     Text("Delivered audio").font(style.title).tapeHeading()
@@ -401,7 +417,7 @@ struct CameraDetails: View {
                         line("Encoding",audio.encoding)
                         line("Channels",audio.layout)
                         line("PTS · duration",timing(r.audio))
-                        line("Received","\(r.audio.samples) audio buffers · \(r.audio.gaps) timestamp gaps")
+                        line("Received",Spoken.count(r.audio.samples,"audio buffer")+" · "+Spoken.count(r.audio.gaps,"timestamp gap"))
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }

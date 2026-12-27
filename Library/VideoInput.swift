@@ -35,7 +35,7 @@ struct PALScan {
 
 @MainActor extension Screen {
     var inputSelectionLocked: Bool {
-        hasCapture || activeWriter != nil || archiveWindow || reviewAudio || unsafeRetry ||
+        hasCapture || savingMovie || activeWriter != nil || archiveWindow || reviewAudio || unsafeRetry ||
             backgroundWork != nil || exportJob != nil || libraryExport
     }
     var canChooseSource: Bool {

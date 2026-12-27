@@ -62,12 +62,13 @@ import SwiftUI
         }
     }
 
-    func simulate(_ key: Int, on camera: CameraPreview) {
+    func simulate(_ key: Int, on camera: CameraPreview, silent: Bool = false) {
         accessVideo = key == 4 ? .denied : .allowed
         sources = key == 5 ? [Self.other] : Self.devices
         changed?()
         if key == 5 { return }
         camera.selectVideo(Self.video)
+        if silent { camera.selectAudio(nil) }
         guard key == 7 || key == 8 else { return }
         var r = CameraReading()
         r.format.video = .init(width:400,height:300,pixelFormat:key == 8 ? "hvc1" : "BGRA",cadence:.init(25,1),
@@ -132,6 +133,7 @@ private extension DeliveredFormat.Audio {
         try previewOnly(shelf)
         try samples()
         try render(shelf)
+        try movies(shelf)
     }
 
     private static func pairing() {
@@ -360,6 +362,9 @@ private extension DeliveredFormat.Audio {
         precondition(camera.phase == .live && camera.frames.image != nil && camera.sound == .live)
         let model = shelf.library(for:screen)
         precondition(model.movies == shelf.media && screen.destination == shelf.media)
+        precondition(!screen.allowsMovies && screen.movieBlocker != nil)
+        precondition(!screen.recordMovie(in:shelf.media,generation:screen.sessionID,format:.init()))
+        precondition(screen.movieWriter == nil && screen.movie == nil)
         InterfaceLab.populate(model,root:shelf.media)
         // Even a stale PAL reading, a selected tape and plenty of space
         // cannot turn the preview into a recorder.
@@ -434,7 +439,7 @@ private extension DeliveredFormat.Audio {
         print("PASS isolated shelf, Archive handoffs, Record and Plan shortcuts, setup, Resume, writer admission, live TV and stills all gated.")
     }
 
-    private static func video(_ tick: Int64, type: OSType = kCVPixelFormatType_32BGRA, tagged: Bool = false) throws -> CMSampleBuffer {
+    static func video(_ tick: Int64, type: OSType = kCVPixelFormatType_32BGRA, tagged: Bool = false) throws -> CMSampleBuffer {
         var image: CVPixelBuffer?
         let width = 64, height = 48
         guard CVPixelBufferCreate(nil,width,height,type,nil,&image) == kCVReturnSuccess, let image,
@@ -468,7 +473,7 @@ private extension DeliveredFormat.Audio {
         return try CMSampleBuffer(imageBuffer:image,formatDescription:format,sampleTiming:timing)
     }
 
-    private static func audio(planar: Bool) throws -> CMSampleBuffer {
+    static func audio(planar: Bool, tick: Int64 = 0) throws -> CMSampleBuffer {
         let format = AVAudioFormat(commonFormat:planar ? .pcmFormatFloat32 : .pcmFormatInt16,
                                    sampleRate:44_100,channels:2,interleaved:!planar)!
         let pcm = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:441)!
@@ -482,14 +487,15 @@ private extension DeliveredFormat.Audio {
                 pcm.int16ChannelData![0][2*n+1] = 4096
             }
         }
-        let time = CMSampleTimingInfo(duration:CMTime(value:1,timescale:44_100),presentationTimeStamp:.zero,decodeTimeStamp:.invalid)
+        let time = CMSampleTimingInfo(duration:CMTime(value:1,timescale:44_100),
+            presentationTimeStamp:CMTime(value:tick*441,timescale:44_100),decodeTimeStamp:.invalid)
         let sample = try CMSampleBuffer(dataBuffer:nil,formatDescription:format.formatDescription,
                                         numSamples:441,sampleTimings:[time],sampleSizes:[])
         try sample.setDataBuffer(fromAudioBufferList:pcm.audioBufferList)
         return sample
     }
 
-    private static func jpeg() throws -> CMSampleBuffer {
+    static func jpeg(_ tick: Int64 = 0) throws -> CMSampleBuffer {
         let card = ConnectionTests.card
         let bitmap = NSBitmapImageRep(cgImage:card)
         guard let data = bitmap.representation(using:.jpeg,properties:[:]) else { throw ArchiveError("Missing compressed fixture.") }
@@ -499,7 +505,8 @@ private extension DeliveredFormat.Audio {
         }
         guard status == noErr else { throw ArchiveError("Couldn’t load the compressed fixture.") }
         let format = try CMVideoFormatDescription(videoCodecType:.jpeg,width:card.width,height:card.height)
-        let timing = CMSampleTimingInfo(duration:CMTime(value:1,timescale:25),presentationTimeStamp:.zero,decodeTimeStamp:.invalid)
+        let timing = CMSampleTimingInfo(duration:CMTime(value:1,timescale:25),
+            presentationTimeStamp:CMTime(value:tick,timescale:25),decodeTimeStamp:.invalid)
         return try CMSampleBuffer(dataBuffer:block,formatDescription:format,numSamples:1,sampleTimings:[timing],sampleSizes:[data.count])
     }
 
