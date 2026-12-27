@@ -57,8 +57,8 @@ struct RecordingChoice {
 extension Screen {
     // Called with borrowed buffers on the one USB thread. Never read an
     // @Published property or wait on disk work here.
-    func archive(video: Bool, time: UInt64, bytes: UnsafeRawPointer, length: Int, intact: Bool) {
-        let current = allowsNewRecordings ? writerLock.withLock { writer } : nil
+    func deliverPAL(video: Bool, arrivalEndNS time: UInt64, bytes: UnsafeRawPointer, length: Int,
+                    intact: Bool, writer current: CaptureWriter?) {
         let admitted = current?.admit(video:video,time:time,bytes:bytes,length:length,intact:intact)
         airFeed.send(video:video,time:time,bytes:bytes,length:length,intact:intact,admission:admitted ?? .idle)
     }
@@ -148,7 +148,7 @@ extension Screen {
         } else if pendingRestore == nil, snapshot != nil {
             pendingRestore = RestoreOptions(adjusted:decoder.active,levels:levels)
         }
-        activeWriter?.suspend()
+        endInput(sessionID,lost:true)
         resetBlankReading()
         resetEndWatch()
         gate = PlaybackGate()
@@ -254,18 +254,27 @@ extension Screen {
     }
 
     func startCapture(options: WriteOptions = WriteOptions(), immediate: Bool = false) {
-        guard (immediate ? canQuickRecord : canStart), activeWriter == nil,
+        guard allowsNewRecordings, (immediate ? canQuickRecord : canStart), activeWriter == nil,
               let root = immediate ? destination : plannedFolder else { return }
         if !immediate { applyStorage() }
         if captureTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { captureTitle = Self.dateTitle() }
-        if watchingReplay { replay.leave(stopTV:true) }
-        beforeRecording?()
         var options = options
         options.storageReserve = max(options.storageReserve,spaceToKeep)
+        if let nextTape { options.tapeID = nextTape }
+        let current = CaptureWriter(destination:root,profile:profile,title:captureTitle,options:options) { [weak self] value in
+            DispatchQueue.main.async { [weak self] in self?.progress(value) }
+        }
+        guard withInput(sessionID,{ _ in
+            guard writer == nil else { return false }
+            current.begin()
+            writer = current
+            return true
+        }) == true else { return }
+        if watchingReplay { replay.leave(stopTV:true) }
+        beforeRecording?()
         stopRequest = nil
         quitAfterCapture = false
         acknowledgeFinish()
-        if let nextTape { options.tapeID = nextTape }
         nextTape = nil
         archiveWindow = false
         notice = nil
@@ -280,15 +289,11 @@ extension Screen {
         lastCaptureUpdate = Date()
         activity = ProcessInfo.processInfo.beginActivity(options:Self.recordingActivity,
             reason:"Recording and verifying a tape on this Mac")
-        let current = CaptureWriter(destination:root,profile:profile,title:captureTitle,options:options) { [weak self] value in
-            DispatchQueue.main.async { [weak self] in self?.progress(value) }
-        }
-        writerLock.withLock { current.begin(); writer = current }
     }
 
     private func progress(_ value: CaptureProgress) {
         if (value.phase == .writing || value.phase == .armed) && (interruption != nil || snapshot == nil) {
-            activeWriter?.suspend()
+            withInput(sessionID) { $0?.suspend() }
         }
         lastCaptureUpdate = Date()
         let opened = capture?.folder == nil ? value.folder : nil
@@ -396,7 +401,7 @@ extension Screen {
             if endRemaining != nil { current.control("endCountdownReset"); endRemaining = nil; if !watch.alert { attention(false) } }
         case .start:
             guard current.armed, profile == originalProfile else { return }
-            current.trigger()
+            triggerWriter()
         case .countdown(let remaining):
             if endRemaining == nil { current.control("endCountdownStarted"); attention(true) }
             endRemaining = remaining
@@ -459,7 +464,7 @@ extension Screen {
     }
 
     func resumeCapture(automatic: Bool = false, confirmed: Bool = false) {
-        guard capture?.phase == .interrupted || (!automatic && capture?.phase == .paused),
+        guard allowsNewRecordings, capture?.phase == .interrupted || (!automatic && capture?.phase == .paused),
               !automatic || (choice.resumeOnPlayback && lastFrameAge == nil), readyForInput, stopRequest == nil,
               !unsafeRetry, storageHold == nil else { return }
         guard profile == originalProfile else {
@@ -877,7 +882,7 @@ struct CapturePanel: View {
             HStack {
                 Button("Disarm…",action:commands(screen.requestStop))
                 Spacer()
-                RecordKey(title:"Start Now") { screen.activeWriter?.trigger(manual:true) }
+                RecordKey(title:"Start Now") { screen.triggerWriter(manual:true) }
                     .disabled(!screen.readyForInput || screen.profile != screen.originalProfile || screen.storageHold != nil)
             }
         } else {

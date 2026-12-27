@@ -4,6 +4,7 @@ DRIVER := Vendor/libevc
 BUILD := .build
 ARCHIVE := $(sort $(wildcard Recorder/*.swift))
 PANEL := Diagnostics/CapturePanel.swift $(sort $(wildcard Library/*.swift))
+CAPTURE := Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/CaptureBackend.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
 .PHONY: test-updates test-publisher release version
@@ -46,7 +47,7 @@ $(BUILD)/live-sample.o: Diagnostics/Sample.c $(DRIVER)/evc.h
 	mkdir -p $(BUILD)
 	$(CC) -std=c11 -O2 -Wall -Wextra -DLIVE_SAMPLE -I$(DRIVER) -c $< -o $@
 
-$(BUILD)/evc-live: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift Diagnostics/LiveSample.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o $(BUILD)/live-sample.o Diagnostics/LiveSample.h
+$(BUILD)/evc-live: $(CAPTURE) Diagnostics/LiveSample.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o $(BUILD)/live-sample.o Diagnostics/LiveSample.h
 	swiftc -O -D PREVIEW -D PREVIEW_TEST -module-cache-path $(BUILD)/module-cache -import-objc-header Diagnostics/LiveSample.h \
 		$(filter-out %.h,$^) -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
@@ -74,7 +75,7 @@ $(BUILD)/evc-monitor: Diagnostics/Monitor.swift Diagnostics/Signal.swift $(BUILD
 	swiftc -O -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
-$(BUILD)/evc-preview: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift $(PANEL) $(ARCHIVE) $(UPDATES) $(BUILD)/evc.o
+$(BUILD)/evc-preview: $(CAPTURE) $(PANEL) $(ARCHIVE) $(UPDATES) $(BUILD)/evc.o
 	swiftc -j 4 -O -D PREVIEW -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
@@ -89,6 +90,8 @@ test-quit: $(BUILD)/interface-tests
 	$(BUILD)/interface-tests --test-quit idle
 	$(BUILD)/interface-tests --test-quit input-first
 	$(BUILD)/interface-tests --test-quit shelf-first
+	$(BUILD)/interface-tests --test-quit pending-open
+	$(BUILD)/interface-tests --test-quit pending-stop
 	$(BUILD)/interface-tests --test-quit recording
 	$(BUILD)/interface-tests --test-quit recording-retry
 	$(BUILD)/interface-tests --test-quit index-retry
@@ -110,9 +113,9 @@ interface-lab: $(BUILD)/interface-tests
 	cp Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png "$(BUILD)/Interface Lab.app/Contents/Resources/"
 	codesign --force --sign - "$(BUILD)/Interface Lab.app"
 
-INTERFACE_SRC := Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift Tests/InterfaceTests.swift Tests/InteractionTests.swift Tests/QuitTests.swift Tests/ReplayTests.swift Tests/Endurance.swift Tests/ConnectionTests.swift Tests/MotionProof.swift Tests/ScreenProof.swift Tests/EditorHandoffTests.swift Tests/ReviewDeskTests.swift Tests/InterfaceLab.swift Tests/FixtureShelf.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
+INTERFACE_SRC := $(CAPTURE) Tests/InterfaceTests.swift Tests/InteractionTests.swift Tests/QuitTests.swift Tests/ReplayTests.swift Tests/Endurance.swift Tests/ConnectionTests.swift Tests/CaptureBackendTests.swift Tests/MotionProof.swift Tests/ScreenProof.swift Tests/EditorHandoffTests.swift Tests/ReviewDeskTests.swift Tests/InterfaceLab.swift Tests/FixtureShelf.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 
-INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift
+INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift Tests/CaptureFixture.swift
 .PHONY: test-navigation test-responsiveness test-long-review
 test-long-review: $(BUILD)/navigation-tests
 	$(BUILD)/navigation-tests --navigation --long-review
@@ -132,7 +135,7 @@ $(BUILD)/interface-tests: $(INTERFACE_SRC)
 	swiftc -j 4 -D PREVIEW -D PREVIEW_TEST -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
-$(BUILD)/preview-tests: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift Diagnostics/PlaybackCheck.swift Tests/PreviewTests.swift Tests/ScreenProof.swift Tests/ArchiveTests.swift Tests/LogTests.swift Tests/JoinPreviewTests.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
+$(BUILD)/preview-tests: $(CAPTURE) Diagnostics/PlaybackCheck.swift Tests/PreviewTests.swift Tests/ScreenProof.swift Tests/ArchiveTests.swift Tests/LogTests.swift Tests/JoinPreviewTests.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 	swiftc -D PREVIEW -D PREVIEW_TEST -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 
@@ -237,7 +240,7 @@ test-airplay-player: $(BUILD)/air-tests
 	$(BUILD)/air-tests --loopback --jitter
 	$(BUILD)/air-tests --loopback --wide
 
-$(BUILD)/preview-stress: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift Tests/Endurance.swift Tests/PreviewStress.swift Tests/FixtureShelf.swift Tests/StressNavigation.swift Tests/StressReconnect.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
+$(BUILD)/preview-stress: $(CAPTURE) Tests/Endurance.swift Tests/PreviewStress.swift Tests/CaptureFixture.swift Tests/FixtureShelf.swift Tests/StressNavigation.swift Tests/StressReconnect.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 	swiftc -O -D PREVIEW -D PREVIEW_TEST -D PREVIEW_STRESS -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
 

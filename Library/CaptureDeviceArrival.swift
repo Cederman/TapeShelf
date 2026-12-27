@@ -17,6 +17,21 @@ final class CaptureDeviceArrival {
         return device
     }
 
+    // Enumerate without claiming an interface. libevc can only open by model.
+    static func elgatoCount() -> Int? {
+        var matches: io_iterator_t = 0
+        guard let query = match(),
+              IOServiceGetMatchingServices(kIOMainPortDefault,query,&matches) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(matches) }
+        var count = 0
+        while true {
+            let item = IOIteratorNext(matches)
+            guard item != 0 else { return count }
+            count += 1
+            IOObjectRelease(item)
+        }
+    }
+
     init?(onArrival: @escaping () -> Void) {
         guard let query = Self.match(), let port = IONotificationPortCreate(kIOMainPortDefault) else { return nil }
         self.port = port

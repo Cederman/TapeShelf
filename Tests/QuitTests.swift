@@ -11,6 +11,9 @@ import SwiftUI
     private lazy var model = ShelfModel(screen:Screen(),store:db,movies:root.appendingPathComponent("Movies"))
     private let gate = DispatchSemaphore(value:0)
     private let mode = CommandLine.arguments.last!
+    private var connectionTest: Bool { mode == "pending-open" || mode == "pending-stop" }
+    private let backend = CaptureFixture()
+    private lazy var input = CaptureCoordinator(screen:model.screen,backend:backend)
     private var recordingID: UUID?
     private var recordingTest: Bool { mode == "recording" || mode == "recording-retry" || mode == "index-retry" }
     private var keptRecording = false
@@ -25,7 +28,7 @@ import SwiftUI
 
     static func run(_ app: NSApplication) throws {
         let trial = QuitTests()
-        precondition(["idle","input-first","shelf-first","restart","recording","recording-retry","index-retry","save-retry"].contains(trial.mode))
+        precondition(trial.connectionTest || ["idle","input-first","shelf-first","restart","recording","recording-retry","index-retry","save-retry"].contains(trial.mode))
         app.setActivationPolicy(trial.mode == "restart" || trial.mode == "recording" ? .accessory : .prohibited)
         app.delegate = trial
         setbuf(stdout,nil)
@@ -125,7 +128,13 @@ import SwiftUI
             quitDuringRecording()
             return
         }
-        if mode == "save-retry" {
+        if connectionTest {
+            input.connect()
+            if mode == "pending-stop" {
+                backend.latest.resolve()
+                backend.latest.output.inputLost()
+            }
+        } else if mode == "save-retry" {
             InterfaceLab.populate(model,root:root)
             model.select(model.index.tapes[0])
             let desk = model.reviewDraft.desk
@@ -249,6 +258,23 @@ import SwiftUI
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if connectionTest {
+            let connection = backend.latest
+            precondition(input.working && connection.stops == (mode == "pending-stop" ? 1 : 0))
+            return quit.request(model,input:input) { [self] in
+                requests += 1
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { [self] in
+                    if mode == "pending-open" {
+                        connection.resolve()
+                        connection.output.connected(.evc)
+                    }
+                    precondition(quit.closing && input.working && connection.stops == 1)
+                    input.connect(arrival:true)
+                    released = true
+                    connection.finish()
+                }
+            }
+        }
         if mode == "restart" {
             precondition(testWindow?.attachedSheet == nil && updates.mayInstallOnQuit)
             updates.closing()
@@ -286,7 +312,9 @@ import SwiftUI
     }
     func applicationWillTerminate(_ notification: Notification) {
         precondition(requests == 1 && !model.busy && model.notice == nil)
-        if recordingTest {
+        if connectionTest {
+            precondition(released && !input.working && backend.opens.count == 1 && model.screen.hardware == nil)
+        } else if recordingTest {
             precondition(failedWrites == (mode == "recording" ? 0 : 1))
             let saved = try! db.load()
             precondition(recordingID != nil && saved.tapes.first?.takes.first?.id == recordingID && model.archiveSaved)

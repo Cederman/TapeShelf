@@ -58,6 +58,10 @@ The [lab](Tests/InterfaceLab.swift) keeps mute in memory for one session. `make 
 
 ## What the tests need to protect
 
+**Input ownership.** Run `make monitor preview` to build the standalone diagnostic and the app without starting either. The app opens the selected socket through [CaptureCoordinator](Diagnostics/CaptureBackend.swift). Each attempt gets its own output and stop signal. The output checks its generation under the same lock that admits packets or suspends and resumes the writer. Loss closes admission immediately. Only the completed stop releases ownership. A failed drain blocks retries.
+
+Run `make test test-interface test-recorder test-reconnect test-capture-navigation test-quit` in a logged-in Mac session. [The connection fixture](Tests/CaptureBackendTests.swift) replays callbacks from a previous socket and disconnects during Resume. The reconnect test checks three gaps and four verified parts of 50 frames and 96,000 PCM frames each. The navigation test keeps recording while switching pages. Quit must wait even if the driver is still opening or already stopping. For a physical check, use one [tested Elgato](HARDWARE.md), a temporary catalog and a disposable PAL source. Check an existing recording separately.
+
 **Picture and sound.** USB arrival, an open stream, a stable signal and a recording on tape are separate observations. The tested decoder can send 25 blue frames per second with no recording visible. A menu or live lens view can be stable PAL. A stopped player can send black. A real colour picture can arrive while a colour flag is unset. Look for an identifiable scene and check both audio meters. Rewind found content on one cassette. Neither a sleeve nor a relative counter establishes the position or recording speed.
 
 The Mac starts listening to the white input when audio arrives unless the user muted it. The button names the next action. Review and external playback can temporarily take over sound. Keep that separate from the saved mute choice and the stereo master. Test delayed output startup as well as a clean reconnect. An old callback must never re-enable a stale route.
