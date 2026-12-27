@@ -1,4 +1,4 @@
-![A striped VHS cassette, a camcorder and summer snapshots in the evening sun](Artwork/Studio.png)
+![Watch the tapes you made. A camcorder and striped VHS cassette beside summer snapshots.](.github/readme-banner.webp)
 
 # Tape Shelf
 
