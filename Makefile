@@ -88,7 +88,7 @@ $(BUILD)/evc-monitor: Diagnostics/Monitor.swift Diagnostics/Signal.swift $(BUILD
 
 $(BUILD)/evc-preview: $(CAPTURE) $(PANEL) $(ARCHIVE) $(UPDATES) $(BUILD)/evc.o
 	swiftc -j 4 -O -D PREVIEW -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
-		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
+		$^ "$(LIBUSB)/lib/libusb-1.0.0.dylib" -o $@
 
 test-preview: $(BUILD)/preview-tests $(BUILD)/VHS.icns
 	$(BUILD)/preview-tests
