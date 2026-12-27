@@ -296,7 +296,10 @@ struct TapeStudio: View {
             }
         }
         .background(Enamel.night)
-        .background(CaptureAnnouncements(screen:state.screen))
+        .background {
+            if let camera = state.screen.camera { CameraAnnouncements(camera:camera) }
+            else { CaptureAnnouncements(screen:state.screen) }
+        }
     }
 }
 
@@ -495,7 +498,9 @@ private struct InputGlance: View {
                     .buttonStyle(DeckButton(finish:.warm,compact:true))
                     .keyboardShortcut("k",modifiers:[.command,.shift])
             }
-            if compact && state.page == .live {
+            if let camera = screen.camera {
+                CameraGlance(camera:camera,state:state,compact:compact)
+            } else if compact && state.page == .live {
                 labels.accessibilityElement(children:.combine)
             } else if !compact || screen.endRemaining == nil {
                 toLive

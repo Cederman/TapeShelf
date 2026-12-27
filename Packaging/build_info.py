@@ -37,7 +37,21 @@ def source(root, release_commit=None):
     return {'release': False, 'commit': history[0], 'modified': bool(changes), 'ancestors': history[1:]}
 
 
+def capture_prototype(info):
+    for key in ('CFBundleDocumentTypes', 'UTExportedTypeDeclarations', 'TapeShelfUpdatePublicKey'):
+        info.pop(key, None)
+    info.update(CFBundleIdentifier='local.vhscapture.capture-preview',
+                CFBundleName='Tape Shelf Preview', CFBundleDisplayName='Tape Shelf Preview',
+                NSCameraUseContinuityCameraDeviceType=True, TapeShelfCapturePrototype=True)
+
+
 if __name__ == '__main__':
     info = plistlib.loads((ROOT / 'Diagnostics/Info.plist').read_bytes())
-    info[SOURCE] = source(ROOT, os.environ.get('TAPESHELF_RELEASE_COMMIT'))
+    if sys.argv[1:] == ['--capture-prototype']:
+        capture_prototype(info)
+        info[SOURCE] = source(ROOT)
+    elif len(sys.argv) == 1:
+        info[SOURCE] = source(ROOT, os.environ.get('TAPESHELF_RELEASE_COMMIT'))
+    else:
+        raise SystemExit('Usage: build_info.py [--capture-prototype]')
     plistlib.dump(info, sys.stdout.buffer, sort_keys=False)

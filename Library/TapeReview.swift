@@ -396,8 +396,10 @@ struct TapeReview: View {
                 }
                 Button("Check Files") { model.check(take,at:take.folder) }.disabled(!state.canReview)
                 Button("Locate Recording…") { model.locate(take) }
-                Button("Open in Viewfinder") { model.restore(take) }
-                    .disabled(state == .changed || state == .missing || state == .busy || model.alternate != nil)
+                if model.screen.camera == nil {
+                    Button("Open in Viewfinder") { model.restore(take) }
+                        .disabled(state == .changed || state == .missing || state == .busy || model.alternate != nil)
+                }
             } label: { Image(systemName:"ellipsis.circle") }
                 .fixedSize().menuIndicator(.hidden).menuStyle(.borderlessButton)
                 .accessibilityLabel("Actions for clip \(number)").disabled(model.fileBusy || draft.changing)

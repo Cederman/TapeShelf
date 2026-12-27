@@ -5,6 +5,7 @@ BUILD := .build
 ARCHIVE := $(sort $(wildcard Recorder/*.swift))
 PANEL := Diagnostics/CapturePanel.swift $(sort $(wildcard Library/*.swift))
 CAPTURE := Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/CaptureBackend.swift Diagnostics/Preview.swift Diagnostics/LiveAudio.swift
+CAPTURE += Diagnostics/AVFoundationCapture.swift Diagnostics/CameraSamples.swift Diagnostics/CameraPreview.swift
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
 .PHONY: test-updates test-publisher release version
@@ -32,6 +33,10 @@ $(BUILD)/release-signer: Updates/SignedRelease.swift Publisher/ReleaseSigner.swi
 .PHONY: monitor test test-signal-replay preview diagnostic-app test-preview check-app
 monitor: $(BUILD)/evc-monitor
 preview: $(BUILD)/evc-preview $(BUILD)/VHS.icns
+
+.PHONY: capture-prototype
+capture-prototype: preview
+	LIBUSB="$(LIBUSB)" sh Packaging/build-prototype.sh
 
 .PHONY: sample
 sample: $(BUILD)/evc-sample
@@ -82,7 +87,10 @@ $(BUILD)/evc-preview: $(CAPTURE) $(PANEL) $(ARCHIVE) $(UPDATES) $(BUILD)/evc.o
 test-preview: $(BUILD)/preview-tests $(BUILD)/VHS.icns
 	$(BUILD)/preview-tests
 
-.PHONY: test-interface interface-lab test-motion test-quit test-replay
+.PHONY: test-interface interface-lab test-motion test-quit test-replay test-camera
+test-camera: $(BUILD)/interface-tests
+	$(BUILD)/interface-tests --test-camera
+
 test-replay: $(BUILD)/interface-tests
 	$(BUILD)/interface-tests --test-replay
 
@@ -115,7 +123,7 @@ interface-lab: $(BUILD)/interface-tests
 
 INTERFACE_SRC := $(CAPTURE) Tests/InterfaceTests.swift Tests/InteractionTests.swift Tests/QuitTests.swift Tests/ReplayTests.swift Tests/Endurance.swift Tests/ConnectionTests.swift Tests/CaptureBackendTests.swift Tests/MotionProof.swift Tests/ScreenProof.swift Tests/EditorHandoffTests.swift Tests/ReviewDeskTests.swift Tests/InterfaceLab.swift Tests/FixtureShelf.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 
-INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift Tests/CaptureFixture.swift
+INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift Tests/CaptureFixture.swift Tests/CameraTests.swift
 .PHONY: test-navigation test-responsiveness test-long-review
 test-long-review: $(BUILD)/navigation-tests
 	$(BUILD)/navigation-tests --navigation --long-review

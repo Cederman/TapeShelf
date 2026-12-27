@@ -272,7 +272,7 @@ struct StillReceipt: View {
 @MainActor extension Screen {
     var canTakeStill: Bool {
         if watchingReplay { return replay.visible?.location != nil }
-        return !routing && interruption == nil && picture != nil && lastFrameAge == nil &&
+        return liveCapabilities.contains(.liveStills) && !routing && interruption == nil && picture != nil && lastFrameAge == nil &&
         displayedPAL != nil && Date().timeIntervalSince(lastPicture) < 1
     }
     func freezeStill() -> StillFrame? {

@@ -36,6 +36,7 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | --- | --- | --- |
 | Signal or timing | `make test` | Include the input pattern and expected timing. |
 | Live sound or input changes | `make test-interface` | Check first audio, mute, output failure and reconnect. Verify audible output separately. |
+| AVFoundation preview | `make test-camera capture-prototype` | Use a logged-in Mac. Check the [synthetic input and staged app](DEVELOPMENT.md#try-a-macos-video-input) separately. |
 | Layout or motion | `make test-interface test-motion` | Compare the affected screen at regular and large text sizes. Check keyboard focus and Reduce Motion where relevant. |
 | Capture or reconnection | `make test-recorder test-reconnect test-capture-navigation` | Compare frame and audio counts. Check the log and what happens after a dropout. |
 | Capture logs | `make test-preview test-log-reader test-log-duration` | Check the generated recording log, frame references and three hours of simulated readings. |
@@ -65,6 +66,7 @@ Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then
 
 | What to inspect | Set `TAPESHELF_SNAPSHOTS` to |
 | --- | --- |
+| Preview-only Viewfinder | `ui-camera-choose,ui-camera-choose-large,ui-camera-wait,ui-camera-wait-small,ui-camera-pal,ui-camera-pal-small,ui-camera-live,ui-camera-live-small,ui-camera-missing,ui-camera-denied,ui-camera-muted,ui-camera-unsupported,ui-camera-details` |
 | Missing recording folders and the last known location | `ui-folders,ui-folders-Shelf,ui-folders-Sleeves,ui-folders-Catalog,ui-folder-detail,ui-folder-detail-large` |
 | Chapter titles and the detected count | `ui-chapters,ui-chapters-large,ui-chapter-detected-large,ui-chapter-medium,ui-chapter-long-large` |
 | A saved MKV, changed chapters or a missing original | `ui-chapter-mkv,ui-chapter-stale,ui-chapter-missing` |

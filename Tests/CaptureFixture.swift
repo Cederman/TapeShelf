@@ -10,6 +10,7 @@ import Foundation
         private var pending = [(CaptureEnd) -> Void]()
         private(set) var stops = 0
         private(set) var release: CaptureEnd?
+        var automaticStop = false
 
         init(_ output: CaptureOutput, _ reply: @escaping (Result<any CaptureConnection,CaptureEnd>) -> Void) {
             self.output = output
@@ -29,6 +30,7 @@ import Foundation
             if let release { completion(release); return }
             if pending.isEmpty { stops += 1 }
             pending.append(completion)
+            if automaticStop { finish() }
         }
 
         func finish(_ result: CaptureEnd = .stopped) {

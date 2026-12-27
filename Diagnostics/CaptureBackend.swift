@@ -3,7 +3,7 @@ import Foundation
 
 struct CaptureSource: Identifiable, Equatable, Sendable {
     struct ID: Hashable, Sendable {
-        enum Backend: Sendable { case elgato }
+        enum Backend: Sendable { case elgato, avFoundation }
         let backend: Backend
         let key: String
     }
@@ -12,6 +12,8 @@ struct CaptureSource: Identifiable, Equatable, Sendable {
     let name: String
     let capabilities: Set<Capability>
     var usb: CaptureHardware?
+    var builtIn = false
+    var associatedAudio: ID?
 
     // libevc selects by family. A revision or an enumeration index cannot
     // distinguish two units with the same VID and PID.
@@ -25,6 +27,7 @@ struct CaptureRequest: Equatable, Sendable {
     let video: CaptureSource.ID
     let connector: PALConnector?
     let audio: Audio
+    var frameDuration: DeliveredFormat.Ratio?
 
     static func elgato(_ connector: PALConnector) -> Self {
         Self(video:CaptureSource.elgato.id,connector:connector,audio:.adapter)
@@ -59,7 +62,7 @@ struct DeliveredFormat: Equatable, Sendable {
         let layout: String?
         let encoding: String
     }
-    enum Clock: Sendable { case monotonicArrivalEnd }
+    enum Clock: Sendable { case monotonicArrivalEnd, sessionPresentation }
     let clock: Clock
     var video: Video?
     var audio: Audio?
@@ -71,10 +74,11 @@ struct DeliveredFormat: Equatable, Sendable {
 }
 
 enum CaptureEnd: Int32, Error, Sendable {
-    case stopped, unavailable, lost, unsafe, switched
+    case stopped, unavailable, lost, unsafe, switched, disconnected, runtimeError
 
     static func elgato(_ code: Int32, switching: Bool) -> Self {
         if code == 0 && switching { return .switched }
+        guard (0...4).contains(code) else { return .unsafe }
         return Self(rawValue:code) ?? .unsafe
     }
 }
@@ -114,8 +118,14 @@ final class CaptureOutput: @unchecked Sendable {
     }
 
     func fail(_ reason: CaptureEnd) {
-        guard screen.endInput(id,lost:reason == .lost) else { return }
+        guard screen.endInput(id,lost:pal && reason == .lost) else { return }
         DispatchQueue.main.async { [self] in ended(reason) }
+    }
+
+    @MainActor func withCamera(_ deliver: (CameraPreview) -> Void) {
+        guard request.video.backend == .avFoundation, let camera = screen.camera,
+              screen.sessionID == id, !screen.awaitingTransport else { return }
+        deliver(camera)
     }
 }
 
@@ -250,17 +260,27 @@ struct ElgatoBackend: CaptureBackend {
     private var arrival: CaptureDeviceArrival?
     private var closing = false
     private var drained = [() -> Void]()
-    private(set) var selected: CaptureRequest
+    private(set) var selected: CaptureRequest?
+    private var reopenCamera = false
     var working: Bool { active != nil }
+
+    convenience init(screen: Screen) {
+        if let camera = screen.camera { self.init(screen:screen,backend:camera.backend) }
+        else { self.init(screen:screen,backend:ElgatoBackend()) }
+    }
 
     init(screen: Screen, backend: any CaptureBackend) {
         self.screen = screen
         self.backend = backend
-        selected = .elgato(screen.connector)
+        if screen.camera == nil { selected = .elgato(screen.connector) }
         screen.input = self
     }
 
     func start() {
+        if let camera = screen.camera {
+            camera.start(self)
+            return
+        }
         arrival = CaptureDeviceArrival { [weak self] in
             DispatchQueue.main.asyncAfter(deadline:.now()+0.22) { [weak self] in
                 guard let self, self.screen.hardware == nil,
@@ -272,7 +292,7 @@ struct ElgatoBackend: CaptureBackend {
     }
 
     func connect(manual: Bool = false, arrival: Bool = false) {
-        guard !closing, !screen.unsafeRetry else { return }
+        guard !closing, !screen.unsafeRetry, let selected else { return }
         if working {
             if (manual || arrival) && screen.hardware == nil {
                 retry.queueCheck(manual:manual)
@@ -303,7 +323,7 @@ struct ElgatoBackend: CaptureBackend {
 
     @discardableResult
     func select(_ request: CaptureRequest) -> Bool {
-        guard !closing, !screen.inputSelectionLocked, !screen.routing, !screen.awaitingTransport,
+        guard screen.camera == nil, !closing, !screen.inputSelectionLocked, !screen.routing, !screen.awaitingTransport,
               let attempt = active, attempt.end == nil, let connector = request.connector,
               request == .elgato(connector), request != selected,
               screen.readyForInput || screen.scan != nil else { return false }
@@ -313,9 +333,31 @@ struct ElgatoBackend: CaptureBackend {
         return true
     }
 
+    // A picker change must pass the same checks as a socket change. Device
+    // removal and permission revocation still have to stop an existing stream.
+    func chooseCamera(video: CaptureSource?, audio: CaptureSource?) {
+        guard !closing, !screen.inputSelectionLocked, let camera = screen.camera else { return }
+        camera.choose(video:video,audio:audio)
+    }
+
+    func updateCamera(retry: Bool) {
+        guard !closing, !screen.unsafeRetry, let camera = screen.camera,
+              retry || selected != camera.request else { return }
+        selected = camera.request
+        if let active { screen.endInput(active.output.id,lost:false) }
+        camera.reset()
+        if let active {
+            reopenCamera = true
+            stop(active,reason:.switched)
+        } else { connect() }
+    }
+
     private func stop(_ attempt: Attempt, reason: CaptureEnd) {
         guard active === attempt, !attempt.stopping else { return }
-        if attempt.end == nil { attempt.end = reason }
+        if attempt.end == nil {
+            attempt.end = reason
+            if !closing && reason != .switched { screen.camera?.failed(reason) }
+        }
         screen.endInput(attempt.output.id,lost:reason == .lost)
         guard let connection = attempt.connection else { return }
         attempt.stopping = true
@@ -329,6 +371,17 @@ struct ElgatoBackend: CaptureBackend {
         screen.endInput(attempt.output.id,lost:reason == .lost)
         active = nil
         if reason == .unsafe { screen.unsafeRetry = true }
+        if let camera = screen.camera {
+            let reopen = reopenCamera
+            reopenCamera = false
+            if closing { finishShutdown() }
+            else if reopen && reason != .unsafe { connect() }
+            else {
+                if attempt.end != reason { camera.failed(reason) }
+                camera.refresh(retry:reason == .disconnected)
+            }
+            return
+        }
         let code = reason.rawValue
         if closing {
             if screen.routing { _ = screen.readyToReopen(code:code) }
@@ -361,6 +414,7 @@ struct ElgatoBackend: CaptureBackend {
     func shutdown(_ completion: @escaping () -> Void) {
         closing = true
         arrival = nil
+        screen.camera?.stop()
         drained.append(completion)
         if let active { stop(active,reason:.stopped) }
         else { finishShutdown() }
@@ -377,5 +431,6 @@ struct ElgatoBackend: CaptureBackend {
         guard closing else { return }
         closing = false
         if !working { start() }
+        else { screen.camera?.refresh() }
     }
 }

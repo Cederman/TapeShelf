@@ -290,8 +290,11 @@ final class Screen: ObservableObject, @unchecked Sendable {
     private static let muteKey = "TapeShelfMonitorMuted"
     private var monitorMuted: Bool
     let allowsNewRecordings: Bool
-    init(monitorAudio: MonitorAudio? = nil, monitorDefaults: UserDefaults? = nil, allowsNewRecordings: Bool = true) {
-        self.allowsNewRecordings = allowsNewRecordings
+    let camera: CameraPreview?
+    init(monitorAudio: MonitorAudio? = nil, monitorDefaults: UserDefaults? = nil,
+         allowsNewRecordings: Bool = true, camera: CameraPreview? = nil) {
+        self.camera = camera
+        self.allowsNewRecordings = camera == nil && allowsNewRecordings
         self.monitorAudio = monitorAudio
         self.monitorDefaults = monitorDefaults
         monitorMuted = monitorDefaults?.bool(forKey:Self.muteKey) ?? false
@@ -864,16 +867,20 @@ struct MonitorView: View {
     }
 
     var body: some View {
-        Group {
-            if screen.fullScreen {
-                TheaterView(screen:screen,heading:title,reconnect:reconnect)
-            } else {
-                console
+        if let camera = screen.camera {
+            CameraViewfinder(screen:screen,camera:camera)
+        } else {
+            Group {
+                if screen.fullScreen {
+                    TheaterView(screen:screen,heading:title,reconnect:reconnect)
+                } else {
+                    console
+                }
             }
+            .modifier(ConnectionMotion(signal:screen.presentation))
+            .onChange(of:expanded) { _,value in studio?.expanded = value }
+            .onChange(of:page) { _,value in studio?.instrument = value }
         }
-        .modifier(ConnectionMotion(signal:screen.presentation))
-        .onChange(of:expanded) { _,value in studio?.expanded = value }
-        .onChange(of:page) { _,value in studio?.instrument = value }
     }
 
     private var console: some View {
@@ -1004,8 +1011,22 @@ struct MonitorView: View {
 @main
 @MainActor
 private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let screen = Screen(monitorAudio:MonitorAudio(),monitorDefaults:.standard)
-    private lazy var library = ShelfModel(screen:screen)
+    private let screen: Screen
+    private let library: ShelfModel
+    private var prototype: Bool { screen.camera != nil }
+    private var appName: String { prototype ? "Tape Shelf Preview" : "Tape Shelf" }
+
+    private init(shelf: PreviewShelf?) {
+        if let shelf {
+            screen = Screen(camera:CameraPreview(backend:AVFoundationCapture()))
+            library = shelf.library(for:screen)
+        } else {
+            screen = Screen(monitorAudio:MonitorAudio(),monitorDefaults:.standard)
+            library = ShelfModel(screen:screen)
+        }
+        super.init()
+    }
+
     private lazy var studio = StudioState(library:library)
     private lazy var updates = TapeUpdates(studio:studio)
     private var preparation: Task<Void,Never>?
@@ -1018,12 +1039,29 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var timer: Timer?
     private let quit = StudioQuit()
     private var closing: Bool { quit.closing }
-    private lazy var input = CaptureCoordinator(screen:screen,backend:ElgatoBackend())
+    private lazy var input = CaptureCoordinator(screen:screen)
 
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        if args.first == "--finish-update" { exit(UpdateInstall.finish(args)) }
-        if CommandLine.arguments.dropFirst().first == "--verify-bundle" {
+        let shelf: PreviewShelf?
+        do {
+            shelf = try PreviewShelf.forLaunch(Bundle.main.infoDictionary ?? [:])
+            if args.first == "--verify-capture-prototype" {
+                guard let shelf else { throw ArchiveError("Missing preview bundle settings.") }
+                defer { try? FileManager.default.removeItem(at:shelf.root) }
+                let owner = Preview(shelf:shelf)
+                guard owner.input.selected == nil, !owner.input.working, owner.prototype,
+                      !owner.screen.allowsNewRecordings, !owner.library.canPlanRecording,
+                      owner.library.movies == shelf.media, owner.screen.destination == shelf.media else {
+                    throw ArchiveError("Preview isolation check failed.")
+                }
+                print("PASS signed preview bundle, temporary shelf and media, no documents, updates or selected input.")
+                return
+            }
+        } catch { print(error.localizedDescription); exit(1) }
+        if args.first == "--finish-update" { guard shelf == nil else { exit(1) }; exit(UpdateInstall.finish(args)) }
+        if args.first == "--verify-bundle" {
+            guard shelf == nil else { exit(1) }
             do {
                 let apps = try MediaTools.locate()
                 let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
@@ -1052,7 +1090,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // A running app holds a shared lock. Failure to create the lock
         // disables installation, never normal capture on a read-only Mac.
         let installLock: Int32?
-        do { installLock = try UpdateInstall.acquire(exclusive:false) }
+        do { installLock = try shelf == nil ? UpdateInstall.acquire(exclusive:false) : nil }
         catch UpdateInstall.LockState.installing {
             let alert = NSAlert()
             alert.messageText = "Tape Shelf is updating"
@@ -1063,8 +1101,8 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         defer { if let installLock { close(installLock) } }
         let app = NSApplication.shared
         app.appearance = NSAppearance(named:.darkAqua)
-        let owner = Preview()
-        owner.updates.holdsLock = installLock != nil
+        let owner = Preview(shelf:shelf)
+        if !owner.prototype { owner.updates.holdsLock = installLock != nil }
         app.setActivationPolicy(.regular)
         app.delegate = owner
         withExtendedLifetime(owner) { app.run() }
@@ -1072,6 +1110,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var launchDocuments = [URL]()
     func application(_ application: NSApplication, open urls: [URL]) {
+        guard !prototype else { return }
         guard window != nil else { launchDocuments.append(contentsOf:urls); return }
         navigate(.archive)
         guard studio.page == .archive, window?.attachedSheet == nil else {
@@ -1104,7 +1143,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.studio = studio
         panel.isReleasedWhenClosed = false
         panel.isRestorable = false
-        panel.title = "Tape Shelf"
+        panel.title = appName
         panel.collectionBehavior.insert(.fullScreenPrimary)
         screen.toggleFullScreen = { [weak self] in self?.togglePicture() }
         panel.appearance = NSAppearance(named:.darkAqua)
@@ -1119,15 +1158,15 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window = panel
         let bar = NSMenu()
         let menu = NSMenu()
-        menu.addItem(withTitle: "About Tape Shelf", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        updates.attach(to:panel,menu:menu)
+        menu.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        if !prototype { updates.attach(to:panel,menu:menu) }
         menu.addItem(NSMenuItem.separator())
         let item = NSMenuItem()
         item.submenu = menu
         bar.addItem(item)
-        studioMenu.install(in:bar,application:menu,name:"Tape Shelf")
+        studioMenu.install(in:bar,application:menu,name:appName)
         menu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        menu.addItem(withTitle: "Quit Tape Shelf", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         NSApp.mainMenu = bar
         let windowMenu = StudioMenu.windowMenu(in:bar,for:panel)
         windowMenu.addItem(.separator())
@@ -1141,9 +1180,11 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         fullItem = full
         let pin = windowMenu.addItem(withTitle:"Keep Tape Shelf in Front",action:#selector(togglePin(_:)),keyEquivalent:"")
         pin.target = self
-        let wide = windowMenu.addItem(withTitle:"Widescreen Preview (16∶9)",action:#selector(toggleWide(_:)),keyEquivalent:"")
-        wide.target = self
-        wide.state = screen.wide ? .on : .off
+        if !prototype {
+            let wide = windowMenu.addItem(withTitle:"Widescreen Preview (16∶9)",action:#selector(toggleWide(_:)),keyEquivalent:"")
+            wide.target = self
+            wide.state = screen.wide ? .on : .off
+        }
         readingMenu.add(to:windowMenu)
         let help = NSMenu(title:"Help")
         help.addItem(withTitle:"Tape Guide",action:#selector(showTapeGuide),keyEquivalent:"?").target = self
@@ -1158,7 +1199,10 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(sleeping),
             name:NSWorkspace.willSleepNotification,object:nil)
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [screen] _ in
-            Task { @MainActor in screen.checkPreviewAge() }
+            Task { @MainActor in
+                if let camera = screen.camera { camera.checkAge() }
+                else { screen.checkPreviewAge() }
+            }
         }
         input.start()
         library.boot()
@@ -1247,10 +1291,16 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if screen.watchingReplay { screen.replay.pause() }
         library.player.pause()
         library.player.stopTV()
-        screen.systemWillSleep()
+        if let camera = screen.camera { camera.sleep() }
+        else { screen.systemWillSleep() }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if !closing { screen.camera?.refresh() }
     }
 
     @objc private func wake(_ notification: Notification) {
+        if let camera = screen.camera { camera.refresh(retry:true); return }
         guard !closing, !input.working else { return }
         input.connect()
     }
@@ -1303,14 +1353,14 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return .terminateCancel
         }
         if !quit.closing {
-            let eligible = updates.mayInstallOnQuit
+            let eligible = !prototype && updates.mayInstallOnQuit
             quit.afterDrain = { [weak self] in
                 self?.studio.saveLayout(to:.standard)
-                self?.updates.finishQuit(eligible:eligible)
+                if let self, !self.prototype { self.updates.finishQuit(eligible:eligible) }
             }
         }
         return quit.request(library,input:input) { [self] in
-            updates.closing()
+            if !prototype { updates.closing() }
             preparation?.cancel()
             screen.air.stop(restoreSound:false)
             if screen.watchingReplay { screen.replay.leave(stopTV:true) }
