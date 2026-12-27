@@ -25,20 +25,23 @@ struct UpdateNotice: View {
         .overlay(Capsule().strokeBorder(Enamel.mint.opacity(style.strong ? 1 : 0.26)))
     }
 
+    private func button(show: @escaping () -> Void) -> some View {
+        let control = Button(action:show) { badge.contentShape(Capsule()) }
+            .buttonStyle(TapeTabKey(radius:12))
+            .focusable(true).focused($focused).tapeFocus(focused,radius:12)
+            .onHover { hovered = $0 }
+            .animation(reduced ? nil : .easeOut(duration:0.12),value:hovered)
+        let name = version.isEmpty ? label : label + ", Tape Shelf " + version
+        let help = version.isEmpty ? label : "Tape Shelf " + version
+        return control.accessibilityLabel(name)
+            .accessibilityHint("Show update options")
+            .help(help + " · Show update options")
+    }
+
     var body: some View {
         Group {
-            if let show {
-                Button(action:show) { badge.contentShape(Capsule()) }
-                    .buttonStyle(TapeTabKey(radius:12))
-                    .focusable(true).focused($focused).tapeFocus(focused,radius:12)
-                    .onHover { hovered = $0 }
-                    .animation(reduced ? nil : .easeOut(duration:0.12),value:hovered)
-                    .accessibilityLabel(version.isEmpty ? label : label + ", Tape Shelf " + version)
-                    .accessibilityHint("Show update options")
-                    .help((version.isEmpty ? label : "Tape Shelf " + version) + " · Show update options")
-            } else {
-                badge
-            }
+            if let show { button(show:show) }
+            else { badge }
         }
         .fixedSize().padding(.horizontal,9).frame(height:28)
     }
