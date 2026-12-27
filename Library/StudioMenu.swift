@@ -4,6 +4,28 @@ import AppKit
 // Both the app and Interface Lab assemble their own menus. Keep AppKit's
 // window commands available even while an inline title is being edited.
 @MainActor final class StudioMenu: NSObject, NSMenuItemValidation {
+    static let newIssueURL: URL = {
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "Local build"
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let macOS = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        let url = URL(string:"https://github.com/Cederman/TapeShelf/issues/new")!
+        return url.appending(queryItems:[
+            URLQueryItem(name:"title",value:"Tape Shelf issue"),
+            URLQueryItem(name:"body",value:"""
+                ### What happened?
+
+                <!-- Tell us what you were trying to do and what happened. -->
+
+                ### Versions
+
+                - Tape Shelf: \(version)
+                - macOS: \(macOS)
+                """)
+        ])
+    }()
+    static let reportIssueTitle = "Report an Issue on GitHub"
+    static let reportIssueSymbol = "arrow.up.right.square"
+
     private let studio: StudioState
     init(_ studio: StudioState) { self.studio = studio }
 
@@ -14,6 +36,18 @@ import AppKit
         item.submenu = menu
         bar.addItem(item)
         return menu
+    }
+
+    func installHelp(in bar: NSMenu, guideTarget: AnyObject, guideAction: Selector) {
+        let help = NSMenu(title:"Help")
+        help.addItem(withTitle:"Tape Guide",action:guideAction,keyEquivalent:"?").target = guideTarget
+        let issue = help.addItem(withTitle:Self.reportIssueTitle,action:#selector(openNewIssue),keyEquivalent:"")
+        issue.target = self
+        issue.image = NSImage(systemSymbolName:Self.reportIssueSymbol,accessibilityDescription:nil)
+        let item = NSMenuItem(title:"Help",action:nil,keyEquivalent:"")
+        item.submenu = help
+        bar.addItem(item)
+        NSApp.helpMenu = help
     }
 
     func install(in bar: NSMenu, application: NSMenu, name: String) {
@@ -65,6 +99,7 @@ import AppKit
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(openNewIssue) { return true }
         if menuItem.action == #selector(toggleSound) {
             menuItem.state = studio.screen.tubeSound.enabled ? .on : .off
             return true
@@ -93,6 +128,8 @@ import AppKit
     }
 
     @objc private func toggleSound() { studio.screen.tubeSound.enabled.toggle() }
+
+    @objc func openNewIssue() { NSWorkspace.shared.open(Self.newIssueURL) }
 
     @objc func selectTool(_ item: NSMenuItem) {
         guard validateMenuItem(item) else { return }

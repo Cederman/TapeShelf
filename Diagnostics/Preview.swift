@@ -1233,12 +1233,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             wide.state = screen.wide ? .on : .off
         }
         readingMenu.add(to:windowMenu)
-        let help = NSMenu(title:"Help")
-        help.addItem(withTitle:"Tape Guide",action:#selector(showTapeGuide),keyEquivalent:"?").target = self
-        let helpItem = NSMenuItem(title:"Help",action:nil,keyEquivalent:"")
-        helpItem.submenu = help
-        bar.addItem(helpItem)
-        NSApp.helpMenu = help
+        studioMenu.installHelp(in:bar,guideTarget:self,guideAction:#selector(showTapeGuide))
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(wake),

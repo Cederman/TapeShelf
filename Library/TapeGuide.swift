@@ -16,8 +16,11 @@ struct TapeGuide: View {
         case canon = "Canon UC200"
     }
     @Environment(\.studio) private var studio
+    @Environment(\.studioCommands) private var commands
+    @Environment(\.openURL) private var openURL
     @State var page = Page.play
     @State var device = Device.panasonic
+    @FocusState private var reportFocused: Bool
     @Environment(\.readingStyle) private var style
     private var canon: Bool { device == .canon }
     private var player: String { canon ? "Canon camera" : "Panasonic camera" }
@@ -147,13 +150,37 @@ struct TapeGuide: View {
             StudioScene(painting:.desk)
         }
     }
+
+    private var chapterBar: some View {
+        let chapters = PaperChoices(name:"Guide chapter",options:Page.allCases,selection:$page)
+            .frame(maxWidth:.infinity,alignment:.leading)
+        let report = Link(destination:StudioMenu.newIssueURL) {
+            Label(StudioMenu.reportIssueTitle,systemImage:StudioMenu.reportIssueSymbol)
+                .font(style.label.weight(.medium)).padding(.horizontal,10)
+        }
+        .buttonStyle(InstrumentButton()).foregroundStyle(Enamel.type).fixedSize()
+        .focusable(true).focused($reportFocused).tapeFocus(reportFocused)
+        .onKeyPress(keys:[.space,.return],phases:.down) { key in
+            guard reportFocused, commands.active,
+                  key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]) else { return .ignored }
+            openURL(StudioMenu.newIssueURL)
+            return .handled
+        }
+        .help("Open a new GitHub issue with your Tape Shelf and macOS versions filled in.")
+
+        return ViewThatFits(in:.horizontal) {
+            HStack(spacing:12) { chapters; report }
+            VStack(alignment:.trailing,spacing:8) { chapters; report }
+        }
+        .padding(.horizontal,Enamel.gutter).padding(.vertical,11)
+    }
+
     var body: some View {
         GeometryReader { geo in
             VStack(spacing:0) {
                 let h = geo.size.height
                 banner(tight:h < 515,height:h < 515 ? 70 : h < 570 ? 96.0 : min(162,max(110,h*0.18)))
-                PaperChoices(name:"Guide chapter",options:Page.allCases,selection:$page).padding(.vertical,11)
-                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,Enamel.gutter)
+                chapterBar
                 Divider()
                 ScrollView {
                     VStack(alignment:.leading,spacing:17) { topic }

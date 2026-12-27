@@ -113,10 +113,11 @@ test-motion: $(BUILD)/interface-tests
 test-interface: $(BUILD)/interface-tests
 	$(BUILD)/interface-tests
 
-interface-lab: $(BUILD)/interface-tests
+interface-lab: $(BUILD)/interface-tests Diagnostics/Info.plist
 	mkdir -p "$(BUILD)/Interface Lab.app/Contents/MacOS"
 	printf '%s\n' '{ CFBundleName = "Interface Lab"; CFBundleExecutable = "interface-tests"; CFBundleIdentifier = "local.tapeshelf.InterfaceLab"; CFBundlePackageType = "APPL"; }' > "$(BUILD)/Interface Lab.app/Contents/Info.plist"
 	plutil -convert xml1 "$(BUILD)/Interface Lab.app/Contents/Info.plist"
+	plutil -insert CFBundleShortVersionString -string "$$(plutil -extract CFBundleShortVersionString raw Diagnostics/Info.plist)" "$(BUILD)/Interface Lab.app/Contents/Info.plist"
 	cp "$(BUILD)/interface-tests" "$(BUILD)/Interface Lab.app/Contents/MacOS/"
 	mkdir -p "$(BUILD)/Interface Lab.app/Contents/Resources"
 	cp Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png "$(BUILD)/Interface Lab.app/Contents/Resources/"
