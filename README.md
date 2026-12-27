@@ -48,7 +48,7 @@ In Finder, press **⇧⌘H** to open your home folder. Create an **Applications*
 
 Other players can work with the same adapter if they play your cassette and output PAL composite. For SCART, set the adapter to **OUT**. The Elgato opened the S-Video socket in an idle check. A transfer from an S-Video player still needs testing.
 
-**Trying another device?** In a build that includes [#5](https://github.com/Cederman/TapeShelf/issues/5), open **Video source** in Viewfinder or click the Elgato name. Tape Shelf automatically lists the cameras and adapters macOS makes available. Check **Audio**, then use **Record…** to save a short experimental QuickTime movie outside Archive. [How to test and share a report](HARDWARE.md#preview-a-macos-video-source). The PAL recording steps below apply to Elgato.
+**Trying another device?** Open **Video source** in Viewfinder or click the Elgato name. Tape Shelf automatically lists the cameras and adapters macOS makes available. Choose one and check **Audio**. Use **Record…** to save a short experimental QuickTime movie outside Archive. [Check the movie and share a report](HARDWARE.md#record-a-test-movie) in [issue #5](https://github.com/Cederman/TapeShelf/issues/5). The PAL recording steps below apply to Elgato.
 
 ## Your first recording
 
