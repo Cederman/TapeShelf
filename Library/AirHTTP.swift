@@ -24,6 +24,15 @@ struct AirAddress: Equatable, Sendable {
         guard Self.local(ip), Self.local(peer), mask != 0 else { return false }
         return Self.number(ip) & mask == Self.number(peer) & mask
     }
+    static func preferred(_ ip: String) -> AirAddress? {
+        #if AIR_TEST || PREVIEW_TEST
+        return .loopback
+        #else
+        let available = networks()
+        return available.first { $0.description == ip } ?? available.first
+        #endif
+    }
+
     static func networks() -> [AirAddress] {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let head = list else { return [] }

@@ -393,7 +393,8 @@ import AppKit
     private static func undoTyping(_ model: ShelfModel, _ desk: ReviewDesk) {
         let plan = model.take!.edits
         let undoCount = desk.changes.count
-        let name = ChapterName(model:model,desk:desk,rows:desk.chapters(plan),index:1,enabled:true)
+        var commits = 0
+        let name = ChapterName(model:model,desk:desk,rows:desk.chapters(plan),index:1,enabled:true,onCommit:{ commits += 1 })
         let host = NSHostingView(rootView:name.frame(width:240,height:28))
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:240,height:28),
                               styleMask:[.borderless],backing:.buffered,defer:false)
@@ -413,9 +414,10 @@ import AppKit
         precondition(editor.undoManager?.canUndo == true)
         editor.undoManager?.undo()
         precondition(editor.string == plan.chapters[1].title)
-        window.makeFirstResponder(nil)
+        editor.doCommand(by:#selector(NSResponder.insertNewline(_:)))
+        precondition(commits == 1 && field.currentEditor() == nil)
         precondition(model.take!.edits == plan && desk.changes.count == undoCount && desk.pendingName == nil)
-        print("PASS clearing and undoing a title in the field editor keeps every chapter and the previous trim.")
+        print("PASS Return commits a chapter title once after text Undo and keeps every chapter and the previous trim.")
     }
 
     static func exportJourney(_ model: ShelfModel) throws {
@@ -528,6 +530,8 @@ import AppKit
         try InterfaceTests.render(ArchiveView(model:model),as:"chapters",width:1060,height:784)
         try InterfaceTests.render(ArchiveView(model:model),as:"chapters-large",width:706,height:522,enhanced:true)
         let found = model.take!.edits.chapters
+        let sampleReceipt = InterfaceLab.sampleMKV(model)
+        precondition(sampleReceipt?.chapters == 3 && sampleReceipt?.durationMS == 92_000)
         precondition(found.map(\.title) == ["Chapter 1","Chapter 2"])
         precondition(found.allSatisfy(\.isAutomatic))
         undoTyping(model,desk)
@@ -552,6 +556,7 @@ import AppKit
         precondition(model.take!.edits.chapters == found)
         desk.removeDetected(model)
         precondition(model.take!.edits.chapters.isEmpty && model.take!.edits.dismissed == [42_000,64_000])
+        precondition(sampleReceipt?.chapters == 3 && InterfaceLab.sampleMKV(model)?.chapters == 0)
         let chapter = ApprovedChapter(atMS:64_000,title:"Kväll hemma",suggestedMS:64_000)
         precondition(Paper.clock(64_000) == "1:04" && Paper.clock(92_000) == "1:32")
         precondition(Paper.clock(7_231_560,precise:true) == "2:00:31.560")
@@ -568,6 +573,19 @@ import AppKit
         precondition(plan.length == 73_000 && plan.chapters.first?.movieMS == 45_000 && plan.opening)
         precondition((try? MoviePreflight(model.take!,captured:[30_000])) == nil)
         try InterfaceTests.render(ReviewedMovieSheet(model:model,clip:model.take!),as:"edited-export",width:530,height:530)
+        var excerpt = model.take!
+        excerpt.trim = ClipRange(start:12_000,end:70_000)
+        let range = MovieChoices(sources:[excerpt])
+        let combined = MovieChoices(sources:[excerpt,model.index.tapes[1].takes[0]])
+        try InterfaceTests.render(MovieSheet(model:model,choice:range),as:"range-export",width:500,height:544)
+        try InterfaceTests.render(MovieSheet(model:model,choice:combined),as:"combined-export",width:500,height:636,enhanced:true)
+        try InterfaceTests.render(ArchiveView(model:model),as:"edits-mkv",width:706,height:522,enhanced:true)
+        let highlight = MovieChoices(sources:[excerpt],highlight:.near(14_160,radius:15_000,length:excerpt.duration))
+        precondition(range.omittedEdits?.contains("Smart Trim cuts and chapters") == true)
+        precondition(highlight.omittedEdits == range.omittedEdits && combined.omittedEdits?.contains("separately") == true)
+        precondition(MovieChoices(sources:[excerpt],reviewed:true).omittedEdits == nil)
+        precondition(MovieChoices(sources:[model.index.tapes[1].takes[0]]).omittedEdits == nil)
+        try InterfaceTests.render(MovieSheet(model:model,choice:highlight),as:"mark-export",width:500,height:544)
         desk.zoomed = true
         desk.centerMS = model.player.point
         try InterfaceTests.render(ArchiveView(model:model),as:"chapter-zoom",width:706,height:522,enhanced:true)

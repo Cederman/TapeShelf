@@ -11,6 +11,7 @@ struct ChapterName: NSViewRepresentable {
     let rows: [ChapterChoice]
     let index: Int
     let enabled: Bool
+    var onCommit: (() -> Void)? = nil
     @Environment(\.readingStyle) private var style
     private var row: ChapterChoice { rows[index] }
 
@@ -66,8 +67,9 @@ struct ChapterName: NSViewRepresentable {
             guard desk.saveName(owner.model) else { return true }
             let next = owner.index+delta
             guard owner.rows.indices.contains(next) else { return false }
-            if delta == 0 { control.window?.makeFirstResponder(nil) }
-            else { desk.focusChapter(owner.rows[next].id) }
+            if delta == 0 {
+                if owner.enabled, control.window?.makeFirstResponder(nil) == true { owner.onCommit?() }
+            } else { desk.focusChapter(owner.rows[next].id) }
             return true
         }
     }
@@ -91,7 +93,7 @@ struct ChapterName: NSViewRepresentable {
         field.isEnabled = enabled
         field.toolTip = row.title
         field.setAccessibilityLabel("Chapter \(index+1) of \(rows.count), title at " + Spoken.time(row.atMS,precise:true))
-        field.setAccessibilityHelp("Rename this chapter. Press Tab for the next title.")
+        field.setAccessibilityHelp("Tab saves and moves to the next title. Return saves and moves to this chapter’s controls.")
         if field.currentEditor() == nil {
             field.stringValue = desk.pendingName?.id == row.approval.id ? desk.pendingName?.text ?? row.title : row.title
         }

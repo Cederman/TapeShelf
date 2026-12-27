@@ -61,7 +61,7 @@ struct ViewfinderSurface: View {
         .onTapGesture(count:2) { if screen.watchingReplay || (!signal.waitingForDevice && signal != .restart) { screen.toggleFullScreen?() } }
         .overlay(alignment:.topLeading) {
             if looking && !screen.watchingReplay {
-                Button("Back to setup") { inspect = false }
+                Button("Back to connection help") { inspect = false }
                     .buttonStyle(DeckButton(compact:true)).padding(10)
             }
         }
@@ -85,7 +85,8 @@ struct TheaterView: View {
         screen.interruption != nil || screen.lastFrameAge != nil || screen.endRemaining != nil ||
         screen.savingQuietView || screen.capture?.warning != nil || screen.capture?.phase == .interrupted ||
         screen.capture?.phase == .paused || screen.stopRequest != nil || screen.automaticFinish ||
-        screen.watch.alert || screen.visibleHint != nil || screen.archiveWindow || screen.airPanel || screen.backgroundWork != nil ||
+        screen.watch.alert || screen.visibleHint != nil || screen.archiveWindow || screen.airPanel ||
+        screen.airPickerOpen || screen.backgroundWork != nil ||
         (screen.capture?.remainingSeconds ?? 600) < 300
     }
     private func reveal() {
@@ -164,7 +165,7 @@ struct TheaterView: View {
             }
         }
         .onContinuousHover { phase in if case .active = phase { reveal() } }
-        .onExitCommand { if !screen.archiveWindow { screen.toggleFullScreen?() } }
+        .onExitCommand { if !screen.archiveWindow && !screen.airPickerOpen { screen.toggleFullScreen?() } }
         .onChange(of:screen.notice) { _,_ in reveal() }
         .onChange(of:screen.capture?.phase) { _,_ in reveal() }
         .task {

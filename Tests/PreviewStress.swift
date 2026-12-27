@@ -108,9 +108,37 @@ import AVFoundation
             }
             try wait { screen.picture != nil }
             precondition(screen.canStreamLive && !screen.readyForInput)
-            screen.air.start(on:.loopback)
-            precondition(screen.air.phase == .preparing && screen.air.player != nil)
-            print("PASS AirPlay is selectable on the first picture, before the signal report.")
+            let air = screen.air
+            air.sound = false
+            guard let choice = air.chooseTV() else { throw ArchiveError("Missing TV player.") }
+            air.pickerChanged(true)
+            precondition(air.phase == .choose && air.testEncoder == nil && choice.isMuted && screen.airPickerOpen)
+            air.pickerChanged(false)
+            precondition(air.chooseTV() === choice && !screen.airPickerOpen && !screen.airPreparing && !screen.airExternal)
+            try wait { choice.timeControlStatus == .playing || air.error != nil }
+            guard let title = choice.currentItem, let url = (title.asset as? AVURLAsset)?.url else {
+                throw ArchiveError(air.error ?? "Missing AirPlay title.")
+            }
+            precondition(url.host == "127.0.0.1" && url.pathExtension == "mp4")
+            precondition(title.tracks.map { $0.assetTrack?.mediaType } == [.video])
+            precondition(air.testEncoder == nil && choice.isMuted && !choice.allowsExternalPlayback)
+            air.stop()
+            precondition(air.phase == .off && choice.currentItem == nil && air.error == nil)
+            guard let lost = air.chooseTV() else { throw ArchiveError("Missing TV player on reconnect.") }
+            air.simulatedRoute = true
+            try wait { air.testEncoder != nil || air.error != nil }
+            precondition(air.phase == .preparing && lost.currentItem != nil)
+            air.simulatedRoute = false
+            try wait { air.phase == .off }
+            precondition(air.playback.status == .disconnected && lost.currentItem == nil && !screen.airExternal)
+            guard let next = air.chooseTV() else { throw ArchiveError("Couldn’t reopen the route list.") }
+            precondition(next !== choice && air.testEncoder == nil)
+            air.pickerChanged(true)
+            air.simulatedRoute = true
+            air.pickerChanged(false)
+            try wait { air.testEncoder != nil || air.error != nil }
+            precondition(air.phase == .preparing && air.player === next && screen.airExternal)
+            print("PASS first-picture AirPlay, silent title, cancel, route loss before Live, reopen and immediate selection.")
         }
         screen.state = .stable(.pal)
         screen.levels = PictureValues(contrast:112)
@@ -203,7 +231,8 @@ import AVFoundation
                     if t.isFinite { playback = max(t,playback) }
                 }
                 if now >= start+31_000_000_000 {
-                    precondition(screen.air.phase == .choose && playback > 12)
+                    precondition(screen.air.phase == .sending && playback > 12)
+                    precondition((screen.air.player?.currentItem?.asset as? AVURLAsset)?.url.pathExtension == "m3u8")
                     screen.air.stop()
                     precondition(screen.air.phase == .off && !screen.airPreparing && !screen.airExternal)
                     precondition(screen.air.player == nil && screen.activeWriter?.recording == true)

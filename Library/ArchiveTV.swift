@@ -33,6 +33,9 @@ import AVFoundation
     private var playing = false
     var pending: Bool { target != nil }
     var streaming: Bool { stream != nil }
+    #if PREVIEW_TEST
+    var prepared: Bool { route != nil }
+    #endif
 
     init(address: AirAddress, muted: Bool, player: AVPlayer = AVPlayer(), send: @escaping (Event) -> Void) {
         self.player = player
@@ -46,17 +49,11 @@ import AVFoundation
         #endif
     }
 
-    func prepare() {
+    func prepare(waitingForVideo: Bool = false) {
         preparing = Task { [weak self] in
-            let logo = try? await AirPlayCard.make()
+            let logo = try? await AirPlayCard.make(waitingForVideo:waitingForVideo)
             guard let self, !Task.isCancelled else { return }
             self.preparing = nil
-            self.route = self.player.observe(\.isExternalPlaybackActive,options:[.new]) { [weak self] _,_ in
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.route != nil else { return }
-                    self.send(.route(self.player.isExternalPlaybackActive))
-                }
-            }
             self.control = self.player.observe(\.timeControlStatus,options:[.new]) { [weak self] _,_ in
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.streaming, self.playing else { return }
@@ -64,8 +61,21 @@ import AVFoundation
                 }
             }
             if let logo { self.serve(logo) }
-            else { self.send(.ready) }
+            else { self.titleReady() }
         }
+    }
+
+    // The picker opens immediately. A quick choice can precede both the
+    // title and its listener. Read the initial route as well as future changes.
+    private func titleReady() {
+        guard route == nil else { return }
+        route = player.observe(\.isExternalPlaybackActive,options:[.initial,.new]) { [weak self] _,_ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.route != nil else { return }
+                self.send(.route(self.player.isExternalPlaybackActive))
+            }
+        }
+        send(.ready)
     }
 
     func showTitle() {
@@ -111,7 +121,7 @@ import AVFoundation
                 if value == .readyToPlay && !self.ready {
                     self.ready = true
                     if self.streaming { self.submitSeek() }
-                    else { self.send(.ready) }
+                    else { self.titleReady() }
                 }
             }
         }
@@ -147,7 +157,7 @@ import AVFoundation
     private func failed() {
         if !streaming {
             detach()
-            send(.ready)
+            titleReady()
         } else {
             send(.failed(stream?.problem ?? "The TV stopped playing. Check your network and try AirPlay again."))
         }

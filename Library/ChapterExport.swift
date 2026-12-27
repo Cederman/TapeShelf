@@ -65,6 +65,10 @@ struct ChapterExport: View {
                         .foregroundStyle(Enamel.muted)
                 }
             }.font(style.note).fixedSize(horizontal:false,vertical:true)
+            if !clip.edits.removals.isEmpty || clip.trim.trimmed {
+                Text("Smart Trim cuts and saved ranges don’t apply to MKV.")
+                    .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+            }
         }
         .task(id:clip.lastExport?.chapters) {
             missing = clip.lastExport != nil && !RecordingFolder.regular(clip.mkv)

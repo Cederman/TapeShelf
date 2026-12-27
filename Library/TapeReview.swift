@@ -58,6 +58,7 @@ struct TapeReview: View {
     @Environment(\.studioCommands) private var commands
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @FocusedValue(\.chapterTools) private var chapterTools
     // Build the sorted note list only on a change to the shelf or capture,
     // not on the 10 Hz player clock.
     private let marks: [RibbonNote]
@@ -78,7 +79,7 @@ struct TapeReview: View {
 
     private func changeTrim(_ start: Bool) {
         let span = clip?.duration ?? 0
-        guard span > 0 else { return }
+        guard model.canEditRange else { return }
         var range = effectiveTrim
         if start { range.start = max(0,min(max(0,(range.end ?? span)-1),player.point)/40*40) }
         else { range.end = min(span,max(range.start+40,(player.point/40+1)*40)) }
@@ -109,7 +110,7 @@ struct TapeReview: View {
             let master = fromFile && player.message == nil ? player.master : nil
             let fixture = desk.fixture && !desk.tiles.isEmpty
             if master == nil && !fixture {
-                ReviewRoom(model:model,clip:clip,message:player.message,height:height)
+                ReviewRoom(model:model,clip:clip,message:player.message,height:height,editingRange:draft.changing)
             }
             if let master {
                 if let message = player.tvMessage {
@@ -208,7 +209,9 @@ struct TapeReview: View {
                     if player.waitingForTVPlay { Text("Play on TV") }
                 }
             }
-                .keyboardShortcut(.space,modifiers:[]).buttonStyle(DeckButton(finish:.primary,compact:true))
+                // Leave Space with the focused Preview, Move or Remove control.
+                .keyboardShortcut(chapterTools == true ? nil : KeyboardShortcut(.space,modifiers:[]))
+                .buttonStyle(DeckButton(finish:.primary,compact:true))
                 .accessibilityLabel(playing ? "Pause" : player.waitingForTVPlay ? "Play on TV" : "Play recording")
                 .disabled(model.transferring && !playing).help("Play or pause  Space")
         }
@@ -233,22 +236,23 @@ struct TapeReview: View {
     @ViewBuilder private func outputKeys() -> some View {
         if player.available {
             Button { player.muted.toggle() } label: { Image(systemName:player.muted ? "speaker.slash" : "speaker.wave.2") }
-                .accessibilityLabel(player.muted ? "Unmute recording" : "Mute recording")
-                .help(player.onTV ? "Mute or unmute" : "Mute or unmute. Control-click to choose mono or stereo.")
+                .accessibilityLabel(player.muteAction)
+                .help(player.muteAction + (player.onTV || player.auditioning ? "" : ". Control-click to choose mono or stereo."))
                 .contextMenu {
-                    if player.tv == nil && !player.auditioning {
+                    if !player.onTV && !player.auditioning {
                         Picker("Sound",selection:$player.audio) {
                             ForEach(ReviewOptions.Audio.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.inline)
                     }
                 }
             if !model.transferring {
-                Button(action:commands { showTV.toggle() }) {
+                AirDestination(options:$showTV,active:player.onTV,prepare:player.chooseTV,
+                               changed:player.pickerChanged,stop:player.stopTV) {
                     Image(systemName:"airplayvideo").foregroundStyle(player.onTV ? Enamel.mint : Enamel.type)
                 }
                 .accessibilityLabel("AirPlay recording")
-                .help("Watch the recording on an AirPlay TV  ⇧⌘A")
-                .keyboardShortcut("a",modifiers:[.command,.shift])
+                .help(player.onTV ? "Choose another TV  ⇧⌘A. Control-click to stop AirPlay." :
+                    "Choose an AirPlay TV  ⇧⌘A. Control-click for options.")
                 .disabled(player.auditioning && !player.onTV)
                 .popover(isPresented:$showTV) { ArchiveAirPanel(player:player) }
                 .onChange(of:player.onTV) { _,active in if active { showTV = false } }
@@ -313,34 +317,37 @@ struct TapeReview: View {
                 Spacer(minLength:0)
                 Button("Set In",action:commands { changeTrim(true) }).keyboardShortcut("i",modifiers:[])
                 Button("Set Out",action:commands { changeTrim(false) }).keyboardShortcut("o",modifiers:[])
-            }
+            }.disabled(!model.canEditRange)
             if draft.changing {
                 RangeEditor(duration:clip.duration,trim:$draft.trim)
+                    .disabled(!model.canEditRange)
                 HStack(spacing:5) {
-                    Button("Reset") { draft.trim = ClipRange() }
+                    Button("Reset") { draft.trim = ClipRange() }.disabled(!model.canEditRange)
                     Spacer(minLength:0)
-                    Button("Cancel") { draft.changing = false }
-                    Button("Save Range") {
-                        if model.changeRecording(clip.id,{ $0.trim = draft.trim }) { draft.changing = false }
-                    }.buttonStyle(DeckButton(finish:.primary,compact:true))
+                    Button("Cancel") { model.cancelRange() }
+                    Button("Save Range") { model.saveRange() }
+                        .buttonStyle(DeckButton(finish:.primary,compact:true)).disabled(!model.canEditRange)
                 }
             } else if clip.trim.trimmed {
                 HStack(spacing:5) {
                     Button(Paper.time(clip.trim.start)) { player.seek(clip.trim.start) }
                     Text("to")
                     Button(Paper.time(clip.trim.end ?? clip.duration)) { player.seek(clip.trim.end ?? clip.duration) }
-                }.font(style.code).monospacedDigit()
+                }.font(style.code).monospacedDigit().disabled(!model.canEditRange)
                 HStack {
                     Button("Edit Range…") { draft.trim = clip.trim; draft.changing = true }
+                        .disabled(!model.canEditRange)
                     Button("Export Range…") { draft.movie = MovieChoices(sources:[clip]) }
+                        .disabled(!canShow || desk.fixture || clip.duration == 0)
                 }
             }
             if draft.changing || clip.trim.trimmed {
-                Text("Save In and Out points for a separate excerpt. Smart Trim uses the whole recording.")
+                Text(clip.edits.custom
+                     ? "Export Range uses these In and Out points. Export MP4 applies Smart Trim cuts and chapters to the full recording."
+                     : "Save In and Out points for a separate MP4. Smart Trim uses the whole recording.")
                     .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }
         }.buttonStyle(PaperKey(compact:true))
-            .disabled(!canShow || clip.duration == 0)
     }
     private func clipRow(_ take: TakeLink, number: Int) -> some View {
         let selected = take.id == clip?.id
@@ -428,6 +435,10 @@ struct TapeReview: View {
                     .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
             }
             if let status = model.ready?.state, status != .ready { TapeBadge(state:status) }
+            if fromFile, model.ready?.session?.recoveredCopy == true {
+                Text("Recovered copy. Check the ending and keep the original folder.")
+                    .font(style.label).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
+            }
             if fromFile, let cue = model.ready?.session.flatMap(ReviewCue.init) {
                 VStack(alignment:.leading,spacing:6) {
                     Text(cue.message).font(.callout.weight(.medium)).fixedSize(horizontal:false,vertical:true)
@@ -472,7 +483,9 @@ struct TapeReview: View {
             Divider()
             Text("Moments & checks").font(Paper.title(style.large ? 20 : 17)).tapeHeading()
             if items.isEmpty {
-                Text("Use the star to mark a moment. Signal issues and missing sections will appear here.")
+                Text(canShow && (clip?.duration ?? 0) > 0
+                     ? "Use the star to mark a moment. Signal issues and missing sections will appear here."
+                     : "No saved moments or checks.")
                     .fixedSize(horizontal:false,vertical:true).foregroundStyle(Sleeve.muted).font(style.label)
             } else {
                 LazyVStack(alignment:.leading,spacing:13) {
@@ -555,6 +568,8 @@ struct TapeReview: View {
                         desk.issue = nil
                     }
                     if page == .chapters, let id = desk.chapterID { reader.scrollTo(id) }
+                    else if page == .notes, draft.changing { reader.scrollTo("range",anchor:.center) }
+                    else if page == .notes, let id = draft.selectedNote { reader.scrollTo(id,anchor:.center) }
                     else { reader.scrollTo("inspector",anchor:.top) }
                 }
                 .onChange(of:desk.gapID) { _,_ in reader.scrollTo("inspector",anchor:.top) }

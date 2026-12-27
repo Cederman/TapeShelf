@@ -69,7 +69,7 @@ struct TapeGuide: View {
                 step(2,"Black VW-AM5E box","Set POWER below the outputs to ON. At the end with the red light, slide both switches right to OPERATE and VTR.")
                 step(3,player,"Keep the handle on top. Turn on OPERATE beside TRACKING. Slide the cover to expose VTR PLAY/REC. Set EDIT to OFF and centre TRACKING at FIX.")
             }
-            step(canon ? 3 : 4,"Mac · ⌘1","Choose Composite for the yellow socket. Find PAL Input checks the current socket first. A menu or live picture can confirm the connection before you test the cassette.")
+            step(canon ? 3 : 4,"Mac · ⌘1","Connect \(CaptureHardware.testedAdapterName) to your Mac. Choose Composite for the yellow socket. Find PAL Input checks the current socket first. A camera menu can confirm the connection. Press Play to check the tape.")
         case .play:
             if !canon { transport }
             step(1,canon ? "8 mm cassette" : "VHS cassette","Read the label on the cassette. Use playback to find where the recording starts. Set aside any tape with visible mould, an uneven wind or a loose loop.")
@@ -99,27 +99,27 @@ struct TapeGuide: View {
                 step(1,player,"Check write protection. For a clean picture, hide the counter with MEMORY/DISPLAY. From plain digits press twice. From M press once. Leave RESET alone.")
                 step(2,"Mac · Composite","Compare bright and dark scenes. If the picture leans or whites lose detail, choose Use Panasonic Comparison in the Composite menu. It applies Test timing and contrast 112. Make changes before recording.")
             }
-            step(3,"Plan storage · ⇧⌘R","Choose a local folder and how much space to keep free. Use “Plan for” to estimate the size and “Limit” to set a timer. Starting on playback can miss quiet scenes.")
+            step(3,"Plan storage · ⇧⌘R","Choose a folder and how much space to keep free. Save Storage keeps those choices without starting a recording. Use “Plan for” to estimate the size and “Limit” to set a timer.")
             step(4,"Record · ⌘R","Rewind for the whole tape. Record starts immediately. Press PLAY on the camera if stopped. Choose Set tape length to estimate the time left from the label. The disk readout shows storage.")
-            step(5,"Pause and resume","Choose Pause Recording on the Mac, then stop the player. Choose Resume Recording to join the next section. Use Smart Trim to review repeats or gaps.")
-            step(6,"Stop · ⇧⌘Return","Choose Stop Recording, then Finish Recording. Stop the player separately. Keep the disk connected during checks. Name the recording afterward.")
-            step(7,"If USB disconnects","Stop the camera. Check the picture after reconnecting, then choose Resume. You can enable automatic resume for this recording. The report lists the interruption.")
+            step(5,"Pause and resume","Choose Pause on the Mac, then pause the player separately. Choose Resume to join the next section. Use Smart Trim to review repeats or gaps.")
+            step(6,"Stop · ⇧⌘Return","Choose Stop, then Finish Recording. Stop the player separately. Keep the drive connected during checks. Choose Review in Archive and press Space to watch the original.")
+            step(7,"If USB disconnects","Stop the player. Reconnect the same adapter and check the picture. Choose Resume unless you enabled automatic resume for this recording. A manual pause always waits for you.")
             step(8,"After a gap","Tape Shelf alerts you and keeps recording by default. In Plan, set an idle limit of 2, 5, 10 or 20 minutes. Choose Keep Recording during the countdown if more scenes may follow. Stop the player separately.")
             step(9,"Signal log","Choose Log while recording, or Show Log in the report afterward. CaptureLog.jsonl stores settings and readings beside the original files.")
         case .watch:
             step(1,"Full screen · ⌃⌘F","Double-click the picture or use the diagonal arrows. Move the pointer for controls. Press Esc to return. Window → Widescreen Preview is for 16∶9 sources.")
             step(2,"Save Still · ⇧⌘S","Click the camera in the viewfinder or Archive, then choose a folder for the PNG. The tape keeps playing. Tape Shelf reuses the folder until you quit. Control-click the camera to change it.")
-            step(3,"Live AirPlay","Use trusted home Wi-Fi or Ethernet. In Viewfinder, click AirPlay, select Start AirPlay and choose a TV. You can start before or during recording. Allow Local Network access if prompted.")
+            step(3,"Live AirPlay · ⇧⌘A","On trusted home Wi-Fi or Ethernet, click AirPlay and choose a TV. Check Show More for other TVs. Allow Local Network access if prompted. Control-click AirPlay for sound options or to stop.")
             step(4,"Replay while recording","Drag back on the Viewfinder timeline. Space plays or pauses. Press ← or → to step one frame. Mark Moment (⇧⌘M) and Save Still use the frame you see. Recording continues. The TV follows you, including Go Live.")
-            step(5,"On the TV","The TV plays picture and sound a few seconds behind the Mac. Use the Mac to time marks and stills. Stop AirPlay before switching to the camera lens. The stream can carry live microphone sound.")
-            step(6,"Saved recordings","In Archive, click AirPlay beside the speaker, select Start AirPlay and choose a TV. At the Tape Shelf logo, click Play on TV or press Space. A recording that’s already playing continues on the TV. Playing a recording ends live AirPlay.")
+            step(5,"On the TV","Waiting for video appears while Live starts or the input looks idle. The TV runs a few seconds behind. Time marks and stills on the Mac. Stop AirPlay before switching to the camera lens. The stream can carry live microphone sound.")
+            step(6,"Saved recordings","In Archive, click AirPlay beside the speaker and choose a TV. At the Tape Shelf logo, click Play on TV or press Space. A recording that’s already playing continues on the TV. Playing a recording ends live AirPlay.")
         case .review:
-            step(1,"Archive · ⌘2","Open a tape and press ⌘I to edit its label. In the ••• menu, Capture Again adds another pass to that tape. Use New Tape for a different cassette.")
+            step(1,"Archive · ⌘2","Use ⌘F to find a tape, moment or chapter. Press Return to select a match and again to open it. Capture Again in the ••• menu adds another pass to this tape. Use New Tape for a different cassette.")
             step(2,"Tape · ⌥⌘1","Drag the playhead to scrub the original recording. Space plays or pauses. J and L skip five seconds. Press ← or → to step one frame. ⇧⌘M adds a moment.")
             step(3,"Read the timeline","Drag to seek. Stars mark moments and flags mark chapters. Choose Signals to see motion and audio. Press Z to see one minute in detail.")
             step(4,"Smart Trim · ⌥⌘2","Gold marks sections to check. Compare both sides and choose Keep or Remove. Coral stripes show cuts in the reviewed MP4. Select Likely Blanks can choose several cuts at once. Check each one before exporting.")
-            step(5,"Chapters · ⌥⌘3","New recordings can open with chapters. Try Find Scenes on older ones. Preview a break, name it and press Tab for the next title. Use ⌘Z to undo an edit. Open the detected count to remove untouched chapters.")
-            step(6,"Export the recording","In Chapters, Export MKV saves the full recording. For an MP4 with your cuts, press ⌘E. After the checks, choose Show in Finder or Back to Review.")
+            step(5,"Chapters · ⌥⌘3","Try Find Scenes on older recordings. Name a break and press Tab for the next title or Return for its controls. Use ⌘Z to undo an edit. Open the detected count to remove untouched chapters.")
+            step(6,"Export the recording","In Chapters, Export MKV saves the full recording. For an MP4 with your cuts and chapters, press ⌘E in Smart Trim. A separate range uses only the In and Out points.")
             step(7,"Keep a backup","Choose ••• → Show Recording Folder. Back up the entire folder and Shelf.json from Add → Show Shelf Index. Double-click the .tapeshelf file after a move. Use Locate Recording to switch to a copy.")
         }
     }

@@ -60,8 +60,8 @@ enum PreviewTests {
         try LocalStore.directory(root)
         defer { try? FileManager.default.removeItem(at:root) }
         screen.destination = root
-        screen.captureTitle = "Testrulle · Sverige ’89"
         screen.recordingSetup()
+        screen.captureTitle = "Testrulle · Sverige ’89"
         wait { !screen.capacityPending }
         precondition(screen.archiveWindow && screen.canStart && screen.activeWriter == nil)
         screen.picture = ImageRenderer(content:LinearGradient(colors:[.indigo,.orange],startPoint:.topLeading,endPoint:.bottomTrailing)
@@ -147,8 +147,7 @@ enum PreviewTests {
         screen.choice.countdown = 15
         screen.state = .stable(.pal)
         var index = 0
-        func observe(_ audio: Bool, blue: Bool = false) {
-            index += 1
+        func reading(_ audio: Bool, blue: Bool = false, at tick: Int) -> MonitorSnapshot {
             var check = IntervalCheck(), pic = PictureEvidence()
             for _ in 0..<4 { check.add(blue ? .absent : .stable(.pal),vertical:!blue,vcr:audio,color:!audio) }
             for _ in 0..<25 { pic.add(minY:blue ? 35 : 21,maxY:blue ? 35 : 238,chroma:blue ? 84 : 40) }
@@ -156,9 +155,13 @@ enum PreviewTests {
             check.peakDB = audio ? -16 : -63
             check.rightPeakDB = -67
             check.across = 7
-            screen.accept(MonitorSnapshot(elapsed:index,interval:1,picture:pic,incomplete:0,longestGapMS:40.2,
+            return MonitorSnapshot(elapsed:tick,interval:1,picture:pic,incomplete:0,longestGapMS:40.2,
                 samples:48000,audio:audio ? .left : .quiet,leftRMS:audio ? -35 : -75,rightRMS:-76,rails:0,
-                videoErrors:0,audioErrors:0,shortRuns:0,longRuns:0,check:check))
+                videoErrors:0,audioErrors:0,shortRuns:0,longRuns:0,check:check)
+        }
+        func observe(_ audio: Bool, blue: Bool = false) {
+            index += 1
+            screen.accept(reading(audio,blue:blue,at:index))
         }
         observe(false)
         try render(RecordingSetup(screen:screen),as:"timed")
@@ -250,8 +253,26 @@ enum PreviewTests {
         observe(true); observe(true)
         precondition(screen.activeWriter?.recording == false)
         screen.levels = originalSettings
+        // Check a copy of the gate without resuming the writer. Neither a
+        // confirmation nor a stalled picture can supply the first reading.
+        screen.requestStop()
+        precondition(screen.stopRequest != nil)
+        observe(true)
+        screen.stopRequest = nil
+        var afterStop = screen.gate
+        precondition(afterStop.add(reading(true,at:index+1),armed:true,endSeconds:nil) == .none,
+                     "A sample during Stop counted toward automatic resume")
+        observe(false)
+        screen.lastFrameAge = 2
+        observe(true)
+        screen.lastFrameAge = nil
+        var afterStall = screen.gate
+        precondition(afterStall.add(reading(true,at:index+1),armed:true,endSeconds:nil) == .none,
+                     "A stale picture counted toward automatic resume")
         observe(true)
         precondition(screen.activeWriter?.recording == false)
+        var qualifying = screen.gate
+        precondition(qualifying.add(reading(true,at:index+1),armed:true,endSeconds:nil) == .start)
         observe(true)
         wait { screen.capture?.phase == .writing }
         send(31..<37)
@@ -262,8 +283,13 @@ enum PreviewTests {
         screen.recordingSetup()
         wait { !screen.capacityPending }
         precondition(!screen.choice.resumeOnPlayback)
+        let other = root.appendingPathComponent("Second folder",isDirectory:true)
+        try LocalStore.directory(other)
+        screen.choice.folder = other
+        screen.plannedReserveGB = 5
         screen.cancelSetup()
-        print("PASS opt-in resume requires two moving intervals with sound, original settings, open writer and fresh input. Cleared on the next setup.")
+        precondition(screen.destination == root && screen.storageReserveGB == 2 && !screen.storageChanged)
+        print("PASS opt-in resume ignores Stop and stale pictures, requires two fresh intervals with sound and matching settings, and clears on the next setup.")
         screen.captureTitle = "Old title"
         screen.choice.wait = true
         screen.choice.seconds = 60
@@ -289,6 +315,7 @@ enum PreviewTests {
         wait { screen.capture?.done == true }
         precondition(screen.archive?.title.hasPrefix("VHS ") == true && screen.archive?.tapeID != previous)
         precondition(screen.capture?.video == 9 && screen.capture?.audio == 17280)
+        precondition(screen.capture?.folder?.deletingLastPathComponent().deletingLastPathComponent().path == root.path)
         try render(MonitorView(screen:screen,expanded:true).frame(width:540,height:460),as:"quick-record")
         screen.returnToPreview()
         print("PASS Record starts immediately, new automatic title, no stale timer or tape, no second writer.")
@@ -300,7 +327,38 @@ enum PreviewTests {
         wait { screen.capture?.phase == .paused }
         precondition(!screen.mayQuit() && screen.activity != nil && screen.activeWriter?.recording == false)
         screen.choice.resumeOnPlayback = true
+        let held = screen.activeWriter
+        screen.handleDisconnect(2)
+        screen.beginSession(rechecking:true)
+        screen.decoder = adjusted
+        screen.levels = custom
+        screen.accept(sample)
+        precondition(screen.canResume && screen.capture?.phase == .paused && screen.activeWriter === held)
+        // Lose the device during each step before finally completing both.
+        // Every new connection starts again with its own decoder defaults.
+        for attempt in 0...2 {
+            screen.handleDisconnect(2)
+            screen.beginSession(rechecking:true)
+            screen.decoder = original
+            screen.levels = PictureValues()
+            screen.requestTiming()
+            screen.requestLevels(custom)
+            precondition(screen.nextTimingChange() == nil && screen.nextPictureChange() == nil)
+            screen.accept(sample)
+            precondition(screen.nextTimingChange() == true && !screen.canResume)
+            screen.timingResult(adjusted)
+            if attempt == 0 { continue }
+            wait { !screen.switching }
+            screen.accept(sample)
+            precondition(screen.nextPictureChange() == custom && !screen.canResume)
+            if attempt == 1 { screen.pictureResult(custom,error:nil) }
+        }
+        screen.pictureResult(custom,error:nil)
+        wait { !screen.changingLevels }
+        observe(true); observe(true)
+        precondition(screen.canResume && screen.settingsLocked && screen.activeWriter === held)
         screen.resumeCapture(automatic:true)
+        precondition(screen.capture?.phase == .paused && held?.recording == false)
         send(12..<14)
         screen.resumeCapture()
         wait { screen.capture?.phase == .writing }
@@ -316,11 +374,35 @@ enum PreviewTests {
         let paused = screen.archive!
         precondition(paused.finished && screen.activity == nil && screen.mayQuit())
         precondition(paused.manualJoinsMS == [480] && paused.events.contains { $0.reason == "Mac went to sleep" })
+        precondition(!paused.events.contains { $0.reason == "USB connection interrupted" })
         precondition(paused.segments.map(\.videoFrames) == [12,13,10] && paused.incomingMS == 2880)
         let join = RibbonNote.list(TakeLink(paused,at:screen.capture!.folder!),paused).first { $0.kind == .join }
         precondition(join?.time == 480)
         screen.returnToPreview()
-        print("PASS manual pause prevents automatic resume. Simulated system sleep preserves a separately flagged gap, prevents quit until the recording verifies, and releases activity after close.")
+        print("PASS manual pause survives four USB losses, including during timing and level restoration. Only manual Resume starts the writer. Sleep remains a separate gap.")
+
+        screen.recordingSetup()
+        screen.choice.folder = other
+        screen.plannedReserveGB = 5
+        screen.choice.seconds = 1
+        screen.refreshCapacity()
+        wait { !screen.capacityPending }
+        precondition(screen.canStart && screen.storageChanged)
+        screen.startCapture(options:screen.choice.options)
+        wait { screen.capture?.phase == .writing }
+        send(0..<4)
+        screen.requestStop()
+        precondition(screen.stopRequest != nil)
+        wait { screen.capture?.done == true }
+        precondition(screen.archive?.finished == true && screen.capture?.stoppedForTime == true)
+        precondition(screen.stopRequest == nil && screen.automaticFinish && screen.finishReminder.contains("Time limit"))
+        precondition(screen.capture?.folder?.deletingLastPathComponent().deletingLastPathComponent().path == other.path)
+        precondition(screen.destination == other && screen.storageReserveGB == 5)
+        screen.returnToPreview()
+        precondition(!screen.automaticFinish)
+        screen.destination = root
+        screen.storageReserveGB = 2
+        print("PASS cancelled storage stays out of Record. Plan applies the folder and reserve. Time limit closes the Stop prompt and asks to stop the player.")
 
         var quits = 0
         screen.quitWhenSaved = { quits += 1 }
@@ -442,6 +524,159 @@ enum PreviewTests {
         print("PASS AirPlay status tracks external player playback, buffering, route loss and first confirmation per stream.")
     }
 
+    // Inspect the actual HLS fragments after deinterlacing and compression.
+    // The Mac keeps seeing the original black frame throughout this check.
+    static func checkWaitingStream(_ screen: Screen, black: Data, picture: Data) throws {
+        let air = screen.air
+        air.sound = false
+        defer { air.stop() }
+        guard let player = air.chooseTV() else { throw ArchiveError("Missing TV player.") }
+        wait { player.timeControlStatus == .playing || air.error != nil }
+        guard let title = player.currentItem else { throw ArchiveError(air.error ?? "Missing waiting title.") }
+        precondition(air.testEncoder == nil && !screen.airExternal && player.isMuted)
+        air.simulatedRoute = true
+        wait { air.testEncoder != nil || air.error != nil }
+        guard let encoder = air.testEncoder else { throw ArchiveError(air.error ?? "Missing live encoder.") }
+        precondition(player.currentItem === title && player.timeControlStatus == .playing)
+        let folder = URL(fileURLWithPath:".build",isDirectory:true).appendingPathComponent(UUID().uuidString)
+        try LocalStore.directory(folder)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        screen.destination = folder
+        screen.quickRecord()
+        wait { screen.capture?.phase == .writing || screen.capture?.done == true }
+        guard screen.activeWriter?.recording == true else { throw ArchiveError(screen.capture?.warning ?? "Missing recording.") }
+        let silence = Data(repeating:0,count:384*4)
+        let start = DispatchTime.now().uptimeNanoseconds
+        for tick in 1...625 {
+            if encoder.queued > 4_000_000 { wait { encoder.queued <= 4_000_000 || encoder.problem != nil } }
+            if let error = air.error ?? encoder.problem { throw ArchiveError(error) }
+            let t = start+UInt64(tick)*8_000_000
+            silence.withUnsafeBytes { screen.archive(video:false,time:t,bytes:$0.baseAddress!,length:$0.count,intact:true) }
+            if tick%5 == 0 {
+                let frame = tick <= 250 ? black : picture
+                frame.withUnsafeBytes { screen.archive(video:true,time:t,bytes:$0.baseAddress!,length:$0.count,intact:true) }
+            }
+        }
+        wait { (encoder.window.status.segments >= 4 && air.phase == .sending) || air.error != nil }
+        guard var movie = encoder.window.resource("init.mp4")?.bytes else {
+            throw ArchiveError(air.error ?? "Missing waiting fragments.")
+        }
+        precondition(air.player === player && player.currentItem !== title && screen.displayedPAL == black)
+        for i in 0..<4 { movie.append(encoder.window.resource("\(i).m4s")!.bytes) }
+        air.stop()
+        screen.finishCapture()
+        wait { screen.capture?.done == true }
+        guard let recording = screen.capture?.folder, let part = screen.archive?.segments.first, part.verified else {
+            throw ArchiveError(screen.capture?.warning ?? "Missing verified master.")
+        }
+        precondition(screen.capture?.video == 125 && screen.capture?.audio == 240_000)
+        let master = SegmentPaths(recording,part).master
+        let path = folder.appendingPathComponent("live.mp4")
+        try movie.write(to:path)
+        let tools = try MediaTools.locate()
+        for second in [1,3] {
+            let frame = folder.appendingPathComponent("\(second).png")
+            _ = try tools.text(tools.ffmpeg,MediaTools.base+["-protocol_whitelist","file","-i",path.path,
+                "-ss",String(second),"-frames:v","1","-update","1",frame.path])
+            let bitmap = NSBitmapImageRep(data:try Data(contentsOf:frame))!
+            precondition(bitmap.pixelsWide == 768 && bitmap.pixelsHigh == 576)
+            let edge = bitmap.colorAt(x:48,y:48)!.redComponent
+            if second == 1 {
+                let letters = (216..<552).filter { bitmap.colorAt(x:$0,y:370)!.redComponent > 0.8 }.count
+                precondition(edge < 0.2 && letters > 20)
+            } else {
+                let blue = bitmap.colorAt(x:624,y:370)!
+                precondition(edge > 0.8 && blue.blueComponent > 0.8 && blue.redComponent < 0.2)
+            }
+            try ScreenProof.check(bitmap,named:second == 1 ? "airplay-stream-waiting" : "airplay-stream-return")
+            let raw = folder.appendingPathComponent("\(second).uyvy")
+            _ = try tools.text(tools.ffmpeg,MediaTools.base+["-protocol_whitelist","file","-i",master.path,
+                "-ss",String(second),"-frames:v","1","-pix_fmt","uyvy422","-f","rawvideo",raw.path])
+            let original = try Data(contentsOf:raw)
+            precondition(original == (second == 1 ? black : picture))
+        }
+        print("PASS decoded live HLS shows waiting text then colour bars. Both master frames match the input byte for byte.")
+    }
+
+    static func airWaitingScreen() throws {
+        let screen = Screen()
+        screen.beginSession()
+        let display = try AirWaitingScreen(wide:false)
+        let wide = try AirWaitingScreen(wide:true)
+        func frame(_ bars: (UInt8,UInt8,UInt8)...) -> Data {
+            var bytes = Data(count:PALTransport.videoSize)
+            bytes.withUnsafeMutableBytes { raw in
+                let p = raw.bindMemory(to:UInt8.self)
+                for i in stride(from:0,to:p.count,by:4) {
+                    let (u,y,v) = bars[(i%1440)*bars.count/1440]
+                    p[i] = u; p[i+1] = y; p[i+2] = v; p[i+3] = y
+                }
+            }
+            return bytes
+        }
+        let black = frame((128,16,128)), blue = frame((212,35,114))
+        func report(_ elapsed: Int, idle: Bool = false, vcr: Bool = false, sound: Bool = false, high: Int = 18) {
+            var picture = PictureEvidence(), check = IntervalCheck()
+            for _ in 0..<4 { check.add(idle ? .absent : .stable(.pal),vertical:!idle,vcr:vcr) }
+            for _ in 0..<25 { picture.add(minY:idle ? 35 : 15,maxY:idle ? 35 : high,chroma:idle ? 84 : 1) }
+            check.levels.y[high] = 100
+            check.levels.count = 100
+            screen.state = idle ? .absent : .stable(.pal)
+            screen.accept(MonitorSnapshot(elapsed:elapsed,interval:1,picture:picture,incomplete:0,
+                longestGapMS:40,samples:48000,audio:sound ? .left : .quiet,leftRMS:sound ? -22 : -77,rightRMS:-79,
+                rails:0,videoErrors:0,audioErrors:0,shortRuns:0,longRuns:0,check:check))
+            display.observe(screen)
+            wide.observe(screen)
+        }
+        black.withUnsafeBytes { screen.submit($0.bindMemory(to:UInt8.self).baseAddress!,width:720,height:576) }
+        wait { screen.displayedPAL == black }
+        report(1)
+        precondition(display.picture(black) == black)
+        report(2)
+        let normal = display.picture(black), stretched = wide.picture(black)
+        precondition(normal != black && normal != stretched && stretched != black)
+        for (frame,isWide) in [(normal,false),(stretched,true)] {
+            precondition(frame.count == PALTransport.videoSize)
+            let image = try StillFrame(source:frame,previous:nil,wide:isWide).image()
+            let bitmap = NSBitmapImageRep(cgImage:image)
+            try ScreenProof.check(bitmap,named:isWide ? "airplay-waiting-wide" : "airplay-waiting")
+        }
+        let bars = frame((128,235,128),(16,210,146),(166,170,16),(54,145,34),
+                         (202,106,222),(90,81,240),(240,41,110),(128,16,128))
+        try checkWaitingStream(screen,black:black,picture:bars)
+        var detail = black
+        detail[720*576+721] = 220
+        precondition(display.picture(detail) == detail)
+        let darkColour = frame((175,16,128))
+        precondition(display.picture(darkColour) == darkColour)
+        report(3,vcr:true)
+        precondition(display.picture(black) == black)
+        report(4)
+        report(5,sound:true)
+        precondition(display.picture(black) == black)
+        report(6)
+        report(7,high:32)
+        precondition(display.picture(black) == black)
+        report(8)
+        report(10)
+        precondition(display.picture(black) == black)
+        for i in 1...3 {
+            let stamp = UInt64(i)*40_000_000
+            blue.withUnsafeBytes { screen.submit($0.bindMemory(to:UInt8.self).baseAddress!,width:720,height:576,time:stamp) }
+            wait { screen.pictureHostNS == stamp }
+        }
+        precondition(screen.raster == .decoderBlue)
+        precondition(display.picture(blue) == blue)
+        report(11,idle:true)
+        precondition(display.picture(blue) == normal && screen.displayedPAL == blue)
+        detail = blue
+        detail[detail.count-1] += 1
+        precondition(display.picture(detail) == detail)
+        report(12,vcr:true)
+        precondition(display.picture(blue) == blue)
+        print("PASS TV waiting screen at both widths, quiet black, blue idle, first picture, colour, sync, sound and tape guards.")
+    }
+
     static func viewingTools() throws {
         let screen = Screen()
         screen.beginSession()
@@ -553,6 +788,7 @@ enum PreviewTests {
         precondition(playback.add(host:124,sample:0) == nil)
         print("PASS local audio clock, 1× and 0.9×, interrupted timeline and reset.")
         airPlaybackProgress()
+        try airWaitingScreen()
         try viewingTools()
         for page in TapeGuide.Page.allCases {
             try render(TapeGuide(page:page).frame(width:530,height:624),as:"guide-"+page.rawValue)

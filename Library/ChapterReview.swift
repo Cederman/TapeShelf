@@ -81,7 +81,8 @@ struct ChapterNavigator: View {
                     Spacer(minLength:0)
                     if !compact && !style.large {
                         ViewThatFits(in:.horizontal) {
-                            Text("Tab for next title").font(style.note).foregroundStyle(Enamel.muted).fixedSize()
+                            Text("Tab for titles · Return for controls").font(style.note).foregroundStyle(Enamel.muted).fixedSize()
+                            Text("Return for controls").font(style.note).foregroundStyle(Enamel.muted).fixedSize()
                             Color.clear.frame(width:0,height:0)
                         }
                     }
@@ -121,6 +122,14 @@ struct ChapterNavigator: View {
     }
 }
 
+extension FocusedValues {
+    private struct ChapterTools: FocusedValueKey { typealias Value = Bool }
+    var chapterTools: Bool? {
+        get { self[ChapterTools.self] }
+        set { self[ChapterTools.self] = newValue }
+    }
+}
+
 struct ChapterReview: View {
     @ObservedObject var desk: ReviewDesk
     @ObservedObject var model: ShelfModel
@@ -128,8 +137,12 @@ struct ChapterReview: View {
     let clip: TakeLink
     let compact: Bool
     @Environment(\.readingStyle) private var style
+    @Environment(\.studioCommands) private var commands
     @State private var changing: ApprovedChapter?
     @State private var previewID: String?
+    @FocusState private var focusedPreview: String?
+    @FocusState private var focusedRemove: String?
+    @State private var moveFocus: ReviewDesk.ChapterFocus?
     private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
     private var point: Int { min(max(0,clip.duration-1),player.point)/40*40 }
     private var single: Bool { compact || style.large }
@@ -180,17 +193,34 @@ struct ChapterReview: View {
         }
     }
 
+    private func canPreview(_ id: String) -> Bool {
+        player.available && ((player.auditioning && id == previewID) || (!model.transferring && !desk.findingScenes))
+    }
+
+    // Let AppKit end the text edit before moving focus. The same Return
+    // must not play, move or remove anything.
+    private func focusTools(_ id: String) {
+        DispatchQueue.main.async {
+            guard commands.active, model.inReview, !model.showingExport, model.take?.id == clip.id,
+                  desk === model.reviewDraft.desk, desk.page == .chapters, desk.chapterID == id, enabled else { return }
+            FocusCues.shared.showKeyboardFocus()
+            if canPreview(id) { focusedPreview = id }
+            else if !player.auditioning { moveFocus = ReviewDesk.ChapterFocus(id:id) }
+        }
+    }
+
     private func tools(_ row: ChapterChoice) -> some View {
         let playing = player.auditioning && row.id == previewID
         return HStack(spacing:6) {
             Button { preview(row) } label: {
                 Label(playing ? "Stop" : "Preview",systemImage:playing ? "stop.fill" : "play.fill")
             }.buttonStyle(DeckButton(compact:true))
-                .disabled(!player.available || (!playing && (model.transferring || desk.findingScenes)))
+                .focusable(true).focused($focusedPreview,equals:row.id)
+                .disabled(!canPreview(row.id))
                 .accessibilityLabel(playing ? "Stop preview" : "Preview " + row.title)
                 .help("Play a few seconds on both sides, then return to this chapter.")
             Spacer(minLength:0)
-            Menu {
+            TapeMenu(name:"Move " + row.title,radius:6,focusRequest:moveFocus?.id == row.id ? moveFocus?.request : nil) {
                 Button("Move to Playhead") { desk.placeChapter(row,at:point,model:model) }
                 Button("Adjust Time…") {
                     guard desk.saveName(model) else { return }
@@ -198,16 +228,27 @@ struct ChapterReview: View {
                     desk.chapterID = row.id
                     changing = model.take?.edits.chapters.first { $0.id == row.approval.id }
                 }
-            } label: { Image(systemName:"slider.horizontal.3").frame(width:24,height:26) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(!enabled || player.auditioning)
-                .accessibilityLabel("Move " + row.title)
+            } label: { Image(systemName:"slider.horizontal.3").frame(width:28,height:28).contentShape(Rectangle()) }
+                .disabled(!enabled || player.auditioning)
                 .help("Move to the playhead or adjust the start by frame.")
             Button { desk.removeChapter(row,model:model) } label: {
-                Image(systemName:"trash").frame(width:24,height:26)
-            }.buttonStyle(.plain)
+                Image(systemName:"trash").frame(width:28,height:28).contentShape(Rectangle())
+            }.buttonStyle(.plain).focusable(true).focused($focusedRemove,equals:row.id)
+             .tapeFocus(focusedRemove == row.id,radius:6)
+             .disabled(player.auditioning)
              .accessibilityLabel("Remove " + row.title)
              .help("Remove this chapter. Undo restores it.")
         }.disabled(!enabled)
+         .focusedValue(\.chapterTools,true)
+         .onKeyPress(keys:[.space],phases:.down) { key in
+             guard key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]),
+                   commands.active, enabled, desk === model.reviewDraft.desk,
+                   desk.page == .chapters, model.take?.id == clip.id else { return .ignored }
+             if focusedPreview == row.id, canPreview(row.id) { preview(row) }
+             else if focusedRemove == row.id, !player.auditioning { desk.removeChapter(row,model:model) }
+             else { return .ignored }
+             return .handled
+         }
     }
 
     private func card(_ row: ChapterChoice, index: Int, list: [ChapterChoice], selected: Bool) -> some View {
@@ -222,7 +263,7 @@ struct ChapterReview: View {
                 .disabled(!enabled)
             VStack(spacing:6) {
                 if model.ready?.state.canReview == true || desk.fixture {
-                    ChapterName(model:model,desk:desk,rows:list,index:index,enabled:enabled)
+                    ChapterName(model:model,desk:desk,rows:list,index:index,enabled:enabled,onCommit:{ focusTools(row.id) })
                         .frame(height:style.large ? 30 : 25).disabled(!enabled)
                 } else {
                     Text(row.title).font(style.title).textSelection(.enabled)
@@ -318,7 +359,7 @@ struct ChapterEditor: View {
                 }
             }.padding(13).background(Enamel.night,in:RoundedRectangle(cornerRadius:10))
             if let issue = desk.issue { DecisionNotice(desk:desk,text:issue) }
-            Text("The chapter is searchable in Archive and appears in the exported movie. It leaves the footage intact.")
+            Text("You can find this chapter in Archive. It appears in the reviewed MP4 and the full MKV.")
                 .font(style.label).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             Divider()
             HStack {

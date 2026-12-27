@@ -321,6 +321,8 @@ struct CaptureHardware: Equatable, Sendable {
     var revision: UInt16? = nil
     var revisionLabel: String? { revision.map { String(format:"%04x",$0) } }
     static let evc = evcDevice(revision:0)
+    // Setup guidance only. The driver reports the actual connected revision.
+    static let testedAdapterName = evcDevice(revision:0x4002).name
     static func evcDevice(revision: UInt16) -> Self {
         let suffix = revision == 0x4002 ? " V2" : ""
         return Self(name:"Elgato Video Capture" + suffix,compactName:"Elgato" + suffix,

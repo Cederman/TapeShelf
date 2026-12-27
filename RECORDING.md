@@ -10,18 +10,23 @@ Choose **Viewfinder** (⌘1). The three lights track the USB connection, incomin
 
 | On the Mac | What to do |
 |---|---|
-| **Connect a capture device** | Plug the capture device into the Mac. Tape Shelf checks automatically. If it is already connected, close any other app using it and choose **Check now**. |
-| **Ready for your tape** | Check the selected socket and the cable from the player. **Show input** reveals the raw decoder output. **Back to setup** returns to the illustrated guide. |
+| **Connect the USB adapter** | Plug Elgato Video Capture V2 into the Mac. Tape Shelf checks automatically. If it is already connected, close any other app using it and choose **Check now**. |
+| **Waiting for tape video** | Check the selected socket and the cable from the player. **Show input** reveals what the adapter sends. **Back to connection help** restores the illustration. |
 | **Stable PAL sync** | Check the actual scene and audio meters. A lens view or menu can also have stable sync. |
-| **Waiting for video to return** | Check the player and cable. When **Recording · no signal** appears, the Mac is still saving the input. |
+| **Waiting for video to return** or **Recording without video** | Check the player and cable. If the recording clock is running, the Mac is still saving the input. |
 | **Last live frame** | The image has stopped updating. Wait for fresh frames before judging the picture. |
 | **Recording paused** after USB loss | Stop the player, reconnect the capture adapter and check the picture and settings. **Ready to resume** means the picture is back and the original settings match. Select **Resume** to continue unless you enabled automatic resumption. |
+| **Different adapter**, **Different input** or **Restore settings** | Reconnect the original adapter on the same socket and restore the picture settings. To change inputs, finish this recording first. |
 
 The illustration appears over a confirmed idle field. Fresh moving or weak pictures go straight to the display. Changes in the coloured border never enter the recording, a still or AirPlay.
 
 ## Plan storage before a transfer
 
 Open **Plan** beside Record (⇧⌘R). In a narrow window look for the drive icon. The planner works before a USB device is connected. Select a local folder, set **Plan for** and choose **Keep free**. Changing the estimate never sets a timer. If you choose a time limit, the planner uses that duration.
+
+**Save Storage** closes Plan and keeps just the folder and **Keep free** setting. The folder lasts until you quit. Tape Shelf remembers **Keep free** next time you open it. **Cancel** leaves both settings unchanged.
+
+To use a title, timer or **Capture Again** for this take, choose **Start Recording** or **Arm Recording** in Plan. Both actions also save your storage settings.
 
 The initial estimate uses **1.386 GB/min** (23.1 MB/s) including a margin for the uncompressed input. With the default 2 GB reserve and at least 1 GB of working space, allow roughly the following amounts on the destination disk.
 
@@ -34,7 +39,9 @@ The initial estimate uses **1.386 GB/min** (23.1 MB/s) including a margin for th
 
 **While recording**, click the disk readout for free space, input awaiting checks, the finishing allowance and remaining time. Checked parts provide an actual average size per minute. After enough parts verify, a second estimate reflects recent compression. Noise, a slow disk or more detail can change that estimate. Allow extra space if you plan to export.
 
-**Low space** brings a warning around five minutes of conservative time left. Choose **Pause** to stop accepting new media while pending parts finish, or **Stop…** to finish the recording. Pause the physical player separately. Tape Shelf checks free space while paused. At the safety threshold it stops automatically and tries to finish admitted data. The reserve applies to quick recordings too. The allowance for finishing grows with pending work. A sudden disconnect or competing large write can still prevent a clean finish. Keep the entire folder for recovery.
+**Low space** brings a warning around five minutes of conservative time left. Choose **Pause** to stop accepting new media while pending parts finish, or **Stop…** to finish the recording. Pause the physical player separately. If space runs low while paused, free up space on the recording drive or finish the recording. Tape Shelf checks again automatically. A manual pause lasts until you choose **Resume**.
+
+During recording, Tape Shelf stops at the safety threshold and tries to finish saving what it received. The reserve applies to quick recordings too. The allowance for finishing grows with pending work. A sudden disconnect or competing large write can still prevent a clean finish. Keep the entire folder for recovery.
 
 ## Start a transfer
 
@@ -84,7 +91,7 @@ Before a long transfer, plug the Mac into power and check that the battery perce
 | **Limit → 12 seconds** | Useful for checking a sample. Once saving begins the Mac closes the recording near the selected time. A partial final frame or sound block can change the exact duration. Press **STOP** on the Panasonic separately. |
 | **Start → On playback** | Choose **Arm Recording** to wait for two consecutive qualifying one-second intervals. The app looks for the VCR signal, stable PAL, motion, detail and audio together. **Start Now** overrides the wait. **Disarm** cancels. Some quiet or damaged scenes will be missed. Use manual start to keep them. |
 | **Include up to 3 seconds** | Only while armed. The buffer stays in memory until a start. It counts toward the time limit and can include the camera's lens view. Disarming discards it. |
-| **After USB loss, resume on moving tape video with sound** | Off by default. Only applies to the current open recording. The input and controls must match and two playback intervals must qualify. **Wait for Me** returns to manual resume. The interruption remains in the report. Reopening the app never resumes recording. |
+| **Resume after USB loss when moving video and sound return** | Off by default. Applies only to this recording. The input and controls must match and two playback intervals must qualify. **Wait for Me** returns to manual resume. The report lists the interruption. A manual pause stays paused through a disconnect. Reopening the app never resumes recording. |
 | **After a gap** | **Alert only** keeps recording and shows a Check badge in the Dock. Choose an automatic finish after 2, 5, 10 or 20 idle minutes if you accept the risk of missing later material. You can also change this in **End watch** after pressing Record. |
 
 ## Blank sections and logs
@@ -111,16 +118,19 @@ Operating the player alone does not pause the Mac. It may keep saving a frozen s
 
 ## Quit safely
 
-During recording, **⌘Q** asks before stopping. Return or Escape keeps the recording going. A paused or armed recorder stays paused or armed. **Finish and Quit** saves and checks the recording, then saves the shelf before closing. **Disarm and Quit** discards the buffered lead-in. Stop the tape deck separately.
+During recording, **⌘Q** asks before stopping. Return or Escape dismisses the prompt and leaves your recording settings in effect. A manual pause stays paused. An armed or interrupted recording can still start or resume if you chose automatic playback detection. **Finish and Quit** saves and checks the recording, then saves the shelf before closing. **Disarm and Quit** discards the buffered lead-in. Stop the tape deck separately.
 
 Finish any open dialog first. If a save fails, Tape Shelf stays open so you can correct the problem and try again. Wait for checks, recovery, stills and exports to finish before quitting.
 
 ## Finish and watch
 
-1. **On the Mac**, click **Stop Recording…** or press ⇧⌘Return. Choose **Finish Recording** to end it. The Mac keeps recording while you decide if it was already running. Escape dismisses the prompt. A paused take stays paused. Disarming requires confirmation too. Timers, a chosen gap limit and low disk space can still end a recording independently. **On the Panasonic**, press the long **STOP** below PLAY. If the mechanism strains, stop the player immediately.
-2. Keep the Mac awake and the disk connected through **Checking files**. Open **Report** for the checks, timing notes and bookmarks. **Show Files** reveals the whole recording folder. Keep its parts, indexes and report together. A verified file can still contain camera noise or a poor recording. The mint segments measure the duration of checked parts. **Verified** appears after the final checks.
+1. **On the Mac**, click **Stop…** (**Stop Recording…** during Replay) or press ⇧⌘Return. Choose **Finish Recording** to end it. The Mac keeps recording while you decide if it was already running. Timers, a chosen gap limit and low disk space can still end the recording. **On the Panasonic**, press the long **STOP** below PLAY. If the mechanism strains, stop the player immediately.
+
+   Escape dismisses the prompt. A manual pause stays in effect. After a USB interruption, **Cancel** leaves automatic resume on if you chose it. Select **Wait for Me** to resume manually. Disarming requires confirmation too.
+
+2. Keep the Mac awake and the disk connected through **Checking files**. The mint segments show how much has been checked. **Files verified** confirms the files passed their checks. Play the recording to judge the picture and sound. **Report** shows the checks, timing notes and bookmarks. **Show Files** reveals the whole recording folder. Keep its parts, indexes and report together.
 3. Click **Name…** once the checks finish or edit the tape later in **Archive** (⌘2). This updates its shelf label. Its master filenames, original recording timestamp and logs stay intact.
-4. Open **Archive** to play or scrub the original. Use **Export MP4…** only if you want a separate movie. Choose **White input · mono** for this camera. **Keep elapsed time** uses black or silence for a missing track and keeps the available track. **Cut missing sections** drops both tracks at those times. **Select a range** limits the copy to your chosen interval. The master stays unchanged. Watch the three stages as the app makes the MP4, checks playback and verifies the files. Each percentage describes the current stage. Open the exported MP4 in Finder.
+4. Choose **Review in Archive** to open this recording, then press **Space** to play. For a **Recovered copy**, check the ending and any gaps. Keep the original folder. For a separate movie, see [Export a movie](ARCHIVE.md#export-a-movie).
 
 Every attempt gets a separate folder. Inside `Capture/`, Tape Shelf normally closes a part about every 15 seconds. It can check each part while the next one records. After an interruption, recovery can use the completed parts and check what survived in the last one. Keep the numbered FFV1/PCM files with their indexes.
 

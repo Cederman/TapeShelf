@@ -52,10 +52,14 @@ A different USB adapter needs a driver. The [driver checklist](HARDWARE.md#addin
 
 ## Your first recording
 
-1. Open Viewfinder on the Mac with **⌘1** and select **Composite**. Check the recording folder and the estimate for how much will fit.
-2. Press **Play** on the player. Look for a moving picture and watch the audio meters. You’ll hear the white input in mono. Press **⇧⌘L** to mute or listen again. Tape Shelf remembers your choice and still records both channels.
-3. As soon as you see a picture, you can choose **AirPlay → Start AirPlay** in Viewfinder to watch on TV. Press **⌘R** on the Mac to record. [Drag back to replay](RECORDING.md#watch-while-recording) while recording continues. Try a short recording first. Choose **Stop Recording…** and confirm. Stop the tape on the player too.
-4. Press **⌘2** to play the original in Archive. Open **Chapters** to name the breaks Tape Shelf found while recording. Try **Find Scenes** on an older tape. Choose **Export MKV** for the full recording or use **Smart Trim** to preview cuts for an MP4. **⌘3** opens the illustrated player guide.
+1. Open **Viewfinder** (⌘1). Select **Composite** for the yellow video plug. Use **Plan** (⇧⌘R) to check the folder and how much will fit. Choose **Save Storage** if you changed the folder or free space setting. Otherwise, close Plan with **Cancel**.
+2. Try a short section first. Press **Play** on the player. Check the picture and the audio meters. You’ll hear the white input in mono by default. **⇧⌘L** mutes the Mac. Tape Shelf remembers your choice and records both channels.
+3. Press **Record** (⌘R) on the Mac. Check that the recording clock advances. Choose **Stop…** and **Finish Recording**. Stop the player separately.
+4. Keep the drive connected through the file checks. Choose **Review in Archive**, then press **Space** to watch the original. Check the picture and sound before recording a whole tape.
+
+For a full pass, cue the player and start recording on the Mac before you press Play. You can [drag back to replay](RECORDING.md#watch-while-recording) while recording continues. To [watch on TV](ARCHIVE.md#watch-on-an-airplay-tv), click **AirPlay** in Viewfinder once you see a picture and choose your TV. **⌘3** opens the illustrated player guide.
+
+In **Archive** (⌘2), open **Chapters** to name the breaks Tape Shelf found while recording. Try **Find Scenes** on an older tape. Choose **Export MKV** for the full recording or use **Smart Trim** to preview cuts for an MP4.
 
 The little TV in the illustration lights up during setup and shows export progress. To hear it switch on and off, choose **Tape Shelf → CRT Sound Effects**. The sounds are off by default and stay out of recordings and exports.
 

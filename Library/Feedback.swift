@@ -1,18 +1,78 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import SwiftUI
 
+extension CaptureProfile {
+    func sameSource(as other: Self) -> Bool {
+        input == other.input && captureDevice == other.captureDevice &&
+        usbID == other.usbID && usbRevision == other.usbRevision
+    }
+}
+
+struct ResumeMismatch: Equatable {
+    let heading: String
+    let detail: String
+
+    init(current: CaptureProfile, original: CaptureProfile?) {
+        if let original, !current.sameSource(as:original) {
+            if current.input != original.input {
+                heading = "Different input"
+                detail = "Reconnect the original adapter on \(original.input), or finish this recording before switching inputs."
+            } else {
+                heading = "Different adapter"
+                let name = original.captureDevice ?? "capture adapter"
+                let revision = original.usbRevision.map { " (revision \($0))" } ?? ""
+                detail = "Reconnect the \(name)\(revision) used to start this recording."
+            }
+        } else {
+            heading = "Restore settings"
+            detail = "Restore the original picture settings before resuming." +
+                (original.map { " \($0.timing). \($0.picture)." } ?? "")
+        }
+    }
+}
+
 // Share the actual state between the monitor, full screen and the small
 // preview on the other pages. USB availability and PAL lock are independent.
 @MainActor extension Screen {
+    var storageHold: String? {
+        guard let p = capture, p.phase == .paused || p.phase == .interrupted || p.phase == .armed else { return nil }
+        guard let disk = p.storage else {
+            return p.blockedForSpace ? "Check the recording drive. Tape Shelf will check free space again automatically." : nil
+        }
+        guard !disk.mayRecord else { return nil }
+        let action = p.phase == .armed ? "disarm" : "finish this recording"
+        return "Recording needs over \(StorageText.size(disk.threshold)) free. Free up space on the recording drive or \(action)."
+    }
+
+    var captureWarning: String? {
+        guard let p = capture else { return nil }
+        // The preflight suggestion to change folders doesn't apply mid-take.
+        if storageHold != nil && p.warning == p.storage?.refusal { return nil }
+        return p.warning
+    }
+
+    var resumeMismatch: ResumeMismatch? {
+        guard capture?.phase == .interrupted || capture?.phase == .paused,
+              storageHold == nil, readyForInput, profile != originalProfile else { return nil }
+        return ResumeMismatch(current:profile,original:originalProfile)
+    }
+
+    // A weak or blank stretch is sometimes exactly what the user wants to
+    // preserve. Promote Resume on PAL lock, but allow a deliberate manual join.
+    var canResume: Bool {
+        (capture?.phase == .paused || capture?.phase == .interrupted) &&
+            readyForInput && !unsafeRetry && storageHold == nil && profile == originalProfile
+    }
+
     var readyToResume: Bool {
-        (capture?.phase == .paused || (capture?.phase == .interrupted && !choice.resumeOnPlayback)) &&
-            readyForInput && capture?.storage?.mayRecord != false && profile == originalProfile && presentation == .locked
+        canResume && (capture?.phase == .paused || !choice.resumeOnPlayback) && presentation == .locked
     }
 
     func captureHeading(_ phase: CaptureProgress.Phase) -> String {
+        if storageHold != nil { return phase == .interrupted ? "Recording paused" : phase.rawValue }
+        if let mismatch = resumeMismatch { return mismatch.heading }
         guard phase == .interrupted else { return phase.rawValue }
         if !readyForInput { return "Recording paused" }
-        if originalProfile != profile { return "Restore settings" }
         if presentation.waitingForVideo { return "Waiting for video" }
         if choice.resumeOnPlayback { return "Waiting for playback" }
         return readyToResume ? "Ready to resume" : "Check picture"

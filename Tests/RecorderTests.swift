@@ -441,7 +441,7 @@ final class Reports: @unchecked Sendable {
         precondition(kept.finished && kept.segments.count==1 && kept.incomingMS==1000)
         precondition(kept.segments[0].videoFrames==25 && kept.segments[0].soundFrames==48000)
         precondition(kept.originNS==1_200_000_000 && kept.bufferedMS==392 && kept.requestedLimitMS==1000)
-        precondition(kept.finishReason?.contains("limit") == true && !w.recording)
+        precondition(kept.finishReason?.contains("limit") == true && done.stoppedForTime && !w.recording)
         print("PASS armed start, bounded lead-in, duplicate trigger and timed finish. Exactly 25 frames and 48000 PCM frames preserved.")
 
         options.waitForPlayback = false
@@ -452,7 +452,7 @@ final class Reports: @unchecked Sendable {
         feed(timed,start:0,count:4)
         let end = notices.wait()
         let halted = try ArchiveSession.read(end.folder!)
-        precondition(halted.finished && halted.finishReason?.contains("limit") == true && end.video == 4 && !timed.recording)
+        precondition(halted.finished && halted.finishReason?.contains("limit") == true && end.stoppedForTime && end.video == 4 && !timed.recording)
         print("PASS time limit also closes the recording if the input stops delivering data.")
     }
 

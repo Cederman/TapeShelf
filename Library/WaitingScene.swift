@@ -61,28 +61,32 @@ struct WaitingScene: View {
     @Environment(\.illustrationTime) private var sample
     @State private var entered = false
     @State private var checks = 0
+    private var checkingFiles: Bool { screen.capture?.phase == .finishing }
     private var interrupted: Bool {
-        screen.capture?.phase == .interrupted || (screen.hasCapture && stage.waitingForDevice)
+        screen.capture?.phase == .interrupted || screen.capture?.phase == .paused ||
+        (screen.capture?.phase == .writing && stage.waitingForDevice)
     }
 
     private var heading: String {
+        if checkingFiles { return "Checking the recording" }
         if stage == .restart { return "Restart Tape Shelf" }
         if interrupted { return stage.waitingForDevice ? "Stop the player" : "Recording paused" }
         if screen.releasingInput { return "USB disconnected" }
         if stage.waitingForDevice && screen.probe == .checking { return "Checking USB" }
         if stage.waitingForDevice && screen.probe == .waiting { return "Waiting for USB" }
         switch stage {
-        case .needsDevice: return "Connect a capture device"
+        case .needsDevice: return "Connect the USB adapter"
         case .deviceLeft: return "Reconnect your device"
         case .starting: return "Checking USB"
         case .switching: return "Switching input"
         case .acquiring: return "Waiting for a picture"
         case .videoLeft: return "Waiting for video to return"
-        default: return "Ready for your tape"
+        default: return screen.capture?.phase == .writing ? "Recording without video" : "Waiting for tape video"
         }
     }
 
     private func detail(short: Bool) -> String {
+        if checkingFiles { return "Stop the player. Keep the recording drive connected until the checks finish." }
         if stage == .restart { return "Stop the player, finish any capture, then quit and reopen Tape Shelf." }
         if screen.releasingInput {
             return interrupted ? "Recording paused. Releasing the USB connection before retrying." :
@@ -90,17 +94,19 @@ struct WaitingScene: View {
         }
         if interrupted {
             if stage.waitingForDevice { return "Recording paused. Reconnect the device and check the picture before resuming." }
-            return screen.choice.resumeOnPlayback ? "Check the player and cable. Recording resumes when moving video and sound return." :
+            if screen.storageHold != nil { return "Keep the player stopped while you check the recording drive." }
+            if let mismatch = screen.resumeMismatch { return mismatch.detail }
+            return screen.capture?.phase == .interrupted && screen.choice.resumeOnPlayback ? "Check the player and cable. Recording resumes when moving video and sound return." :
                 "The capture device is connected. Check the player and video cable before choosing Resume."
         }
         if stage.waitingForDevice && screen.probe == .waiting {
-            return short ? "Check the USB plug and close other capture apps." :
-                "Check the USB plug and close any other app using the device. Tape Shelf will keep looking."
+            return short ? "Check the \(CaptureHardware.evc.compactName) USB plug and close other capture apps." :
+                "Check the \(CaptureHardware.testedAdapterName) connection and close any other app using it. Tape Shelf will keep looking."
         }
         switch stage {
         case .needsDevice:
-            return short ? "Plug the capture device into this Mac." :
-                "Plug the capture device into this Mac. If it’s already connected, close any other app using it."
+            return short ? "Plug \(CaptureHardware.testedAdapterName) into this Mac." :
+                "Plug \(CaptureHardware.testedAdapterName) into this Mac. If it’s already connected, close any other app using it."
         case .deviceLeft:
             return "Stop the player and plug the capture device back in."
         case .starting: return "Connect the capture device to this Mac."
@@ -110,7 +116,7 @@ struct WaitingScene: View {
             if screen.capture?.phase == .writing { return "Video dropped out. Your Mac is still recording." }
             return "The capture device is connected. Check the player and video cable."
         default:
-            if screen.capture?.phase == .writing { return "Your Mac is recording. Check the player and the video cable." }
+            if screen.capture?.phase == .writing { return "Check the player and video cable. The Mac is saving the input." }
             let plug = screen.connector == .composite ? "yellow video plug" : "S-Video cable"
             return "Check the "+plug+" and press Play on your player."
         }
@@ -188,14 +194,14 @@ struct WaitingScene: View {
                             .tracking(tight ? -0.3 : -0.65)
                             .foregroundStyle(Enamel.type).tapeHeading()
                             .lineLimit(2).minimumScaleFactor(0.82)
-                        if !tiny || interrupted || stage == .restart {
+                        if !tiny || interrupted || checkingFiles || stage == .restart {
                             Text(detail(short:tight)).font(tiny ? style.note : tight ? style.label : wide ? .system(size:style.large ? 18 : 16) : style.body)
                                 .lineSpacing(tiny ? 0 : tight ? 1 : 3)
                                 .foregroundStyle(Enamel.type.opacity(style.strong ? 1 : 0.88))
                                 .fixedSize(horizontal:false,vertical:true)
                         }
                     }
-                    if stage.waitingForDevice || stage.waitingForVideo {
+                    if !checkingFiles && (stage.waitingForDevice || stage.waitingForVideo) {
                         if !tiny || (!interrupted && free >= 79) { actions(tight:tight).padding(.top,tight ? 0 : 4) }
                     }
                 }

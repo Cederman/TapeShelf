@@ -76,13 +76,18 @@ extension PreviewTests {
     // the same HLS presentation the TV would request over the network.
     @MainActor static func archiveAirPlay(_ deck: FamilyPlayer, _ anchor: Int, _ cut: ReviewedCut) throws {
         func prepare() throws -> AVPlayer {
-            deck.prepareTV(on:.loopback)
+            let choice = deck.chooseTV()
+            deck.pickerChanged(true)
+            precondition(choice != nil && deck.live?.airPickerOpen == true && !deck.onTV)
+            deck.pickerChanged(false)
             wait { deck.tvReady || deck.tvIssue != nil }
             guard let tv = deck.tv else { throw ArchiveError(deck.tvIssue ?? "No AirPlay player.") }
+            precondition(choice === tv.player && deck.live?.airPickerOpen == false && !deck.onTV)
             precondition(!tv.player.allowsExternalPlayback && tv.player.isMuted && !tv.streaming)
             return tv.player
         }
         let player = try prepare()
+        precondition(deck.muteAction == (deck.muted ? "Unmute Mac playback" : "Mute Mac playback"))
         deck.externalPlaybackChanged(true)
         precondition(deck.waitingForTVPlay && !deck.running && deck.tvMessage != nil)
         wait { player.timeControlStatus == .playing && (player.currentItem?.presentationSize.width ?? 0) > 0 }
@@ -104,6 +109,7 @@ extension PreviewTests {
         }
         precondition(url.host == "127.0.0.1" && url.pathExtension == "m3u8")
         precondition(abs(item.duration.seconds-8) < 0.02 && deck.running && deck.onTV && deck.live?.reviewAudio == true)
+        precondition(deck.muteAction == (deck.muted ? "Unmute TV playback" : "Mute TV playback"))
         precondition(!deck.waitingForTVPlay && title.url.path != url.path)
         deck.pause()
         deck.externalPlaybackChanged(true)
@@ -120,6 +126,7 @@ extension PreviewTests {
         deck.externalPlaybackChanged(false)
         wait { !deck.pendingSeek }
         precondition(player.currentItem == nil && deck.tv == nil && deck.master?.current?.stamp == 6120)
+        precondition(deck.muteAction.hasSuffix("Mac playback"))
 
         // Start on the Mac, then select the TV. No title should interrupt
         // playback. Disconnecting hands the clock back to the original.

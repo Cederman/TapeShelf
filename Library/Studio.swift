@@ -111,6 +111,7 @@ enum StudioPage: String, CaseIterable {
     @discardableResult func select(_ destination: StudioPage) -> Bool {
         guard destination != page else { return true }
         guard !screen.archiveWindow, screen.stopRequest == nil else { return false }
+        if page == .live && screen.air.phase == .choose { screen.air.stop() }
         let leavingArchive = page == .archive
         page = destination
         if leavingArchive {
@@ -121,7 +122,7 @@ enum StudioPage: String, CaseIterable {
     }
 
     var canGoBack: Bool {
-        page == .archive && library.inReview && !library.reviewDraft.changing &&
+        page == .archive && (library.showingExport || (library.inReview && !library.reviewDraft.changing)) &&
             NSApp.keyWindow?.sheetParent == nil && NSApp.keyWindow?.attachedSheet == nil
     }
     func goBack() {
@@ -450,6 +451,7 @@ private struct InputGlance: View {
     }
     private var subtitle: String {
         if let p = screen.capture, !p.done {
+            if screen.storageHold != nil { return "Check the recording drive" }
             if p.phase == .paused { return "Pause the player separately" }
             if p.phase == .interrupted {
                 if screen.readyToResume { return "Picture restored" }

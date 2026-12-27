@@ -26,7 +26,7 @@ Click a chapter flag to jump to it. Closely spaced flags appear as short ticks. 
 1. In **Smart Trim**, choose a section. Read why it was marked. **Original** plays near its start. **Preview Join** plays the short stretch before and after the proposed cut and returns to your position.
 2. Choose **Keep** to protect that suggestion, or **Remove** to save a cut for export. The sliders button adjusts the boundaries by one frame or one second. **New Cut…** starts at the playhead. **Apply Cut** saves your boundaries.
 3. **Select Likely Blanks** selects only the strongest remaining candidates. It leaves about a second of material at each inside edge. Review the shaded areas before exporting. Use **Undo** (⌘Z) for recent changes in this clip.
-4. Check **Export** in the review panel for the remaining movie duration. **Export…** (⌘E) opens a summary of the proposed movie. Check the duration, removed ranges, chapter times, picture and sound before starting the export.
+4. Choose **Export MP4…** (⌘E) to review the movie duration, removed ranges, chapter times, picture and sound before starting the export.
 
 The project saves your decisions separately from the measurements. A valid, finished [signal log](CAPTURE-LOG.md) supplies the evidence. A missing or inconsistent log leaves manual trimming available. Long idle, dark, quiet camera and quiet still sections become visible for inspection after 8, 12, 20 and 30 seconds respectively. Batch selection requires at least 15 seconds of steady idle video with consistent low sound and evidence of recorded activity nearby. A marked moment or chapter within two seconds protects the section. The one exception is an untouched automatic chapter right where playback resumes. A cut cannot remove an existing moment or chapter.
 
@@ -41,7 +41,7 @@ If footage repeats, mark the repeated section with **New Cut…**. Compare **Ori
 Tape Shelf looks for scene changes as you record. After the file checks it saves up to 254 breaks in the project, leaving room for **Opening** in an MP4. It skips samples when the recorder is busy. A short recording or one without a usable signal log may open without chapters.
 
 1. Open **Chapters** (⌥⌘3). To check an older recording or look for missed scenes, choose **Find Scenes** or **Scan Again**. This reads the originals on your Mac and can take a while. Cancelling keeps your saved chapters.
-2. Review the pictures in time order. Each card shows the start time and a picture from just after the break when one is available. Click the title to rename it. **Tab** saves and moves to the next title. **Shift-Tab** goes back. Leave a name such as **Chapter 2** if you’re unsure.
+2. Review the pictures in time order. Each card shows the start time and a picture from just after the break when one is available. Click a title to rename it. **Tab** saves and moves to the next title. **Shift-Tab** goes back. **Return** saves and focuses **Preview**, or **Move** when preview is unavailable. Press **Space** to use that control.
 3. Choose **Preview** to play a few seconds on either side. The playhead and keyboard focus return to that chapter.
 4. Drag the playhead to a scene and choose **Add at Playhead**. To move an existing chapter, open the sliders on its card and choose **Move to Playhead** or **Adjust Time…**. The latter lets you step one frame at a time.
 5. Click the bin to remove a false break. **⌘Z** restores it. While typing, **⌘Z** undoes text changes. After you save, it undoes one edit at a time. The detected chapters are your starting point.
@@ -63,7 +63,7 @@ Compatible players can navigate the [Matroska chapters](https://www.rfc-editor.o
 
 ## Check the exported movie
 
-For a smaller movie, choose **MP4…** (⌘E) in Chapters. The reviewed MP4 removes the chosen time from both picture and sound. It keeps both tracks aligned across input gaps. Chapter times move with the edits. For example, cutting 0:22–0:41 from a 1:32 recording leaves 1:13. A chapter at 1:04 then starts at 0:45. When needed, the MP4 starts with an **Opening** chapter. The accompanying JSON lists source cuts and mapped chapter positions. Keep it with the MP4.
+For a smaller movie, choose **Export MP4…** (⌘E) in Chapters. The reviewed MP4 removes the chosen time from both picture and sound. It keeps both tracks aligned across input gaps. Chapter times move with the edits. For example, cutting 0:22–0:41 from a 1:32 recording leaves 1:13. A chapter at 1:04 then starts at 0:45. When needed, the MP4 starts with an **Opening** chapter. The accompanying JSON lists source cuts and mapped chapter positions. Keep it with the MP4.
 
 A separately saved **In** and **Out** range belongs to **… → Export a Range…**. The reviewed export uses the full source with only the cuts you selected. Keep a backup of the complete capture folders and the [shelf index](ARCHIVE.md#move-or-back-up).
 

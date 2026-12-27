@@ -59,8 +59,11 @@ struct CaptureProgress: Sendable {
     var remainingSeconds: Int?
     var estimatedSeconds: Int?
     var storage: StorageBudget?
+    var blockedForSpace = false
     var stoppedForSpace = false
     var stopReason: String?
+    static let timeLimitReason = "Selected time limit reached."
+    var stoppedForTime: Bool { stopReason == Self.timeLimitReason }
     var checkedBytes: Int64 = 0
     var checkedBytesPerMinute: Int64?
     var stagingBytes: Int64 = 0
@@ -183,7 +186,6 @@ final class CaptureWriter: @unchecked Sendable {
     private var pendingEncodingBytes: Int64 = 0
     private var checkedLengthMS = 0
     private var hasMeasuredAll = true
-    private var blockedForSpace = false
     private var pendingManualJoin = false
     private var storageRate = StorageRate()
     private var lastUpdateMS = -250
@@ -410,7 +412,7 @@ final class CaptureWriter: @unchecked Sendable {
         let generation = limitGeneration
         let token = DispatchWorkItem { [weak self] in
             guard let self, self.limitGeneration == generation, !self.ending else { return }
-            self.finish(note:"Selected time limit reached.")
+            self.finish(note:CaptureProgress.timeLimitReason)
         }
         limitToken = token
         io.asyncAfter(deadline:.now() + .milliseconds(duration),execute:token)
@@ -421,7 +423,7 @@ final class CaptureWriter: @unchecked Sendable {
         guard let start = limitStartNS, block.hostNS >= start,
               block.hostNS-start >= UInt64(max(0,maxMS-limitBaseMS))*1_000_000 else { return false }
         lock.withLock { closing = true; accepting = false }
-        session.finishReason = "Selected time limit reached."
+        session.finishReason = CaptureProgress.timeLimitReason
         end(nil)
         return true
     }
@@ -709,14 +711,14 @@ final class CaptureWriter: @unchecked Sendable {
                         progress.remainingSeconds = nil
                         progress.estimatedSeconds = nil
                         progress.warning = error.localizedDescription
-                        blockedForSpace = true
+                        progress.blockedForSpace = true
                         send()
                         return
                     }
                     guard budget.mayRecord else {
                         progress.warning = budget.refusal
-                        if !blockedForSpace { log("resumeRefused") { $0.reason = "lowDiskSpace" } }
-                        blockedForSpace = true
+                        if !progress.blockedForSpace { log("resumeRefused") { $0.reason = "lowDiskSpace" } }
+                        progress.blockedForSpace = true
                         send()
                         return
                     }
@@ -745,7 +747,7 @@ final class CaptureWriter: @unchecked Sendable {
                         }
                         return
                     }
-                    blockedForSpace = false
+                    progress.blockedForSpace = false
                     lastSpaceMS = latestMS
                     if manual {
                         pendingManualJoin = latestMS > 0
@@ -825,17 +827,17 @@ final class CaptureWriter: @unchecked Sendable {
                     let budget = try self.readSpace()
                     if !budget.mayRecord {
                         self.progress.warning = budget.refusal
-                        self.blockedForSpace = true
-                    } else if self.blockedForSpace {
+                        self.progress.blockedForSpace = true
+                    } else if self.progress.blockedForSpace {
                         self.progress.warning = nil
-                        self.blockedForSpace = false
+                        self.progress.blockedForSpace = false
                     }
                 } catch {
                     self.progress.storage = nil
                     self.progress.remainingSeconds = nil
                     self.progress.estimatedSeconds = nil
                     self.progress.warning = error.localizedDescription
-                    self.blockedForSpace = true
+                    self.progress.blockedForSpace = true
                 }
             }
             self.send()

@@ -7,6 +7,7 @@ struct ReviewRoom: View {
     let clip: TakeLink
     let message: String?
     let height: CGFloat
+    let editingRange: Bool
     @Environment(\.readingStyle) private var style
     private var compact: Bool { height < 240 }
     private var state: TakeState { model.entry(for:clip)?.state ?? .missing }
@@ -20,9 +21,12 @@ struct ReviewRoom: View {
         }
     }
     private var detail: String {
+        if editingRange && state == .missing && model.alternate == nil {
+            return "Reconnect the drive and refresh. To locate another folder, cancel the range first."
+        }
         switch state {
         case .missing: return model.alternate != nil ? "Choose the folder with this project and its original files." :
-            "Connect the drive and choose Refresh. If you moved the recording, choose Locate Recording."
+            "Reconnect the drive and refresh, or choose the folder you moved."
         case .changed: return "Choose the recording folder containing the matching originals."
         case .unfinished,.incomplete: return "Open the recovery tools or locate a complete recording folder."
         case .busy: return "Refresh Archive once the file checks finish."
@@ -34,16 +38,16 @@ struct ReviewRoom: View {
         switch state {
         case .missing,.changed:
             if state == .missing && model.alternate == nil {
-                Button("Refresh") { model.refresh() }
+                Button("Refresh") { model.refresh() }.buttonStyle(DeckButton(finish:.glass,compact:compact))
             }
-            Button("Locate Recording…") { model.locate(clip) }
+            Button("Locate Recording…") { model.locate(clip) }.disabled(editingRange)
         case .unfinished,.incomplete:
-            Button("Open in Viewfinder") { model.restore(clip) }
-            Button("Locate Recording…") { model.locate(clip) }.buttonStyle(DeckButton(compact:true))
+            Button("Open in Viewfinder") { model.restore(clip) }.disabled(editingRange)
+            Button("Locate Recording…") { model.locate(clip) }.buttonStyle(DeckButton(compact:true)).disabled(editingRange)
         case .busy: EmptyView()
         case .review,.ready:
             Button("Try Again") { model.refresh() }
-            Button("Locate Recording…") { model.locate(clip) }
+            Button("Locate Recording…") { model.locate(clip) }.disabled(editingRange)
         }
     }
 
@@ -55,6 +59,13 @@ struct ReviewRoom: View {
             VStack(alignment:.leading,spacing:7) { actions }
                 .buttonStyle(DeckButton(finish:.primary,compact:compact))
                 .disabled(model.fileBusy)
+            if state == .missing && model.alternate == nil {
+                VStack(alignment:.leading,spacing:2) {
+                    Text("Last location").font(style.note.weight(.medium)).foregroundStyle(Enamel.gold)
+                    Text(clip.savedFolderPath).font(style.note).textSelection(.enabled)
+                        .fixedSize(horizontal:false,vertical:true)
+                }
+            }
         }
     }
 }

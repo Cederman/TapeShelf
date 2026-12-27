@@ -85,6 +85,9 @@ import SwiftUI
         for phase in [CaptureProgress.Phase.verified,.review,.failed] {
             precondition(CaptureSpeech(phase:phase).change(from:first) != nil)
         }
+        let playbackEnded = CaptureSpeech(offline:true,export:.mp4)
+        precondition(playbackEnded.change(from:CaptureSpeech(export:.working)) == ExportFeedback.mp4.rawValue)
+        precondition(playbackEnded.change(from:playbackEnded) == nil)
         print("PASS announcement transitions, 250 quiet recording updates and countdown ticks, spoken units and silence.")
     }
 
@@ -324,6 +327,9 @@ import SwiftUI
         precondition(!commands.validateMenuItem(back))
         commands.selectTool(tools[0])
         precondition(model.reviewDraft.desk.page == .chapters)
+        state.goBack()
+        model.back()
+        precondition(model.inReview && model.reviewDraft.changing)
         model.reviewDraft.changing = false
         commands.selectTool(tools[0])
         precondition(model.reviewDraft.desk.page == .notes)
@@ -355,10 +361,139 @@ import SwiftUI
         print("PASS 300 immediate page changes, retained shortcuts scoped, and stop confirmation cannot be parked.")
     }
 
+    static func missingRecordings() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Missing-\(UUID().uuidString)")
+        let model = ShelfModel(screen:fixture(),store:CatalogStore(directory:root),movies:root)
+        precondition(!model.results.allFoldersMissing)
+        let names = ["Beach day","School play","Snow in April","New Year","Camping"]
+        for (i,name) in names.enumerated() {
+            var sample = ArchiveSession(profile:CaptureProfile())
+            sample.title = name
+            sample.created = Date(timeIntervalSince1970:1_611_000_000-Double(i)*7200)
+            sample.tapeID = UUID(uuidString:"AB12C\(i)00-0000-4000-8000-000000000000")!
+            let folder = URL(fileURLWithPath:"/Volumes/Family tapes/Movies/VHS 1998-06-12 Beach \(i+1)",isDirectory:true)
+            var take = TakeLink(sample,at:folder)
+            take.duration = (i+1)*92_000
+            let label = TapeLabel(name:name,ink:TapeInk.allCases[i])
+            model.index.tapes.append(TapeCard(id:sample.tapeID,label:label,takes:[take]))
+            model.entries[take.id] = ShelfEntry(state:.missing)
+        }
+        model.index.selected = model.index.tapes[0].id
+        let saved = model.index
+        let first = saved.tapes[0]
+        precondition(model.results.allFoldersMissing)
+        precondition(NSImage(systemSymbolName:TapeBadge(state:.missing).symbol,accessibilityDescription:nil) != nil)
+        model.index.style = .grid
+        try render(ArchiveView(model:model),as:"folders",width:1230,height:752)
+        for layout in ShelfStyle.allCases {
+            model.index.style = layout
+            try render(ArchiveView(model:model),as:"folders-"+layout.rawValue,width:706,height:522,enhanced:true)
+        }
+        model.select(first)
+        try render(ArchiveView(model:model),as:"folder-detail",width:1060,height:784)
+        try render(ArchiveView(model:model),as:"folder-detail-large",width:706,height:522,enhanced:true)
+        model.back()
+        precondition(model.index.tapes == saved.tapes && model.visible.count == 5 && model.player.master == nil)
+        let link = first.takes[0]
+        precondition(link.savedFolderPath == link.path)
+        model.entries[link.id] = nil
+        precondition(!model.results.allFoldersMissing)
+        model.entries[link.id] = ShelfEntry(state:.ready)
+        model.filter = .missing
+        precondition(!model.results.allFoldersMissing && model.visible.count == 4)
+        model.entries[link.id] = ShelfEntry(state:.missing)
+        precondition(model.results.allFoldersMissing && model.visible.count == 5)
+        model.index.tapes[0].takes = []
+        precondition(model.results.allFoldersMissing)
+        for i in model.index.tapes.indices { model.index.tapes[i].takes = [] }
+        precondition(!model.results.allFoldersMissing)
+        print("PASS five missing folders kept their labels and locations. A partial reconnect cleared the warning even with Locate folder selected.")
+    }
+
+    private static func checkSearch(_ model: ShelfModel) throws {
+        let original = model.index
+        let tape = original.tapes[0]
+        let clip = tape.takes[0]
+        let entry = model.entries[clip.id]!
+        let mark = entry.session!.moments.first { $0.atMS == 14_160 }!
+        model.search = "Båten kommer"
+        precondition(model.visible.count == 1 && model.results.positions[tape.id]?.time == 14_160)
+        try render(ArchiveView(model:model),as:"moment-search",width:906,height:702)
+        try render(ArchiveView(model:model),as:"moment-large",width:706,height:522,enhanced:true)
+        model.index.selected = model.index.tapes.last?.id
+        try render(ArchiveView(model:model),as:"unique-match",width:706,height:522,enhanced:true)
+        precondition(model.index.selected != tape.id)
+        model.openResult(model.visible[0])
+        precondition(model.inReview && model.take?.id == clip.id && !model.player.running)
+        precondition(model.player.point == 14_160 && model.reviewDraft.selectedNote == mark.ribbonID)
+        precondition(model.reviewNotes.first { $0.id == model.reviewDraft.selectedNote }?.kind == .moment)
+        try render(ArchiveView(model:model),as:"moment-result",width:906,height:702)
+        model.back()
+        precondition(model.search == mark.name && model.index.selected == tape.id)
+        model.search = "missing search"
+        try render(ArchiveView(model:model),as:"empty-query",width:706,height:522,enhanced:true)
+
+        // A later clip was previously focused. The search target wins only
+        // for an explicit open from the shelf and only if it is unambiguous.
+        let second = model.index.tapes.remove(at:1).takes[0]
+        model.index.tapes[0].takes.append(second)
+        model.index.focused = second.id
+        model.search = "  båTEN  "
+        model.openResult(model.visible[0])
+        precondition(model.take?.id == clip.id && model.player.point == 14_160)
+        model.back()
+        model.select(model.visible[0],take:second.id)
+        precondition(model.take?.id == second.id && model.player.point == 0)
+        model.back()
+        let chapter = ApprovedChapter(atMS:24_000,title:"Sista badet",suggestedMS:24_000)
+        var edits = TapeEdits()
+        try edits.approve(chapter)
+        model.index.tapes[0].takes[1].decisions = edits
+        model.index.focused = clip.id
+        model.search = "sista badet"
+        model.openResult(model.visible[0])
+        precondition(model.take?.id == second.id && model.player.point == 24_000 && !model.player.running)
+        precondition(model.reviewDraft.desk.page == .chapters && model.reviewDraft.desk.chapterID == "hint-24000")
+        precondition(model.reviewDraft.desk.focus == nil && model.reviewDraft.desk.pendingName == nil)
+        model.back()
+        model.search = mark.name
+        model.index.tapes[0].label.notes = mark.name
+        precondition(model.results.positions[tape.id] == nil)
+        model.index.tapes[0].label.notes = ""
+        model.entries[clip.id]?.session?.moments.append(ArchiveMark(atMS:17_000,name:mark.name))
+        precondition(model.results.positions[tape.id] == nil)
+        model.openResult(model.visible[0])
+        precondition(model.player.point == 0 && model.reviewDraft.selectedNote == nil)
+        model.back()
+        model.entries[clip.id] = entry
+        model.entries[clip.id]?.state = .missing
+        precondition(model.results.positions[tape.id] == nil)
+        model.entries[clip.id] = entry
+        model.search = ""
+        model.select(model.index.tapes[0],take:clip.id)
+        let range = ClipRange(start:14_160,end:48_800)
+        model.reviewDraft.trim = range
+        model.reviewDraft.changing = true
+        model.select(model.index.tapes[0],take:second.id)
+        model.back()
+        precondition(model.inReview && model.take?.id == clip.id && model.canEditRange)
+        model.saveRange()
+        precondition(model.take?.trim == range && !model.reviewDraft.changing)
+        model.reviewDraft.changing = true
+        model.reviewDraft.trim = ClipRange()
+        model.cancelRange()
+        precondition(!model.reviewDraft.changing && model.take?.trim == range)
+        model.back()
+        model.index = original
+        print("PASS exact named moment beside a simultaneous signal warning, chapter in another clip, explicit selection, ambiguous and missing matches.")
+    }
+
     static func navigation() throws {
+        try missingRecordings()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Navigation-\(UUID().uuidString)")
         let model = ShelfModel(screen:fixture(),store:CatalogStore(directory:root),movies:root)
         InterfaceLab.populate(model,root:root)
+        try checkSearch(model)
         let encoded = try JSONEncoder().encode(model.index)
         let restored = try JSONDecoder().decode(FamilyCatalog.self,from:encoded)
         precondition(restored == model.index && Set(restored.tapes.map(\.label.format)) == Set(TapeSize.allCases))
@@ -419,7 +554,45 @@ import SwiftUI
         try render(ArchiveView(model:model),as:"review-regular",width:1060,height:784)
         try render(ArchiveView(model:model),as:"review-large",width:706,height:522,enhanced:true)
         try ReviewDeskTests.run(model)
+        let background = ReviewJob()
+        background.update(.copy,50_600,92_000,"Picture & sound",lossless:true)
+        model.rehearseExport(background)
+        model.returnToReview(background)
         model.back()
+        try render(ArchiveView(model:model),as:"export-on-shelf",width:706,height:522,enhanced:true)
+        precondition(!model.inReview && model.exportPage?.minimized == true && model.screen.exportJob === background)
+        model.showExport(background)
+        precondition(model.showingExport && model.exportReturnTitle == "Browse While Exporting")
+        try render(ArchiveView(model:model),as:"export-shelf-active",width:706,height:522,enhanced:true)
+        model.returnToReview(background)
+        try background.publish(lossless:true) {}
+        let summary = ExportSummary(file:root.appendingPathComponent("Recording.mkv"),durationMS:92_000,chapters:3)
+        model.rehearseExport(background,outcome:.saved(summary))
+        precondition(model.exportPage?.outcome == .saved(summary) && model.exportPage?.rehearsal == true)
+        try render(ArchiveView(model:model),as:"export-shelf-summary",width:706,height:522,enhanced:true)
+        let state = StudioState(library:model)
+        precondition(state.select(.archive) && !state.canGoBack)
+        model.showExport(background)
+        precondition(state.canGoBack && model.exportReturnTitle == "Back to Archive")
+        try render(ArchiveView(model:model),as:"flow-shelf-result",width:706,height:522,enhanced:true)
+        state.goBack()
+        precondition(!model.inReview && !model.showingExport && model.exportPage == nil && !state.canGoBack)
+        model.select(model.index.tapes[0])
+        let next = ReviewJob()
+        model.rehearseExport(next)
+        model.returnToReview(next)
+        model.back()
+        model.rehearseExport(next,outcome:.cancelled)
+        model.select(model.index.tapes[1])
+        let other = model.take?.id
+        model.showExport(background)
+        precondition(model.inReview && !model.showingExport && model.exportPage?.job === next)
+        model.showExport(next)
+        precondition(model.showingExport && model.exportReturnTitle == "Back to Review")
+        model.returnToReview(next)
+        precondition(model.inReview && model.take?.id == other && model.exportPage == nil)
+        model.back()
+        print("PASS background export and summary follow the job to the shelf. Back closes the summary, with simulated file actions still disabled.")
         print("PASS stable order for 2,000 simultaneous events and both directions across a bookmark and a timed issue.")
         model.index.groupEras = false
         model.index.selected = model.index.tapes[3].id

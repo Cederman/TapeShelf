@@ -25,6 +25,12 @@ struct StopRequest: Identifiable, Equatable {
 }
 
 @MainActor extension Screen {
+    var finishReminder: String {
+        if capture?.stoppedForSpace == true { return "Stopped to keep disk space free. Stop the player separately." }
+        if capture?.stoppedForTime == true { return "Time limit reached. Stop the player separately." }
+        return "Idle limit reached. Stop the player separately."
+    }
+
     // Let the display sleep. The recorder, its file checks and USB delivery
     // must continue even when the window is covered, minimised or off Space.
     static var recordingActivity: ProcessInfo.ActivityOptions {
@@ -61,6 +67,7 @@ struct StopConfirmation: View {
     private var paused: Bool { screen.capture?.phase == .paused || screen.capture?.phase == .interrupted }
     private var keepTitle: String {
         if request.disarm { return "Stay Armed" }
+        if screen.capture?.phase == .interrupted && screen.choice.resumeOnPlayback { return "Cancel" }
         return paused ? "Keep Paused" : "Keep Recording"
     }
     private var action: String {
@@ -90,7 +97,7 @@ struct StopConfirmation: View {
             return state + " Finish Recording saves and checks the files. You can keep watching Replay from the same place. Stop the tape player separately."
         }
         if paused { return "Recording is paused. Choose Finish Recording to check the saved parts and close the recording. Stop the player separately." }
-        return "Tape Shelf keeps recording while this window is open. Choose Finish Recording to save and check the files. Stop the player separately."
+        return "Recording continues while you decide. Choose Finish Recording to save and check the files. Stop the player separately."
     }
 
     var body: some View {
@@ -108,6 +115,15 @@ struct StopConfirmation: View {
             }
             Text(explanation).font(style.body).foregroundStyle(Enamel.muted)
                 .lineSpacing(2).fixedSize(horizontal:false,vertical:true)
+            if screen.choice.seconds > 0, !request.disarm,
+               screen.capture?.phase == .writing || screen.capture?.phase == .interrupted {
+                Text("The \(StorageText.duration(screen.choice.seconds)) recording limit still applies.")
+                    .font(style.label).foregroundStyle(Enamel.gold)
+            }
+            if screen.capture?.phase == .interrupted, screen.choice.resumeOnPlayback {
+                Text("If you cancel, recording can resume when moving video and sound return.")
+                    .font(style.label).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
+            }
             if let p = screen.capture, p.lowSpace && p.phase == .writing {
                 Text("Tape Shelf can still stop when disk space is low.").font(style.label)
                     .foregroundStyle(Enamel.gold)

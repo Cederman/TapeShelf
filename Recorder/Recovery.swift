@@ -2,6 +2,26 @@
 import Foundation
 import Darwin
 
+extension ArchiveEvent {
+    // Keep the source ID in the report. This line at zero is provenance,
+    // not a signal failure or a reason to seek to the first picture.
+    private static let recoveryPrefix = "Recovered copy of "
+    private static let recoverySuffix = ". Check the ending."
+    static func recovery(of id: UUID) -> Self {
+        Self(atMS:0,track:"Session",reason:recoveryPrefix + id.uuidString + recoverySuffix)
+    }
+    var isRecoveryNote: Bool {
+        guard atMS == 0, track == "Session", reason.hasPrefix(Self.recoveryPrefix),
+              reason.hasSuffix(Self.recoverySuffix) else { return false }
+        let id = reason.dropFirst(Self.recoveryPrefix.count).dropLast(Self.recoverySuffix.count)
+        return UUID(uuidString:String(id)) != nil
+    }
+}
+
+extension ArchiveSession {
+    var recoveredCopy: Bool { events.contains(where:\.isRecoveryNote) }
+}
+
 // Recovery never resumes an old session or modifies the source media. Closed
 // files are rechecked. Only whole journalled packets are copied from a spool.
 enum ArchiveRecovery {
@@ -98,7 +118,7 @@ enum ArchiveRecovery {
             copy.moments[i].estimated = true
         }
         copy.activePart = nil
-        copy.events.append(ArchiveEvent(atMS:0,track:"Session",reason:"Recovered copy of " + previous.id.uuidString + ". Check the ending."))
+        copy.events.append(.recovery(of:previous.id))
         if let message = previous.failure {
             copy.events.append(ArchiveEvent(atMS:previous.incomingMS,track:"Session",reason:message))
         }

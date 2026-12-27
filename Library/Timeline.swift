@@ -12,7 +12,7 @@ struct ReviewCue {
     init?(_ source: ArchiveSession) {
         guard source.finished, source.failure == nil, source.captureLog?.issue == nil,
               source.evidence?.warning == nil, source.segments.allSatisfy({ $0.error == nil }) else { return nil }
-        let flags = source.events + source.segments.flatMap(\.events)
+        let flags = source.events.filter { !$0.isRecoveryNote } + source.segments.flatMap(\.events)
         let incomplete = source.segments.reduce(0) { $0 + $1.damaged }
         if incomplete > 0, let first = source.segments.first(where:{ $0.damaged > 0 }) {
             atMS = first.events.first { !$0.uncertain && $0.reason == "Incomplete frame" }?.atMS ?? first.startMS
@@ -22,6 +22,10 @@ struct ReviewCue {
             message = event.reason
         } else { return nil }
     }
+}
+
+extension ArchiveMark {
+    var ribbonID: String { "live-" + id.uuidString }
 }
 
 struct RibbonNote: Identifiable, Equatable {
@@ -118,10 +122,11 @@ struct RibbonNote: Identifiable, Equatable {
         for mark in source.moments {
             let frame = mark.part.flatMap { p in mark.frame.map { f in "Part \(p) · frame \(f)" } }
             let hint = (mark.estimated ? "Preview time estimated" : "Marked live") + (mark.uncertain == true ? " · stale or interrupted" : "")
-            items.append(Self(id:"live-"+mark.id.uuidString,time:mark.atMS,name:mark.name,kind:.moment,
+            items.append(Self(id:mark.ribbonID,time:mark.atMS,name:mark.name,kind:.moment,
                               detail:frame.map { $0 + " · " + hint } ?? hint))
         }
         for (i,event) in (source.events + source.segments.flatMap(\.events)).enumerated() {
+            if event.isRecoveryNote { continue }
             items.append(Self(id:"event-\(i)",time:event.atMS,through:event.throughMS,
                 name:event.reason,kind:.flagged,detail:event.track + (event.uncertain ? " · timing estimate" : "")))
         }

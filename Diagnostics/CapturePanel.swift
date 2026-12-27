@@ -31,6 +31,9 @@ struct RestoreOptions {
 }
 
 struct RecordingChoice {
+    var folder: URL?
+    var reserveGB: Int?
+    var tapeName: String?
     var wait = false
     var includeLeadIn = false
     var resumeOnPlayback = false
@@ -55,7 +58,8 @@ extension Screen {
     // Called with borrowed buffers on the one USB thread. Never read an
     // @Published property or wait on disk work here.
     func archive(video: Bool, time: UInt64, bytes: UnsafeRawPointer, length: Int, intact: Bool) {
-        let admitted = writerLock.withLock { writer }?.admit(video:video,time:time,bytes:bytes,length:length,intact:intact)
+        let current = allowsNewRecordings ? writerLock.withLock { writer } : nil
+        let admitted = current?.admit(video:video,time:time,bytes:bytes,length:length,intact:intact)
         airFeed.send(video:video,time:time,bytes:bytes,length:length,intact:intact,admission:admitted ?? .idle)
     }
 }
@@ -66,7 +70,15 @@ extension Screen {
     var savingQuietView: Bool {
         capture?.phase == .writing && recent.count >= 2 && recent.suffix(2).allSatisfy(\.quietCameraPossible)
     }
-    var settingsLocked: Bool { routing || (hasCapture && capture?.phase != .interrupted) }
+    var settingsLocked: Bool {
+        if routing { return true }
+        if capture?.phase == .paused, readyForInput, let originalProfile,
+           profile.sameSource(as:originalProfile), profile != originalProfile { return false }
+        return hasCapture && capture?.phase != .interrupted
+    }
+    // A USB loss during a manual pause leaves the writer deliberately paused.
+    // Restore the controls without unlocking the adjustment UI or resuming it.
+    var restoringPausedInput: Bool { capture?.phase == .paused && !routing && pendingRestore != nil }
     private var inputAvailable: Bool {
         interruption == nil && !awaitingTransport && !routing && scan == nil && !switching && !changingLevels && !settling && pendingRestore == nil
     }
@@ -77,10 +89,29 @@ extension Screen {
         (picture != nil || snapshot != nil) && lastFrameAge == nil && inputAvailable && !reviewAudio && !archiveWindow &&
         (!hasCapture || capture?.recorded?.priority.available != false)
     }
-    var canStart: Bool {
-        readyForInput && !hasCapture && backgroundWork == nil && destination != nil &&
-        recordingBudget?.mayRecord == true
+    var recordingBlocker: String? {
+        if !allowsNewRecordings { return "This input supports preview only. Recording is unavailable." }
+        if hasCapture || activeWriter != nil { return "Finish the current recording first." }
+        if backgroundWork != nil || exportJob != nil { return "Wait for file work to finish." }
+        if unsafeRetry { return "Quit and reopen Tape Shelf to reconnect the adapter." }
+        if !readyForInput {
+            if presentation.waitingForDevice && probe != .checking {
+                return "Connect \(CaptureHardware.testedAdapterName) to record."
+            }
+            if hardware == nil { return "Checking the USB connection…" }
+            return "Checking the video input…"
+        }
+        return nil
     }
+    var startBlocker: String? {
+        if let recordingBlocker { return recordingBlocker }
+        if plannedFolder == nil { return "Choose a recording folder." }
+        guard let budget = recordingBudget else {
+            return capacityPending ? "Checking free space…" : "Check the recording drive or choose another folder."
+        }
+        return budget.mayRecord ? nil : "Free up space or choose another recording folder."
+    }
+    var canStart: Bool { startBlocker == nil }
     var profile: CaptureProfile {
         CaptureProfile(input:connector == .composite ? "PAL composite" : "PAL S-Video",
                        picture:levels?.description ?? "Picture controls unavailable", timing:decoder.label,
@@ -110,7 +141,11 @@ extension Screen {
         setHardware(nil)
         if probe == .checking { probe = .waiting }
         air.liveInputEnded("AirPlay stopped when the input disconnected.")
-        if pendingRestore == nil, snapshot != nil {
+        if let originalControls {
+            // The previous attempt may have consumed one or both requests
+            // before the device disappeared. Start over on each connection.
+            pendingRestore = originalControls
+        } else if pendingRestore == nil, snapshot != nil {
             pendingRestore = RestoreOptions(adjusted:decoder.active,levels:levels)
         }
         activeWriter?.suspend()
@@ -136,19 +171,25 @@ extension Screen {
     // One adjustment per settled interval, with actual hardware read-back.
     // These are viewfinder preferences only. Recording requires a user action.
     func restoreMonitoring() {
-        guard var pending = pendingRestore, !switching, !changingLevels, !settingsLocked, interruption == nil else { return }
+        guard var pending = pendingRestore, !switching, !changingLevels, !settingsLocked || restoringPausedInput,
+              interruption == nil else { return }
+        if let originalProfile, !profile.sameSource(as:originalProfile) {
+            // Don't send the previous adapter's picture settings to a replacement.
+            pendingRestore = nil
+            return
+        }
         if pending.adjusted {
             pending.adjusted = false
             pendingRestore = pending
             if !decoder.active && !decoder.identical {
-                if decoder.values != nil { requestTiming(); return }
+                if decoder.values != nil { requestTiming(restoring:true); return }
                 notice = "The device reconnected. Check the input timing before recording."
             }
         }
         if let values = pending.levels, values != levels {
             pending.levels = nil
             pendingRestore = pending
-            if levels != nil { requestLevels(values); return }
+            if levels != nil { requestLevels(values,restoring:true); return }
             notice = "The device reconnected, but its picture controls are unavailable."
         }
         pendingRestore = nil
@@ -169,13 +210,11 @@ extension Screen {
     }
 
     func recordingSetup(tape: TapeCard? = nil) {
-        guard !hasCapture, backgroundWork == nil, !archiveWindow, !routing, scan == nil else { return }
+        guard canPlan else { return }
         notice = nil
-        choice = RecordingChoice()
-        if nextTape != nil { captureTitle = "" }
+        choice = RecordingChoice(tapeName:tape?.label.name)
         nextTape = tape?.id
-        if let tape { captureTitle = tape.label.name }
-        else if archive != nil { captureTitle = "" }
+        captureTitle = tape?.label.name ?? ""
         if destination == nil { destination = FileManager.default.urls(for:.moviesDirectory,in:.userDomainMask).first }
         archiveWindow = true
         refreshCapacity()
@@ -184,20 +223,22 @@ extension Screen {
     func cancelSetup() {
         capacityTicket &+= 1
         capacityPending = false
-        if nextTape != nil { captureTitle = "" }
+        capacity = nil
+        choice = RecordingChoice()
+        captureTitle = ""
         nextTape = nil
         notice = nil
         archiveWindow = false
     }
 
     var canQuickRecord: Bool {
-        readyForInput && !hasCapture && !archiveWindow && backgroundWork == nil && activeWriter == nil
+        !archiveWindow && recordingBlocker == nil
     }
 
     func quickRecord() {
         guard canQuickRecord else { return }
         if destination == nil { destination = FileManager.default.urls(for:.moviesDirectory,in:.userDomainMask).first }
-        guard destination != nil else { notice = "Open Recording Options and choose a local folder."; return }
+        guard destination != nil else { notice = "Open Plan and choose a local folder."; return }
         // Never reuse a previous title, tape association, timer or auto-end.
         choice = RecordingChoice()
         nextTape = nil
@@ -213,7 +254,9 @@ extension Screen {
     }
 
     func startCapture(options: WriteOptions = WriteOptions(), immediate: Bool = false) {
-        guard (immediate ? canQuickRecord : canStart), let root = destination, activeWriter == nil else { return }
+        guard (immediate ? canQuickRecord : canStart), activeWriter == nil,
+              let root = immediate ? destination : plannedFolder else { return }
+        if !immediate { applyStorage() }
         if captureTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { captureTitle = Self.dateTitle() }
         if watchingReplay { replay.leave(stopTV:true) }
         beforeRecording?()
@@ -229,6 +272,7 @@ extension Screen {
         archive = nil
         latestCopy = nil
         originalProfile = profile
+        originalControls = RestoreOptions(adjusted:decoder.active,levels:levels)
         resetEndWatch()
         gate = PlaybackGate()
         endRemaining = nil
@@ -252,7 +296,12 @@ extension Screen {
         capture = value
         if watchingReplay { replay.receive(value) }
         if let stopRequest, !stopRequest.applies(to:value) { self.stopRequest = nil }
-        if value.phase == .paused || value.phase == .interrupted { gate = PlaybackGate() }
+        // A periodic disk update is not another interruption. Keep two
+        // consecutive playback reports together across that update.
+        if (value.phase != last?.phase || value.blockedForSpace),
+           value.phase == .paused || value.phase == .interrupted {
+            gate = PlaybackGate()
+        }
         if value.phase == .writing && value.lowSpace && last?.lowSpace != true { attention(true) }
         if last?.lowSpace == true && !value.lowSpace && !watch.alert && !automaticFinish { attention(false) }
         if let opened {
@@ -260,13 +309,16 @@ extension Screen {
             startedIn?(recording.deletingLastPathComponent())
         }
         if value.phase == .finishing || value.phase == .interrupted || value.phase == .paused { resetEndWatch() }
-        if value.stoppedForSpace && last?.stoppedForSpace != true {
+        if (value.stoppedForSpace && last?.stoppedForSpace != true) ||
+            (value.stoppedForTime && last?.stoppedForTime != true) {
             automaticFinish = true
             attention(true)
         }
         if value.done {
             writerLock.withLock { writer = nil }
+            if originalControls != nil { pendingRestore = nil }
             originalProfile = nil
+            originalControls = nil
             if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
             notice = nil
             resetEndWatch()
@@ -308,7 +360,7 @@ extension Screen {
 
     func observePlayback(_ s: MonitorSnapshot) {
         if capture?.phase == .interrupted {
-            guard choice.resumeOnPlayback, readyForInput, profile == originalProfile, !unsafeRetry, capture?.storage?.mayRecord != false,
+            guard choice.resumeOnPlayback, canResume, lastFrameAge == nil, stopRequest == nil,
                   let writer = activeWriter, !writer.recording else {
                 gate = PlaybackGate()
                 return
@@ -324,6 +376,7 @@ extension Screen {
             if capture?.phase == .writing { resetEndWatch() }
             return
         }
+        if stage == .armed && storageHold != nil { gate = PlaybackGate(); return }
         var result = gate.add(s,armed:stage == .armed,endSeconds:nil)
         if stage == .armed {
             if PlaybackEvidence(s) == .movingWithAudio { _ = updateWatch(s,current:current) }
@@ -367,11 +420,13 @@ extension Screen {
 
     func requestStop() {
         guard let value = capture, stopRequest == nil else { return }
+        if value.phase == .interrupted { gate = PlaybackGate() }
         stopRequest = StopRequest(value)
     }
 
     func requestQuit() {
         guard let value = capture, stopRequest == nil, !quitAfterCapture else { return }
+        if value.phase == .interrupted { gate = PlaybackGate() }
         airPanel = false
         stopRequest = StopRequest(value,quitting:true)
         if stopRequest == nil { notice = "Wait for the master checks to finish before quitting." }
@@ -405,13 +460,14 @@ extension Screen {
 
     func resumeCapture(automatic: Bool = false, confirmed: Bool = false) {
         guard capture?.phase == .interrupted || (!automatic && capture?.phase == .paused),
-              readyForInput, stopRequest == nil else { return }
-        if watchingReplay && !automatic && !confirmed, let capture {
-            stopRequest = StopRequest(capture,change:.resume)
+              !automatic || (choice.resumeOnPlayback && lastFrameAge == nil), readyForInput, stopRequest == nil,
+              !unsafeRetry, storageHold == nil else { return }
+        guard profile == originalProfile else {
+            notice = resumeMismatch?.detail
             return
         }
-        guard profile == originalProfile else {
-            notice = "Restore the original controls first. " + (originalProfile.map { $0.timing + ". " + $0.picture } ?? "")
+        if watchingReplay && !automatic && !confirmed, let capture {
+            stopRequest = StopRequest(capture,change:.resume)
             return
         }
         resetEndWatch()
@@ -453,6 +509,12 @@ extension Screen {
             latestCopy = nil
             notice = nil
         } catch { notice = "Choose a recording folder or its Capture folder. " + error.localizedDescription }
+    }
+
+    func reviewSavedRecording() {
+        guard let capture, capture.done, let folder = capture.folder, archive?.finished == true,
+              backgroundWork == nil, let showShelf else { return }
+        showShelf(folder)
     }
 
     func returnToPreview() {
@@ -499,13 +561,16 @@ extension Screen {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.backgroundWork = nil
-                self.exportJob = nil
                 switch result {
                 case let .success(file):
+                    self.exportResult = .mp4
                     self.latestCopy = file
                     self.shelfUpdate?(folder,file)
-                case let .failure(error): self.notice = error.localizedDescription
+                case let .failure(error):
+                    self.exportResult = job.progress.cancelling ? .cancelled : .failed
+                    self.notice = error.localizedDescription
                 }
+                self.exportJob = nil
             }
         }
     }
@@ -528,17 +593,24 @@ struct RecordingSetup: View {
         VStack(spacing:12) {
             ScrollView {
                 options.padding(.trailing,10).fixedSize(horizontal:false,vertical:true)
-            }.frame(height:height)
+            }.frame(height:height - (screen.canStart ? 0 : 28))
                 .scrollBounceBehavior(.basedOnSize)
             Divider()
+            if let reason = screen.startBlocker {
+                Text(reason).font(.callout).foregroundStyle(Enamel.gold)
+                    .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+            }
             HStack {
                 Button("Cancel") { screen.cancelSetup() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                if !screen.readyForInput {
-                    Text("Waiting for input").font(.callout).foregroundStyle(Enamel.muted)
+                if screen.storageChanged {
+                    Button("Save Storage") { screen.saveStorage() }
+                        .disabled(screen.recordingBudget == nil)
+                        .help("Keep only the folder and free space setting. Close Plan without recording.")
                 }
+                Spacer()
                 RecordKey(title:screen.choice.wait ? "Arm Recording" : "Start Recording") { screen.startCapture(options:screen.choice.options) }
                     .disabled(!screen.canStart)
+                    .accessibilityHint(screen.startBlocker ?? "")
             }.fixedSize(horizontal:false,vertical:true)
         }.font(.callout).padding(20).frame(width:508).background(Sleeve.paper).foregroundStyle(Sleeve.ink)
             .task { await screen.pollSetupSpace() }
@@ -552,26 +624,35 @@ struct RecordingSetup: View {
                 Spacer()
                 Text(screen.wide ? "PAL  ·  16∶9 preview" : "PAL  ·  4∶3").font(.headline).foregroundStyle(Sleeve.teal)
             }
-            if let tape = screen.nextTape {
-                Text("Add a clip to tape \(String(tape.uuidString.prefix(6))).")
+            if let tape = screen.choice.tapeName {
+                Text("Add a clip to “\(tape)”").lineLimit(2).truncationMode(.middle).help(tape)
             }
             TapeLengthButton(screen:screen)
-            TextField("Tape title (optional)",text:$screen.captureTitle).textFieldStyle(.roundedBorder)
+            TextField(screen.nextTape == nil ? "Tape title (optional)" : "Clip title (optional)",text:$screen.captureTitle)
+                .textFieldStyle(.roundedBorder)
             Divider()
             HStack {
                 Text("Save in").font(.headline)
                 Spacer()
                 Button("Choose Folder…") {
-                    if let root = screen.chooseFolder("Save a new recording in this folder",prompt:"Choose",initial:screen.destination,create:true) {
-                        screen.destination = root
+                    if let root = screen.chooseFolder("Save a new recording in this folder",prompt:"Choose",initial:screen.plannedFolder,create:true) {
+                        screen.choice.folder = root
                         screen.refreshCapacity()
                     }
                 }
             }
-            Text(screen.destination?.path ?? "Choose a local folder").lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+            Text(screen.plannedFolder?.path ?? "Choose a local folder").lineLimit(2).truncationMode(.middle).textSelection(.enabled)
             StoragePlanner(screen:screen)
-            Text("Archive remembers this folder when recording starts.")
-                .foregroundStyle(Sleeve.muted).font(.caption)
+            if screen.storageChanged {
+                Text("Save Storage closes Plan. It keeps this folder until you quit and remembers the free space setting next time.")
+                    .foregroundStyle(Sleeve.muted).font(.caption).fixedSize(horizontal:false,vertical:true)
+                if screen.nextTape != nil {
+                    Text(screen.choice.wait
+                         ? "Choose Arm Recording to add a clip to this tape."
+                         : "Choose Start Recording to add a clip to this tape.")
+                        .foregroundStyle(Sleeve.muted).font(.caption).fixedSize(horizontal:false,vertical:true)
+                }
+            }
             Divider()
             HStack {
                 Picker("Start",selection:$screen.choice.wait) {
@@ -594,29 +675,32 @@ struct RecordingSetup: View {
             Toggle("Resume after USB loss when moving video and sound return",isOn:$screen.choice.resumeOnPlayback)
                 .help("Tape Shelf resumes this recording after two seconds of moving video with sound on the original input and with the same picture settings. The report lists the gap.")
             Divider()
-            VStack(alignment:.leading,spacing:5) {
-                Text("Lossless master · FFV1 and PCM · " + screen.connector.rawValue).font(.headline)
-                Text("720 × 576 interlaced · 25 fps · 48 kHz · both inputs")
-                Text(screen.profile.picture)
-                Text(screen.profile.timing).font(.system(.caption,design:.monospaced))
-            }
-            Text("The recording includes anything the camera sends, including its lens view, counter and blank sections. Tape Shelf saves a signal log beside the recording. Mute affects listening only.")
+            Text("Tape Shelf saves the full picture and both audio channels, even when muted. Check for a camera view or a counter on screen.")
                 .fixedSize(horizontal:false,vertical:true)
+            DisclosureGroup("Recording format and picture settings") {
+                VStack(alignment:.leading,spacing:5) {
+                    Text("Lossless master · FFV1 and PCM · " + screen.connector.rawValue).font(.headline)
+                    Text("720 × 576 interlaced · 25 fps · 48 kHz · both inputs")
+                    Text(screen.profile.picture)
+                    Text(screen.profile.timing).font(.system(.caption,design:.monospaced))
+                    Text("Tape Shelf saves a signal log beside the recording.")
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
             if reminder {
                 HStack(alignment:.top) {
-                    Text("Be kind, rewind. Catch the whole tape. Check write protection and hide the counter. Press PLAY on the player and choose Record on the Mac.")
+                    Text(screen.choice.wait
+                         ? "Cue the tape and check write protection. Choose Arm Recording, then press Play on the player."
+                         : "Cue the tape and check write protection. To catch the start, choose Start Recording before you press Play on the player.")
                         .fixedSize(horizontal:false,vertical:true)
                     Button { reminder = false } label: { Image(systemName:"xmark.circle") }
                         .buttonStyle(InstrumentButton(compact:true)).accessibilityLabel("Dismiss tape reminder")
                 }.foregroundStyle(Sleeve.muted)
             }
             if let notice = screen.notice { Text(notice).foregroundStyle(Sleeve.red) }
-            if !screen.readyForInput {
-                Text("Plan the recording now, then connect a capture device to start.").foregroundStyle(Sleeve.muted)
-            } else if screen.snapshot?.quietCameraPossible == true && !screen.choice.wait {
+            if screen.readyForInput, screen.snapshot?.quietCameraPossible == true && !screen.choice.wait {
                 Text("Tape Shelf hasn’t detected playback. Check whether the player is stopped or empty, or choose On playback to wait for a signal.")
                     .foregroundStyle(Sleeve.red).fixedSize(horizontal:false,vertical:true)
-            } else if screen.state != .stable(.pal) || (screen.snapshot?.samples ?? 0) == 0 {
+            } else if screen.readyForInput, screen.state != .stable(.pal) || (screen.snapshot?.samples ?? 0) == 0 {
                 Text("Check the picture and sound. Tape Shelf can record a weak signal.").foregroundStyle(Sleeve.red)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
@@ -647,16 +731,18 @@ struct CapturePanel: View {
             }
                 .buttonStyle(PaperKey()).disabled(!screen.canPlan)
                 .accessibilityLabel("Plan storage and recording options")
-                .help("Set storage and start options  ⇧⌘R")
+                .help(screen.canPlan ? "Set storage and start options  ⇧⌘R" :
+                      screen.recordingBlocker ?? "Finish the current task before opening Plan.")
                 .keyboardShortcut("r",modifiers:[.command,.shift])
             RecordKey(action:commands(screen.quickRecord))
                 .disabled(!screen.canQuickRecord).fixedSize()
                 .keyboardShortcut("r",modifiers:[.command])
                 .accessibilityLabel("Record now")
-                .help("Record now to \(screen.destination?.path ?? "~/Movies")  ⌘R\nKeep \(screen.storageReserveGB) GB free. Name the tape after capture.")
+                .help(screen.recordingBlocker ??
+                      "Record now to \(screen.destination?.path ?? "~/Movies")  ⌘R\nKeep \(screen.storageReserveGB) GB free. Name the tape after capture.")
         }
     }
-    private func nameTape(_ clip: ArchiveSession) -> some View {
+    private func nameTape(_ clip: ArchiveSession, folder: URL) -> some View {
         VStack(alignment:.leading,spacing:14) {
             Text("Name this tape").font(Paper.title(22)).tapeHeading()
             TextField("Tape title",text:$title).textFieldStyle(.roundedBorder)
@@ -668,7 +754,7 @@ struct CapturePanel: View {
                 Button("Cancel") { nameSheet = false }.keyboardShortcut(.cancelAction)
                 Button("Save Name") {
                     guard let write = screen.nameOnShelf else { nameError = "Archive is unavailable."; return }
-                    nameError = write(clip.id,title)
+                    nameError = write(clip.id,folder,title)
                     if nameError == nil {
                         screen.notice = "Tape named “\(title.trimmingCharacters(in:.whitespacesAndNewlines))” in Archive."
                         nameSheet = false
@@ -698,9 +784,11 @@ struct CapturePanel: View {
          .symbolEffect(.bounce,value:reduced ? false : screen.listening)
          .keyboardShortcut("l",modifiers:[.command,.shift])
          .accessibilityLabel(screen.reviewAudio ? "Review sound active" : screen.soundError ? "Retry Mac sound" :
+            screen.startingSound ? "Starting Mac monitor audio. Mute" :
             screen.listening ? "Mute Mac monitor" : "Listen to white input in mono")
          .help(screen.reviewAudio ? "Pause Archive playback to hear the live input." :
                !screen.monitorReady ? "Waiting for audio from the capture device." :
+               screen.startingSound ? "Starting Mac audio. Click to stay muted.  ⇧⌘L" :
                screen.listening ? "Mute the live preview. Recordings keep both channels.  ⇧⌘L" :
                "Play the white audio input in mono on the Mac.  ⇧⌘L")
         }
@@ -723,8 +811,16 @@ struct CapturePanel: View {
                     .keyboardShortcut("k",modifiers:[.command,.shift])
                     .help("Cancel the countdown and keep recording  ⇧⌘K")
             }
+        } else if let blocker = screen.storageHold ?? screen.resumeMismatch?.detail {
+            HStack {
+                Label(blocker,systemImage:"exclamationmark.triangle")
+                    .font(style.label).fixedSize(horizontal:false,vertical:true).foregroundStyle(Enamel.gold)
+                Spacer(minLength:0)
+                if p.phase == .interrupted && screen.choice.resumeOnPlayback { waitForMe }
+            }
         } else if p.phase == .paused {
-            Label("Pause the player separately. Choose Resume to join the next section.",systemImage:"pause.circle")
+            Label(screen.canResume ? "Pause the player separately. Choose Resume to join the next section." :
+                  "Pause the player separately. Check the input before resuming.",systemImage:"pause.circle")
                 .font(style.label).fixedSize(horizontal:false,vertical:true).foregroundStyle(Enamel.gold)
         } else if p.phase == .writing && p.lowSpace && !p.stoppedForSpace {
             Label("Low space. Recording stops early to keep " + StorageText.size(p.storage?.reserve ?? screen.spaceToKeep) + " free.",
@@ -732,12 +828,10 @@ struct CapturePanel: View {
                 .font(style.label.bold()).fixedSize(horizontal:false,vertical:true).foregroundStyle(Enamel.gold)
         } else if p.phase == .interrupted && screen.choice.resumeOnPlayback {
             HStack {
-                Text(screen.readyForInput && screen.profile != screen.originalProfile
-                     ? "Restore the original controls before resuming." : "Waiting for moving video and sound on the original input.")
+                Text("Waiting for moving video and sound on the original input.")
                     .font(.callout).fixedSize(horizontal:false,vertical:true)
                 Spacer()
-                Button("Wait for Me") { screen.choice.resumeOnPlayback = false }
-                    .help("Wait until you choose Resume.")
+                waitForMe
             }
         } else if p.phase == .writing && screen.watch.alert {
             EndWarning(screen:screen)
@@ -776,13 +870,15 @@ struct CapturePanel: View {
                     .help("Stop recording on the Mac, then stop the tape on the player.")
             }
         } else if p.phase == .armed {
-            Text(screen.choice.includeLeadIn ? "Waiting for picture and sound. Keeping up to 3 s in memory." : "Waiting for moving video with sound. Nothing saved yet.")
-                .font(.callout).foregroundStyle(Sleeve.muted)
+            if screen.storageHold == nil {
+                Text(screen.choice.includeLeadIn ? "Waiting for picture and sound. Keeping up to 3 s in memory." : "Waiting for moving video with sound. Nothing saved yet.")
+                    .font(.callout).foregroundStyle(Sleeve.muted)
+            }
             HStack {
                 Button("Disarm…",action:commands(screen.requestStop))
                 Spacer()
                 RecordKey(title:"Start Now") { screen.activeWriter?.trigger(manual:true) }
-                    .disabled(!screen.readyForInput || screen.profile != screen.originalProfile || p.storage?.mayRecord == false)
+                    .disabled(!screen.readyForInput || screen.profile != screen.originalProfile || screen.storageHold != nil)
             }
         } else {
         HStack {
@@ -853,9 +949,10 @@ struct CapturePanel: View {
                 }
                 Button(screen.showReplayBar ? "Resume Recording" : "Resume") { screen.resumeCapture() }
                     .buttonStyle(DeckButton(finish:screen.readyToResume ? .primary : .plain))
-                    .disabled(!screen.readyForInput || p.storage?.mayRecord == false)
-                    .help(p.phase == .paused ? "Join the next section to this recording. Use the player controls to start the tape." :
-                        "Resume recording from this input. The report lists the interruption.")
+                    .disabled(!screen.canResume)
+                    .help(screen.storageHold ?? screen.resumeMismatch?.detail ??
+                          (p.phase == .paused ? "Join the next section to this recording. Use the player controls to start the tape." :
+                           "Resume recording from this input. The report lists the interruption."))
             case .finishing:
                 FileCheckMeter(progress:p)
             default: EmptyView()
@@ -872,20 +969,52 @@ struct CapturePanel: View {
         }
     }
 
+    private var waitForMe: some View {
+        Button("Wait for Me") { screen.choice.resumeOnPlayback = false }
+            .help("Wait until you choose Resume.")
+    }
+
+    private func reviewLine(_ item: ArchiveSession, folder: URL, cue: ReviewCue?) -> some View {
+        HStack(spacing:8) {
+            if let cue {
+                Text(cue.message).lineLimit(1).help(cue.message)
+                Text("near " + ArchiveSession.time(cue.atMS)).monospacedDigit().fixedSize()
+            } else if item.recoveredCopy {
+                Text(item.failure == nil ? "Check the ending." : "Check the gaps in the report.")
+                    .foregroundStyle(Enamel.gold)
+            } else {
+                let name = screen.titleOnShelf?(item.id,folder) ?? item.title
+                Text(name).lineLimit(1).truncationMode(.middle).help(name)
+            }
+            Spacer(minLength:0)
+            if screen.showShelf != nil {
+                Button("Review in Archive",action:commands(screen.reviewSavedRecording))
+                    .buttonStyle(PaperKey(compact:true,emphasized:true)).fixedSize()
+                    .help("Open this recording in Archive to check the picture and sound")
+            }
+            Button("Export MP4…") { copySheet = true }
+                .buttonStyle(PaperKey(compact:true)).fixedSize()
+                .sheet(isPresented:$copySheet) {
+                    ReviewSetup(screen:screen,folder:folder,item:item)
+                }
+        }.font(style.label)
+    }
+
     @ViewBuilder private func saved(_ p: CaptureProgress) -> some View {
         let cue = p.phase == .review ? screen.archive.flatMap(ReviewCue.init) : nil
         HStack {
             let source = p.phase == .review && screen.archive?.playbackOnlyWarning == true
-            let status = source ? "Saved · check playback" : cue != nil ? "Saved · check input" : p.phase.rawValue
+            let recovered = p.phase == .review && screen.archive?.recoveredCopy == true
+            let status = recovered ? "Recovered copy" : source ? "Saved · check playback" :
+                cue != nil ? "Saved · check input" : p.phase == .verified ? "Files verified" : p.phase.rawValue
             HStack(spacing:6) {
                 VerificationSeal(valid:p.phase == .verified,needsReview:p.phase == .review)
                 Text(status)
             }.font(style.title).tapeHeading().foregroundStyle(p.phase.tint)
                 .help(source ? "File checks passed. Play the recording to check whether it contains tape footage." : cue != nil ? "All parts passed file checks. Review the flagged section in Archive." : p.phase.rawValue)
-            Text("Checked \(ArchiveSession.time(p.verifiedMS))").font(.callout).monospacedDigit()
+            Text(ArchiveSession.time(p.verifiedMS)).font(.callout).monospacedDigit()
                 .accessibilityLabel("Verified " + Spoken.time(p.verifiedMS))
             if p.checkedBytes > 0 { SpaceReadout(progress:p) }
-            else { Text("·  Preview only").font(.callout).foregroundStyle(Sleeve.muted) }
             Spacer()
             sound
         }
@@ -900,14 +1029,8 @@ struct CapturePanel: View {
                 }
             }
         } else {
-            if let cue, let folder = p.folder {
-                HStack(spacing:6) {
-                    Text("Files verified").foregroundStyle(Sleeve.teal).fixedSize()
-                    Text("·  \(cue.message) near \(ArchiveSession.time(cue.atMS))").lineLimit(1)
-                    Spacer(minLength:0)
-                    Button("Review…") { screen.showShelf?(folder) }
-                        .help("Open this recording and its checks in Archive")
-                }.font(.callout).controlSize(.small)
+            if let item = screen.archive, item.finished, let folder = p.folder {
+                reviewLine(item,folder:folder,cue:cue)
             }
             HStack(spacing:8) {
                 if let folder = p.folder {
@@ -915,11 +1038,11 @@ struct CapturePanel: View {
                         .accessibilityLabel("Show Files").help(recording(folder).path)
                     if let recording = screen.archive, recording.finished {
                         Button("Name…") {
-                            title = screen.titleOnShelf?(recording.id) ?? recording.title
+                            title = screen.titleOnShelf?(recording.id,folder) ?? recording.title
                             nameError = nil
                             nameSheet = true
                         }.help("Name this tape in Archive")
-                         .sheet(isPresented:$nameSheet) { nameTape(recording) }
+                         .sheet(isPresented:$nameSheet) { nameTape(recording,folder:folder) }
                     }
                     if screen.archive != nil {
                         Button("Report") { reportSheet = true }
@@ -927,12 +1050,7 @@ struct CapturePanel: View {
                                 if let session = screen.archive { CaptureReport(item:session,folder:folder) }
                             }
                     }
-                    if screen.archive?.finished == true {
-                        Button("Export MP4…") { copySheet = true }
-                            .sheet(isPresented:$copySheet) {
-                                if let item = screen.archive { ReviewSetup(screen:screen,folder:folder,item:item) }
-                            }
-                    } else if screen.archive != nil {
+                    if screen.archive?.finished == false {
                         Button("Recover…") {
                             if let root = screen.chooseFolder("Choose where to save a recovered copy",prompt:"Recover",initial:recording(folder).deletingLastPathComponent(),create:true) {
                                 screen.recover(folder,to:root)
@@ -951,14 +1069,13 @@ struct CapturePanel: View {
         VStack(alignment:.leading,spacing:7) {
             if screen.automaticFinish {
                 HStack {
-                    Label(screen.capture?.stoppedForSpace == true ? "Stopped to keep disk space free. Stop the player separately." :
-                          "Idle limit reached. Stop the player separately.",systemImage:"stop.circle")
+                    Label(screen.finishReminder,systemImage:"stop.circle")
                         .font(style.label.bold()).foregroundStyle(Enamel.gold)
                     Spacer(minLength:5)
                     Button("Dismiss") { screen.acknowledgeFinish() }.buttonStyle(DeckButton(compact:true))
                 }
             }
-            if let text = screen.notice ?? screen.capture?.warning {
+            if let text = screen.notice ?? screen.captureWarning {
                 HStack {
                     Text(text).font(.callout).lineLimit(3).fixedSize(horizontal:false,vertical:true)
                         .foregroundStyle(Sleeve.ink).help(text)
@@ -1071,7 +1188,7 @@ struct ReviewSetup: View {
                     }
                 }
             }
-            Text("Each export creates a new MP4 and a timing report.")
+            Text("This creates a new MP4 and a timing report from the original. For Smart Trim cuts or chapters, export from Archive.")
                 .foregroundStyle(Sleeve.muted).fixedSize(horizontal:false,vertical:true)
             HStack {
                 Spacer()

@@ -183,6 +183,7 @@ final class AirEncoder: @unchecked Sendable {
     private var alignment = AirAlignment()
     private var anchored = false
     private let delayMS = Atomic<Int>(0)
+    private let tvPicture: @Sendable (Data) -> Data
     func setSoundDelay(_ ms:Int) { delayMS.store(AirAlignment.clamp(ms),ordering:.relaxed) }
     private let input = Pipe(), output = Pipe()
     private let finished = DispatchGroup()
@@ -232,7 +233,8 @@ final class AirEncoder: @unchecked Sendable {
         return args
     }
 
-    init(wide: Bool, stereo: Bool) throws {
+    init(wide: Bool, stereo: Bool, tvPicture: @escaping @Sendable (Data) -> Data = { $0 }) throws {
+        self.tvPicture = tvPicture
         let tools = try MediaTools.locate()
         window = AirWindow(wide:wide)
         child.qualityOfService = .utility
@@ -322,9 +324,12 @@ final class AirEncoder: @unchecked Sendable {
                     }
                     try alignment.receive(packet,delay:delay) { outgoing in
                         let src = outgoing.source
-                        let prefix = PALTransport.prefix(video:src.video,ms:outgoing.ms,bytes:src.payload.count)
+                        // Only the TV copy passes through the display filter.
+                        // Leave the recorder's shared block and both clocks intact.
+                        let bytes = src.video ? tvPicture(src.payload) : src.payload
+                        let prefix = PALTransport.prefix(video:src.video,ms:outgoing.ms,bytes:bytes.count)
                         try handle.write(contentsOf:prefix)
-                        try handle.write(contentsOf:src.payload)
+                        try handle.write(contentsOf:bytes)
                     }
                 }
             } catch let error as ArchiveError { fail(error.localizedDescription) }

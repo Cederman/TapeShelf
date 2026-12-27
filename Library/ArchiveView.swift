@@ -2,6 +2,12 @@
 import SwiftUI
 import AppKit
 
+extension TakeLink {
+    var savedFolderPath: String {
+        (recordingFolder.path as NSString).abbreviatingWithTildeInPath
+    }
+}
+
 extension RecordingFootprint {
     var shortSize: String {
         guard let bytes else { return "—" }
@@ -19,7 +25,7 @@ struct TapeBadge: View {
     var symbol: String {
         switch state {
         case .ready: return "checkmark.circle"
-        case .missing: return "folder"
+        case .missing: return "questionmark.folder"
         case .review: return "flag"
         case .busy: return "clock"
         case .unfinished: return "wrench.and.screwdriver"
@@ -28,9 +34,9 @@ struct TapeBadge: View {
     }
     var ink: Color {
         switch state {
-        case .missing,.busy: return Enamel.muted
+        case .busy: return Enamel.muted
         case .ready: return Enamel.mint
-        case .review,.changed: return Enamel.gold
+        case .missing,.review,.changed: return Enamel.gold
         case .unfinished,.incomplete: return Enamel.flame
         }
     }
@@ -69,7 +75,8 @@ struct ArchiveView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduced
     private func returnToShelf() {
-        guard model.inReview, !model.showingExport, !edit, !locations, !confirmRecovery, model.reviewDraft.desk.saveName(model) else { return }
+        guard model.inReview, !model.showingExport, !model.reviewDraft.changing,
+              !edit, !locations, !confirmRecovery, model.reviewDraft.desk.saveName(model) else { return }
         resumeFocus = model.index.selected
         model.back()
     }
@@ -89,9 +96,10 @@ struct ArchiveView: View {
             HStack(spacing:5) {
                 Button(action:commands { control = .search }) { Image(systemName:"magnifyingglass").foregroundStyle(Sleeve.muted) }
                     .buttonStyle(.plain).keyboardShortcut("f",modifiers:.command)
-                    .help("Find tapes and moments  ⌘F").accessibilityLabel("Find tapes and moments")
-                TextField("Search tapes or moments",text:$model.search)
-                .textFieldStyle(.plain).focused($control,equals:.search).focusEffectDisabled().accessibilityLabel("Search tapes or moments")
+                    .help("Find tapes, moments and chapters  ⌘F").accessibilityLabel("Find tapes, moments and chapters")
+                TextField("Search Archive",text:$model.search)
+                .textFieldStyle(.plain).focused($control,equals:.search).focusEffectDisabled().accessibilityLabel("Search tapes, moments and chapters")
+                    .help("Find tapes, moments and chapters  ⌘F")
                     .accessibilityHint("Press Return to focus the first match.")
                     .onSubmit { focusFirstMatch() }
                     .onKeyPress(.downArrow) {
@@ -161,6 +169,12 @@ struct ArchiveView: View {
     }
 
     private func selected(_ tape: TapeCard) -> Bool { tape.id == (focused ?? model.index.selected) }
+    private var footerTape: TapeCard? {
+        let visible = model.visible
+        if !model.search.isEmpty && visible.count == 1 { return visible.first }
+        guard let id = focused ?? model.index.selected else { return nil }
+        return visible.first { $0.id == id }
+    }
     private func focusTape(_ tape: TapeCard, edge: Edge? = nil) {
         guard commands.active, !model.busy, !model.inReview else { return }
         model.select(tape,show:false)
@@ -189,7 +203,7 @@ struct ArchiveView: View {
     private func move(_ key: KeyPress, _ tape: TapeCard, _ layout: ShelfNavigation) -> KeyPress.Result {
         guard !searching, !model.busy, !edit, !locations, !confirmRecovery,
               key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]) else { return .ignored }
-        if key.key == .return { model.select(tape); return .handled }
+        if key.key == .return { model.openResult(tape); return .handled }
         let direction: ShelfNavigation.Direction
         switch key.key {
         case .leftArrow: direction = .left
@@ -225,14 +239,18 @@ struct ArchiveView: View {
                         TapeFace(tape:tape)
                         Text(tape.label.name).font(style.title).lineLimit(1)
                         HStack(spacing:4) {
-                            TapeBadge(state:state,small:true)
-                            Text("\(tape.takes.count) " + (tape.takes.count == 1 ? "clip" : "clips"))
-                                .lineLimit(1).minimumScaleFactor(0.8)
+                            let showLocation = state == .missing && tape.takes.count == 1
+                            TapeBadge(state:state,small:!showLocation)
+                            if !showLocation {
+                                Text(Spoken.count(tape.takes.count,"clip")).lineLimit(1).minimumScaleFactor(0.8)
+                            }
                             Spacer(minLength:0)
                             Text(Paper.length(tape.length))
                                 .lineLimit(1).minimumScaleFactor(0.8)
-                            Text(footprint.shortSize).lineLimit(1).minimumScaleFactor(0.8)
-                                .layoutPriority(1)
+                            if !showLocation {
+                                Text(footprint.shortSize).lineLimit(1).minimumScaleFactor(0.8)
+                                    .layoutPriority(1)
+                            }
                         }.foregroundStyle(Sleeve.muted).font(style.label).monospacedDigit()
                     }.padding(7).background(Paper.sheet.opacity(selected ? 1 : 0))
                 case .list:
@@ -249,11 +267,12 @@ struct ArchiveView: View {
         let duration = tape.length == 0 ? "Duration unknown" : Spoken.time(tape.length)
         let year = tape.label.filmed.isEmpty ? "Undated" : "Filmed \(tape.label.filmed)"
         let footprint = model.footprint(for:tape)
+        let hit = model.results.positions[tape.id]
         let reading = "\(year), \(state.rawValue), \(clips), \(duration), \(stars). " + footprint.sizeDescription
         let hint = [tape.label.name,tape.code,state.rawValue].joined(separator:" · ") + "\n" +
             footprint.sizeDescription + ". " + state.explanation
         let keys: Set<KeyEquivalent> = [.leftArrow,.rightArrow,.upArrow,.downArrow,.return,.home,.end]
-        let basic = Button { model.select(tape) } label: {
+        let basic = Button { model.openResult(tape) } label: {
             tapeArt(tape,width:width,state:state,selected:selected,footprint:footprint).contentShape(Rectangle())
                 .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(selected && model.index.style == .grid && !FocusCues.visible(focused == tape.id) ? Sleeve.teal : .clear,lineWidth:style.stroke))
                 .overlay(alignment:.topTrailing) {
@@ -266,11 +285,11 @@ struct ArchiveView: View {
         }.buttonStyle(TapeSlot(presentation:model.index.style,selected:selected))
             .id(tape.id).focusable(true)
             .focused($control,equals:.tape(tape.id)).tapeFocus(focused == tape.id,radius:6)
-            .help(hint)
+            .help(hit?.hint ?? hint)
             .accessibilityLabel(Text(title))
             .accessibilityAddTraits(selected ? [.isButton,.isSelected] : .isButton)
             .accessibilityValue(Text(reading))
-            .accessibilityHint(state == .missing ? state.explanation : "Open recording details")
+            .accessibilityHint(hit?.hint ?? (state == .missing ? state.explanation : "Open recording details"))
         return basic.onKeyPress(keys:keys) { key in
                 move(key,tape,layout)
             }
@@ -288,9 +307,13 @@ struct ArchiveView: View {
                 }
             }
             .contextMenu {
-                Button("Review") { model.select(tape) }
+                Button(hit?.action ?? "Review") { model.openResult(tape) }
                 Button("Edit Tape…") { model.select(tape,show:false); edit = true }.disabled(model.busy)
-                Button("Capture Again…") { model.select(tape,show:false); model.capture(again:true) }.disabled(model.fileBusy)
+                Button("Capture Again…") {
+                    guard model.canPlanRecording else { return }
+                    model.select(tape,show:false)
+                    if model.current?.id == tape.id { model.capture(again:true) }
+                }.disabled(!model.canPlanRecording)
             }
     }
 
@@ -311,7 +334,7 @@ struct ArchiveView: View {
                                     Text("New").font(.caption.weight(.medium))
                                 }.frame(width:45,height:217)
                                     .overlay(RoundedRectangle(cornerRadius:4).stroke(Sleeve.muted,style:StrokeStyle(lineWidth:1,dash:[4,4])))
-                            }.buttonStyle(.plain).disabled(model.fileBusy)
+                            }.buttonStyle(.plain).disabled(!model.canPlanRecording)
                                 .foregroundStyle(Sleeve.muted).padding(.horizontal,4).padding(.bottom,4)
                                 .accessibilityLabel("Record a new tape")
                         }
@@ -360,6 +383,7 @@ struct ArchiveView: View {
                         HStack(spacing:10) {
                             Button("Add Recording…") { model.importFolder(collection:false) }.buttonStyle(PaperKey())
                             Button("Record a Tape…") { model.capture(again:false) }.buttonStyle(ActionKey(ink:Sleeve.red))
+                                .disabled(!model.canPlanRecording)
                         }.disabled(model.fileBusy).padding(.top,4)
                     }
                 }.padding(.horizontal,22).padding(.vertical,24)
@@ -475,7 +499,8 @@ struct ArchiveView: View {
                 HStack(spacing:12) {
                     if let outcome = page.outcome {
                         Text(outcome.stopped ?? "Export complete").font(style.title)
-                        Spacer()
+                        Text(page.title).font(style.label).lineLimit(1).truncationMode(.middle).help(page.title)
+                        Spacer(minLength:0)
                         Button("Show Summary") { model.showExport(page.job) }
                         Button("Done") { model.returnToReview(page.job) }
                     } else {
@@ -485,7 +510,8 @@ struct ArchiveView: View {
                 }
                 .buttonStyle(PaperKey(compact:true))
                 .padding(.horizontal,20).padding(.vertical,10).background(Paper.recess)
-            } else if let progress = model.progress {
+            }
+            if let progress = model.progress, model.exportPage == nil || model.exportPage?.outcome != nil {
                 Group {
                     if let job = model.screen.exportJob {
                         ExportStatus(job:job)
@@ -507,7 +533,7 @@ struct ArchiveView: View {
                         Button("Restore Index…") { confirmRecovery = true }.disabled(model.fileBusy)
                     } else { Button("Dismiss") { model.notice = nil } }
                 }.padding(.horizontal,20).padding(.vertical,9).background(Paper.recess)
-            } else if let url = model.latest {
+            } else if model.exportPage == nil, let url = model.latest {
                 MovieReceipt(file:url) { model.latest = nil }
                     .padding(.horizontal,18).padding(.vertical,8).background(Paper.recess)
             }
@@ -518,28 +544,49 @@ struct ArchiveView: View {
                 Divider()
                 HStack(spacing:10) {
                     if model.loading { ProgressView().controlSize(.mini) }
-                    if let id = focused ?? model.index.selected, let tape = model.visible.first(where: { $0.id == id }) {
+                    if let tape = footerTape {
                         let isSelected = selected(tape)
+                        // With multiple clips, let the user choose the missing one in Review.
+                        let missing = tape.takes.count == 1 ? tape.takes.first(where: { model.entries[$0.id]?.state == .missing }) : nil
+                        let hit = model.results.positions[tape.id]
                         Image(systemName:isSelected ? "checkmark.circle.fill" : "hand.point.up.left")
                             .foregroundStyle(Sleeve.teal).accessibilityHidden(true)
                         VStack(alignment:.leading,spacing:2) {
                             Text(tape.label.name).font(style.label.weight(.semibold)).foregroundStyle(Sleeve.ink)
                                 .lineLimit(1).truncationMode(.middle).help(tape.label.name)
                                 .accessibilityLabel((isSelected ? "Selected tape, " : "Tape, ") + tape.label.name)
-                            let footprint = model.footprint(for:tape)
-                            Text([footprint.bytes == nil ? "Size unavailable" : footprint.shortSize,
-                                  tape.label.format.rawValue, tape.code, tape.label.filmed.isEmpty ? "Undated" : tape.label.filmed,
-                                  Spoken.count(tape.takes.count,"clip"),Paper.length(tape.length)].joined(separator:"   ·   "))
-                                .font(style.note.monospacedDigit()).lineLimit(1)
-                                .help(footprint.sizeDescription)
+                            if let missing {
+                                let path = missing.savedFolderPath
+                                Label(path,systemImage:"folder").font(style.note)
+                                    .lineLimit(1).truncationMode(.middle).help("Last location\n" + path)
+                                    .accessibilityLabel("Last location, " + path)
+                            } else if let hit {
+                                Label(Paper.time(hit.time) + "  ·  " + hit.name,systemImage:hit.isMoment ? "star.fill" : "bookmark.fill")
+                                    .font(style.note.monospacedDigit()).foregroundStyle(Sleeve.teal)
+                                    .lineLimit(1).help(hit.hint).accessibilityLabel(hit.hint)
+                            } else {
+                                let footprint = model.footprint(for:tape)
+                                Text([footprint.bytes == nil ? "Size unavailable" : footprint.shortSize,
+                                      tape.label.format.rawValue, tape.code, tape.label.filmed.isEmpty ? "Undated" : tape.label.filmed,
+                                      Spoken.count(tape.takes.count,"clip"),Paper.length(tape.length)].joined(separator:"   ·   "))
+                                    .font(style.note.monospacedDigit()).lineLimit(1)
+                                    .help(footprint.sizeDescription)
+                            }
                         }
                         Spacer(minLength:0)
-                        TapeBadge(state:badge(tape))
-                        if isSelected && !searching {
-                            Button { model.select(tape) } label: {
-                                HStack(spacing:6) { Text("Review"); Image(systemName:"return").imageScale(.small) }
-                            }.buttonStyle(PaperKey(compact:true,emphasized:true)).disabled(model.busy)
-                                .help("Open this tape. Press Return to open the focused tape.")
+                        if let missing, !searching {
+                            Button("Locate Recording…") { model.locate(missing) }
+                                .buttonStyle(PaperKey(compact:true,emphasized:true)).disabled(model.fileBusy)
+                                .fixedSize().help("Choose the folder for " + tape.label.name + ". Tape Shelf checks the files before reconnecting.")
+                        } else { TapeBadge(state:badge(tape)) }
+                        if (isSelected && !searching) || (hit != nil && model.visible.count == 1) {
+                            Button { model.openResult(tape) } label: {
+                                HStack(spacing:6) {
+                                    Text(hit?.action ?? (missing == nil ? "Review" : "Details"))
+                                    if isSelected && !searching { Image(systemName:"return").imageScale(.small) }
+                                }
+                            }.buttonStyle(PaperKey(compact:true,emphasized:missing == nil)).disabled(model.busy)
+                                .fixedSize().help(hit?.hint ?? "Press Return to open the focused tape.")
                         }
                     } else {
                         Text(model.visible.count == 1 ? "1 tape" : "\(model.visible.count) tapes")

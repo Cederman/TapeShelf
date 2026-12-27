@@ -66,6 +66,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     @Published private(set) var airExternal = false
     @Published var airPreparing = false
     @Published var airPanel = false
+    @Published var airPickerOpen = false
     private(set) var displayedPAL: Data?
     private(set) var precedingPAL: Data?
     @MainActor func resetPhoto() { displayedPAL = nil; precedingPAL = nil }
@@ -153,8 +154,8 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     var showShelf: (@MainActor (URL?) -> Void)?
     var showGuide: (@MainActor () -> Void)?
     var shelfUpdate: (@MainActor (URL,URL?) -> Void)?
-    var titleOnShelf: (@MainActor (UUID) -> String?)?
-    var nameOnShelf: (@MainActor (UUID,String) -> String?)?
+    var titleOnShelf: (@MainActor (UUID,URL) -> String?)?
+    var nameOnShelf: (@MainActor (UUID,URL,String) -> String?)?
     var startedIn: (@MainActor (URL) -> Void)?
     var beforeRecording: (@MainActor () -> Void)?
     @Published var tapeLength: TapeLength? {
@@ -173,6 +174,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     @Published var archive: ArchiveSession?
     @Published var latestCopy: URL?
     @Published var exportJob: ReviewJob?
+    @Published var exportResult: ExportFeedback?
     @Published var lastCaptureUpdate = Date.distantPast
     @Published var reconnectHint: String?
     @Published var unsafeRetry = false
@@ -196,6 +198,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         }
     }
     var originalProfile: CaptureProfile?
+    var originalControls: RestoreOptions?
     let writerLock = NSLock()
     var writer: CaptureWriter?
     // Ordered with resume admission even before the main queue processes
@@ -204,7 +207,7 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     var awaitingTransport: Bool { writerLock.withLock { transportEnded } }
     @MainActor func resumeWriter(profile: CaptureProfile, automatic: Bool) {
         writerLock.withLock {
-            if !transportEnded { writer?.resume(profile:profile,automatic:automatic) }
+            if allowsNewRecordings && !transportEnded { writer?.resume(profile:profile,automatic:automatic) }
         }
     }
     var activity: NSObjectProtocol?
@@ -218,8 +221,9 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     private let changeLock = NSLock()
     private var requested: Bool?
     var wantsTiming: Bool { true }
-    @MainActor func requestTiming() {
-        guard decoder.values != nil, !decoder.identical, !switching, !changingLevels, interruption == nil, !settingsLocked else { return }
+    @MainActor func requestTiming(restoring: Bool = false) {
+        guard decoder.values != nil, !decoder.identical, !switching, !changingLevels, interruption == nil,
+              !settingsLocked || (restoring && restoringPausedInput) else { return }
         switching = true
         let next = !decoder.active
         changeLock.withLock { requested = next }
@@ -241,8 +245,9 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
             switching = false
         }
     }
-    @MainActor func requestLevels(_ p: PictureValues) {
-        guard let levels, p != levels, !changingLevels, !switching, interruption == nil, !settingsLocked else { return }
+    @MainActor func requestLevels(_ p: PictureValues, restoring: Bool = false) {
+        guard let levels, p != levels, !changingLevels, !switching, interruption == nil,
+              !settingsLocked || (restoring && restoringPausedInput) else { return }
         changingLevels = true
         changeLock.withLock { requestedLevels = p }
     }
@@ -270,7 +275,9 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     private let monitorDefaults: UserDefaults?
     private static let muteKey = "TapeShelfMonitorMuted"
     private var monitorMuted: Bool
-    init(monitorAudio: MonitorAudio? = nil, monitorDefaults: UserDefaults? = nil) {
+    let allowsNewRecordings: Bool
+    init(monitorAudio: MonitorAudio? = nil, monitorDefaults: UserDefaults? = nil, allowsNewRecordings: Bool = true) {
+        self.allowsNewRecordings = allowsNewRecordings
         self.monitorAudio = monitorAudio
         self.monitorDefaults = monitorDefaults
         monitorMuted = monitorDefaults?.bool(forKey:Self.muteKey) ?? false
@@ -1163,7 +1170,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if sender === window { mode(true,changing:false) }
     }
     @objc private func toggleWide(_ sender: NSMenuItem) {
-        if screen.airPreparing || library.player.tv != nil {
+        if screen.airPreparing || library.player.onTV {
             screen.notice = "Stop AirPlay before changing the aspect ratio."
             return
         }

@@ -71,6 +71,7 @@ struct AtPlayhead<Content: View>: View {
         }
     }
     @Published var wide = false
+    @Published var tvNetwork = ""
     @Published private(set) var tv: ArchiveTV?
     @Published private(set) var tvReady = false
     @Published private(set) var tvIssue: String?
@@ -83,6 +84,7 @@ struct AtPlayhead<Content: View>: View {
     private var generation = UUID()
     var checkingTV: Bool { tv != nil && !tvReady }
     var onTV: Bool { tvPlayback != nil }
+    var muteAction: String { (muted ? "Unmute" : "Mute") + (onTV ? " TV playback" : " Mac playback") }
     var tvMessage: String? {
         guard let tvPlayback else { return nil }
         if waitingForTVPlay { return "Press Play to watch on your TV" }
@@ -302,6 +304,13 @@ struct AtPlayhead<Content: View>: View {
         }
     }
 
+    func chooseTV() -> AVPlayer? {
+        if let tv { return tv.player }
+        guard let address = AirAddress.preferred(tvNetwork) else { return nil }
+        prepareTV(on:address)
+        return tv?.player
+    }
+
     func prepareTV(on address: AirAddress) {
         guard available, !suspended, !auditioning, live?.hasCapture != true, tv == nil else { return }
         guard live?.airPreparing != true else {
@@ -328,6 +337,13 @@ struct AtPlayhead<Content: View>: View {
         }
         tv = receiver
         receiver.prepare()
+    }
+
+    func pickerChanged(_ open: Bool) {
+        live?.airPickerOpen = open
+        tvTimeout?.cancel()
+        guard !open, tv != nil, !onTV else { return }
+        let id = generation
         tvTimeout = Task { [weak self] in
             try? await Task.sleep(for:.seconds(90))
             guard !Task.isCancelled, let self, self.generation == id, !self.onTV else { return }

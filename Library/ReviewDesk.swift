@@ -210,12 +210,13 @@ struct SavedReviewEdit: Identifiable, Equatable {
         plan.chapters.map(ChapterChoice.init).sorted { $0.atMS < $1.atMS }
     }
 
-    func select(_ row: ChapterChoice, in model: ShelfModel) {
+    func select(_ row: ChapterChoice, in model: ShelfModel, editTitle: Bool = true) {
         guard saveName(model) else { return }
         model.player.pause()
         model.player.seek(row.atMS)
         centerMS = row.atMS
-        focusChapter(row.id)
+        if editTitle { focusChapter(row.id) }
+        else { chapterID = row.id; focus = nil }
     }
 
     func select(_ gap: ReviewSlice, in model: ShelfModel) {

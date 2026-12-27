@@ -13,6 +13,7 @@ enum PALConnector: String, CaseIterable, Sendable {
 // claimed USB interface alone cannot select a route.
 struct PALScan {
     let origin: PALConnector
+    var cancelled = false
     private var checked = 0
     private var stable = 0
     enum Decision: Equatable { case wait, checkOther, found, restore }
@@ -33,17 +34,29 @@ struct PALScan {
 }
 
 @MainActor extension Screen {
-    var canChangeInput: Bool {
-        !hasCapture && !archiveWindow && !reviewAudio && !unsafeRetry && readyForInput
+    private var inputSelectionLocked: Bool {
+        hasCapture || archiveWindow || reviewAudio || unsafeRetry || backgroundWork != nil || exportJob != nil
     }
+    var canChangeInput: Bool { !inputSelectionLocked && readyForInput }
     func beginScan() {
         guard canChangeInput else { return }
         notice = nil
         scan = PALScan(origin:connector)
     }
     func observeInputScan(_ sample: MonitorSnapshot) {
-        guard var current = scan, !routing, pendingRestore == nil, !changingLevels, !switching,
-              !settling, !hasCapture else { return }
+        guard var current = scan else { return }
+        if inputSelectionLocked {
+            // A scan on the other socket still owes the user a return trip.
+            if connector == current.origin { scan = nil }
+            else if !current.cancelled { scan?.cancelled = true }
+            return
+        }
+        guard !routing, pendingRestore == nil, !changingLevels, !switching, !settling else { return }
+        if current.cancelled {
+            notice = "Input search cancelled. Switching back to \(current.origin.rawValue)."
+            route(to:current.origin)
+            return
+        }
         let result = current.receive(sample,on:connector)
         scan = current
         switch result {
@@ -54,9 +67,8 @@ struct PALScan {
         case .checkOther:
             route(to:connector.other)
         case .restore:
-            scan = nil
             notice = "Neither socket has a steady PAL picture. Switching back to \(current.origin.rawValue)."
-            if connector != current.origin { route(to:current.origin) }
+            route(to:current.origin)
         }
     }
 
@@ -67,7 +79,7 @@ struct PALScan {
     }
 
     private func route(to input: PALConnector) {
-        guard !hasCapture, !routing, !archiveWindow else { return }
+        guard !inputSelectionLocked, !routing else { return }
         air.liveInputEnded("AirPlay closed when you changed inputs.")
         if connector == .composite { compositeOptions = RestoreOptions(adjusted:decoder.active,levels:levels) }
         pendingRestore = (input == .composite ? compositeOptions : nil) ?? RestoreOptions(adjusted:false,levels:nil)
@@ -78,17 +90,27 @@ struct PALScan {
 
     func readyToReopen(code: Int32) -> Bool {
         let target = takeRequestedRoute()
-        guard code == 4, routing, let target, !hasCapture else {
+        guard code == 4, routing, let target, !inputSelectionLocked else {
+            // Code 4 means the original socket was cleanly released. If
+            // file work started during that release, reopen the same socket.
+            let keepOriginal = code == 4 && routing && target != nil && !hasCapture && !unsafeRetry
             if routing || scan != nil {
                 if routing, connector == .composite { pendingRestore = RestoreOptions(adjusted:decoder.active,levels:levels) }
                 if routing, connector == .separate { pendingRestore = RestoreOptions(adjusted:false,levels:nil) }
                 routing = false
-                scan = nil
-                notice = "Couldn’t switch inputs. Check the capture device before recording."
+                if keepOriginal, let current = scan, current.origin != connector {
+                    scan?.cancelled = true
+                    notice = "Tape Shelf will switch back to \(current.origin.rawValue) when file work finishes."
+                } else {
+                    scan = nil
+                    notice = keepOriginal ? "Input change cancelled. Keeping \(connector.rawValue)." :
+                        "Couldn’t switch inputs. Check the capture device before recording."
+                }
             }
-            return false
+            return keepOriginal
         }
         connector = target
+        if scan?.origin == target { scan = nil }
         routing = false
         return true
     }

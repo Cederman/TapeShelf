@@ -75,9 +75,7 @@ import AppKit
         }
         let model = studio.library, draft = model.reviewDraft, i = menuItem.tag
         if menuItem.action == #selector(back(_:)) {
-            if model.showingExport {
-                menuItem.title = model.exportPage?.outcome == nil ? "Review While Exporting" : "Back to Review"
-            } else { menuItem.title = "Back to Archive" }
+            menuItem.title = model.showingExport ? model.exportReturnTitle : "Back to Archive"
             return studio.canGoBack
         }
         guard ReviewPage.allCases.indices.contains(i), ShelfStyle.allCases.indices.contains(i) else { return false }

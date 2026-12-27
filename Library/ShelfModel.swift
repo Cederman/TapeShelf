@@ -20,6 +20,10 @@ import Combine
     @Published var progress: String?
     @Published private(set) var exportPage: ArchiveExport?
     var showingExport: Bool { exportPage?.minimized == false }
+    var exportReturnTitle: String {
+        if exportPage?.outcome == nil { return inReview ? "Review While Exporting" : "Browse While Exporting" }
+        return inReview ? "Back to Review" : "Back to Archive"
+    }
     @Published var latest: URL?
     @Published var loading = false
     @Published var checking = false
@@ -30,12 +34,14 @@ import Combine
     var rehearsalSeed: ((ReviewDesk,TakeLink) -> Void)?
 
     func rehearseExport(_ job: ReviewJob, outcome: ArchiveExport.Outcome? = nil) {
-        guard rehearsalSeed != nil, let take else { return }
+        guard rehearsalSeed != nil else { return }
         if exportPage?.job !== job {
-            exportPage = ArchiveExport(job:job,title:current?.label.name ?? take.title)
+            guard let take else { return }
+            exportPage = ArchiveExport(job:job,title:current?.label.name ?? take.title,rehearsal:true)
         }
         if let outcome {
             exportPage?.finish(outcome)
+            screen.exportResult = outcome.feedback
             screen.exportJob = nil
             progress = nil
         } else {
@@ -107,6 +113,9 @@ import Combine
     var visible: [TapeCard] { results.cards }
     var busy: Bool { progress != nil || loading || checking }
     var fileBusy: Bool { busy || transferring || blocked }
+    var canPlanRecording: Bool {
+        !fileBusy && !reviewDraft.changing && alternate == nil && screen.canPlan
+    }
     private var booted = false
 
     init(screen: Screen, store: CatalogStore = .personal, movies: URL? = nil) {
@@ -115,15 +124,19 @@ import Combine
         self.movies = movies ?? FileManager.default.urls(for:.moviesDirectory,in:.userDomainMask)[0]
         self.player.live = screen
         screen.$wide.removeDuplicates().sink { [weak self] wide in self?.player.wide = wide }.store(in:&listeners)
-        screen.titleOnShelf = { [weak self] clip in
-            guard let self, let (index,_) = self.index.positions(clip) else { return nil }
+        screen.titleOnShelf = { [weak self] clip,folder in
+            guard let self, let (index,take) = self.index.positions(clip),
+                  self.index.tapes[index].takes[take].path == folder.standardizedFileURL.path else { return nil }
             return self.index.tapes[index].label.name
         }
-        screen.nameOnShelf = { [weak self] clip,title in
+        screen.nameOnShelf = { [weak self] clip,folder,title in
             guard let self else { return "Archive is closed." }
             let success = self.change { book in
-                guard let (index,_) = book.positions(clip) else {
+                guard let (index,take) = book.positions(clip) else {
                     throw ArchiveError("Use Add Recording in Archive to locate this tape.")
+                }
+                guard book.tapes[index].takes[take].path == folder.standardizedFileURL.path else {
+                    throw ArchiveError("Archive points to another copy. Use Locate Recording in Archive to switch folders first.")
                 }
                 book.tapes[index].label.name = title.trimmingCharacters(in:.whitespacesAndNewlines)
                 try book.tapes[index].label.validate()
@@ -137,6 +150,12 @@ import Combine
             }.store(in:&listeners)
         screen.$backgroundWork.map { $0 != nil }.removeDuplicates()
             .sink { [weak self] value in self?.blocked = value }.store(in:&listeners)
+        // Keep Archive's recording actions in sync without repainting a
+        // full shelf for every video or scan sample.
+        Publishers.CombineLatest4(screen.$routing,screen.$scan.map { $0 != nil },
+                                   screen.$archiveWindow,screen.$exportJob.map { $0 != nil })
+            .map { $0 || $1 || $2 || $3 }.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in self?.objectWillChange.send() }.store(in:&listeners)
     }
 
     func boot() {
@@ -352,7 +371,7 @@ import Combine
         }
         if busy { documents.append((file,item)); return }
         guard booted else { documents.append((file,item)); boot(); return }
-        guard reviewDraft.desk.saveName(self) else { return }
+        guard canReplaceReview() else { return }
         player.pause()
         reviewDraft.desk.cancelIfNeeded()
         let db = store, snapshot = index
@@ -387,8 +406,8 @@ import Combine
                 case let .failure(error): self.notice = error.localizedDescription
                 case let .success((opened,next)):
                     self.player.clear()
-                    self.exportPage = nil
-                    self.latest = nil
+                    if self.exportPage != nil { self.exportPage?.minimized = true }
+                    else { self.latest = nil }
                     self.picks = []
                     self.search = ""
                     self.filter = .all
@@ -407,17 +426,33 @@ import Combine
         }
     }
 
+    // A Finder Open or a receipt can arrive on top of a retained review.
+    // Filing a completed recording in the background must still be allowed.
+    private func canReplaceReview() -> Bool {
+        guard !reviewDraft.changing else {
+            notice = "Save or cancel the range before opening another recording."
+            return false
+        }
+        return reviewDraft.desk.saveName(self)
+    }
+
     func receive(_ folder: URL, copy: URL? = nil, open: Bool = false) {
         guard booted, !busy else {
             pending.append((folder,copy,open))
             if !booted { boot() }
             return
         }
+        if open && !canReplaceReview() { return }
         let source = RecordingFolder.capture(in:folder)
         if open, source != folder, let project = try? FileManager.default.contentsOfDirectory(at:folder,
                 includingPropertiesForKeys:nil,options:[.skipsHiddenFiles]).filter({ $0.pathExtension.lowercased() == "tapeshelf" }),
            project.count == 1 { openProject(project[0]); return }
         refresh(specific:[source],copy:copy,open:open)
+    }
+
+    private enum RefreshResult {
+        case shelf(ShelfSnapshot,String?)
+        case project(URL)
     }
 
     func refresh(fromDisk: Bool = false, specific: [URL] = [], copy: URL? = nil, open: Bool = false, addRoot: URL? = nil) {
@@ -429,17 +464,27 @@ import Combine
         let root = movies
         let db = store
         DispatchQueue.global(qos:.utility).async { [weak self] in
-            let result: Result<(ShelfSnapshot,String?),Error> = Result {
+            let result: Result<RefreshResult,Error> = Result {
                 var old = readIndex ? try db.load() : snapshot
                 if let new = addRoot?.standardizedFileURL, !old.roots.contains(new.path), new.path != root.path {
                     _ = try LocalStore.free(new)
                     old.roots.append(new.path)
                 }
+                let session = specific.first.flatMap { try? ArchiveSession.read($0) }
+                if open, let url = specific.first, let item = session, item.projectLayout == 1, item.finished,
+                   let (i,j) = old.positions(item.id), old.tapes[i].takes[j].path != url.standardizedFileURL.path {
+                    // A Finder copy shares its ID with the registered original.
+                    // Use the project verifier before opening the other path.
+                    var take = TakeLink(item,at:url)
+                    try take.loadProject()
+                    guard let document = take.document else { throw ArchiveError("Open the matching .tapeshelf project.") }
+                    return .project(document)
+                }
                 var refreshed = CatalogStore.refresh(old,roots:[root],specific:specific,exclude:ignore)
-                if let url = specific.first, let item = try? ArchiveSession.read(url),
+                if let url = specific.first, let item = session,
                    let (i,j) = refreshed.catalog.positions(item.id) {
                     let mapped = refreshed.catalog.tapes[i].takes[j]
-                    if open {
+                    if open && mapped.path == url.standardizedFileURL.path {
                         refreshed.catalog.selected = refreshed.catalog.tapes[i].id
                         refreshed.catalog.focused = item.id
                     }
@@ -454,10 +499,10 @@ import Combine
                     catch {
                         // A completed take is already safe on disk. Keep its
                         // registration in memory so the final save can retry.
-                        return (refreshed,error.localizedDescription)
+                        return .shelf(refreshed,error.localizedDescription)
                     }
                 }
-                return (refreshed,nil)
+                return .shelf(refreshed,nil)
             }
             let rescue = Self.rescueRevision(after:result,readIndex:readIndex,store:db)
             DispatchQueue.main.async { [weak self] in
@@ -471,7 +516,9 @@ import Combine
                         self.booted = false
                         self.previousIndex = rescue
                     }
-                case let .success((data,issue)):
+                case let .success(.project(document)):
+                    self.openProject(document)
+                case let .success(.shelf(data,issue)):
                     self.booted = true
                     self.saveFailed = issue != nil
                     self.previousIndex = nil
@@ -482,9 +529,12 @@ import Combine
                         self.filter = ShelfFilter(rawValue:data.catalog.filter ?? "") ?? .all
                     }
                     self.notice = issue ?? (data.notes.isEmpty ? nil : data.notes.prefix(2).joined(separator:" "))
-                    if open && self.alternate != nil { self.back() }
-                    if open, let url = specific.first,
-                       self.take?.folder.standardizedFileURL.path == url.standardizedFileURL.path {
+                    if open, let url = specific.first, let id = data.catalog.focused,
+                       let (i,j) = data.catalog.positions(id),
+                       data.catalog.tapes[i].takes[j].path == url.standardizedFileURL.path {
+                        self.exportPage?.minimized = true
+                        if self.alternate != nil { self.back() }
+                        self.player.pause()
                         self.search = ""
                         self.filter = .all
                         self.picks = []
@@ -541,8 +591,51 @@ import Combine
         } catch { notice = error.localizedDescription; return false }
     }
 
+    var canEditRange: Bool {
+        guard inReview, !showingExport, let take, take.duration > 0, ready?.state.canReview == true else { return false }
+        return !busy && !transferring && (!blocked || reviewDraft.desk.fixture)
+    }
+
+    func saveRange() {
+        guard reviewDraft.changing, canEditRange, let clip = take else { return }
+        let range = reviewDraft.trim
+        do {
+            _ = try range.checked(clip.duration)
+            #if PREVIEW_TEST
+            if reviewDraft.desk.fixture {
+                try index.edit(clip.id) { $0.trim = range }
+                reviewDraft.changing = false
+                return
+            }
+            #endif
+            if changeRecording(clip.id,{ $0.trim = range }) { reviewDraft.changing = false }
+        } catch { notice = error.localizedDescription }
+    }
+
+    func cancelRange() {
+        reviewDraft.trim = take?.trim ?? ClipRange()
+        reviewDraft.changing = false
+    }
+
+    func openResult(_ tape: TapeCard) {
+        guard !busy, !inReview, !showingExport, let card = results.cards.first(where:{ $0.id == tape.id }) else { return }
+        let hit = results.positions[tape.id]
+        select(card,take:hit?.clip)
+        guard let hit, inReview, take?.id == hit.clip, player.link == hit.clip else { return }
+        switch hit.target {
+        case .moment(let id):
+            player.pause()
+            player.seek(hit.time)
+            reviewDraft.desk.page = .notes
+            reviewDraft.selectedNote = id
+        case .chapter(let row):
+            reviewDraft.desk.page = .chapters
+            reviewDraft.desk.select(row,in:self,editTitle:false)
+        }
+    }
+
     func select(_ tape: TapeCard, take id: UUID? = nil, show: Bool = true) {
-        guard alternate == nil else { return }
+        guard alternate == nil, !reviewDraft.changing else { return }
         guard !busy, reviewDraft.desk.saveName(self) else { return }
         if index.selected != tape.id && !picks.isEmpty { picks = [] }
         let requested = id ?? index.focused
@@ -560,7 +653,6 @@ import Combine
     func bindPlayer() {
         let media = ready?.state.canReview == true && ready?.session?.finished == true ? take?.folder : nil
         if take?.id != player.link {
-            exportPage = nil
             reviewDraft.desk.cancelIfNeeded()
             reviewDraft = ReviewDraft()
             #if PREVIEW_TEST
@@ -578,12 +670,11 @@ import Combine
     }
 
     func back() {
-        guard reviewDraft.desk.saveName(self) else { return }
+        guard !showingExport, !reviewDraft.changing, reviewDraft.desk.saveName(self) else { return }
         reviewDraft.desk.cancelIfNeeded()
         reviewDraft = ReviewDraft()
         if alternate == nil || take.map({ index.review?.matches($0) == true }) == true { index.review = nil }
         player.clear()
-        exportPage = nil
         inReview = false
         if alternate != nil { alternate = nil; notice = nil }
     }
@@ -642,7 +733,7 @@ import Combine
         }
     }
     func capture(again: Bool) {
-        guard !fileBusy, !screen.archiveWindow else { return }
+        guard canPlanRecording, !again || current != nil, reviewDraft.desk.saveName(self) else { return }
         player.pause()
         live()
         screen.recordingSetup(tape:again ? current : nil)
@@ -760,18 +851,20 @@ import Combine
                 guard let self else { return }
                 self.screen.backgroundWork = nil
                 self.screen.libraryExport = false
-                self.screen.exportJob = nil
                 self.progress = nil
+                let outcome: ArchiveExport.Outcome
                 switch result {
                 case let .success(summary):
-                    if self.exportPage?.job === job { self.exportPage?.finish(.saved(summary)) }
+                    outcome = .saved(summary)
                     self.latest = summary.file
                     saved(summary.file)
                 case let .failure(error):
-                    if self.exportPage?.job === job {
-                        self.exportPage?.finish(job.progress.cancelling ? .cancelled : .failed(error.localizedDescription))
-                    } else { self.notice = error.localizedDescription }
+                    outcome = job.progress.cancelling ? .cancelled : .failed(error.localizedDescription)
+                    if self.exportPage?.job !== job { self.notice = error.localizedDescription }
                 }
+                if self.exportPage?.job === job { self.exportPage?.finish(outcome) }
+                self.screen.exportResult = outcome.feedback
+                self.screen.exportJob = nil
                 self.settle()
             }
         }

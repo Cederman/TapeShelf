@@ -50,8 +50,9 @@ extension PreviewStress {
             } else {
                 // A different adapter with identical picture settings is not
                 // enough evidence to resume the same take.
+                precondition(!screen.canResume && screen.resumeMismatch?.detail.contains(device.name) == true)
                 screen.resumeCapture()
-                precondition(screen.notice != nil && screen.activeWriter?.recording == false)
+                precondition(screen.notice?.contains(device.name) == true && screen.activeWriter?.recording == false)
                 screen.setHardware(device)
                 screen.accept(sample)
                 screen.resumeCapture()

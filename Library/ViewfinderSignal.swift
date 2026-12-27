@@ -3,8 +3,8 @@ import Foundation
 
 enum USBProbeFeedback { case idle, checking, waiting }
 
-// UI evidence only. None of these states can start, stop or alter recording,
-// local audio, stills, AirPlay or the independently measured end-of-tape watch.
+// Display evidence for Viewfinder and the live TV waiting screen. It never
+// changes recording, local audio, stills or the independent end-of-tape watch.
 enum ViewfinderRaster: Equatable {
     case empty, picture, decoderBlue
 

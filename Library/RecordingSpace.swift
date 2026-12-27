@@ -19,10 +19,33 @@ enum StoragePreferences {
 }
 
 @MainActor extension Screen {
-    var spaceToKeep: Int64 { Int64(StorageBudget.reserveGB.contains(storageReserveGB) ? storageReserveGB : 2) * 1_000_000_000 }
-    var recordingBudget: StorageBudget? { capacity.map { StorageBudget(free:$0,reserve:spaceToKeep) } }
+    // Keep an unconfirmed folder and reserve out of the one-click recording path.
+    var plannedFolder: URL? { choice.folder ?? destination }
+    var plannedReserveGB: Int {
+        get { choice.reserveGB ?? storageReserveGB }
+        set { choice.reserveGB = newValue }
+    }
+    var storageChanged: Bool { plannedFolder != destination || plannedReserveGB != storageReserveGB }
+    private func reserveBytes(_ gb: Int) -> Int64 {
+        Int64(StorageBudget.reserveGB.contains(gb) ? gb : 2) * 1_000_000_000
+    }
+    var spaceToKeep: Int64 { reserveBytes(storageReserveGB) }
+    var recordingBudget: StorageBudget? { capacity.map { StorageBudget(free:$0,reserve:reserveBytes(plannedReserveGB)) } }
     var plannedSeconds: Int { choice.seconds > 0 ? choice.seconds : max(1,min(1440,choice.planMinutes))*60 }
-    var canPlan: Bool { !hasCapture && !archiveWindow && !routing && scan == nil && backgroundWork == nil }
+    var canPlan: Bool {
+        allowsNewRecordings && !hasCapture && !archiveWindow && !routing && scan == nil && backgroundWork == nil && exportJob == nil
+    }
+
+    func applyStorage() {
+        if let folder = choice.folder { destination = folder }
+        if let reserve = choice.reserveGB { storageReserveGB = reserve }
+    }
+
+    func saveStorage() {
+        guard archiveWindow, !hasCapture, storageChanged, plannedFolder != nil, recordingBudget != nil else { return }
+        applyStorage()
+        cancelSetup()
+    }
 
     // A removable disk can take seconds to answer. Show the planner now,
     // ignore stale results and let only one periodic probe run at a time.
@@ -32,13 +55,13 @@ enum StoragePreferences {
         capacityTicket &+= 1
         let token = capacityTicket
         if !periodic { capacity = nil }
-        guard let folder = destination else { capacityPending = false; return }
+        guard let folder = plannedFolder else { capacityPending = false; return }
         capacityPending = true
         Task { @MainActor [weak self] in
             let result = await Task.detached(priority:.utility) { Result { try probe(folder) } }.value
             guard let self, self.capacityTicket == token else { return }
             self.capacityPending = false
-            guard self.archiveWindow, self.destination == folder else { return }
+            guard self.archiveWindow, self.plannedFolder == folder else { return }
             switch result {
             case .success(let bytes):
                 if self.capacity == nil { self.notice = nil }
@@ -78,7 +101,7 @@ struct StoragePlanner: View {
                 Label("Limit · " + StorageText.duration(seconds),systemImage:"timer").font(style.label.bold()).fixedSize()
             }
             Spacer(minLength:0)
-            Picker("Keep free",selection:$screen.storageReserveGB) {
+            Picker("Keep free",selection:$screen.plannedReserveGB) {
                 ForEach(StorageBudget.reserveGB,id:\.self) { value in Text("\(value) GB").tag(value) }
             }.fixedSize().help("Applies to future recordings, including Record Now. Tape Shelf sets aside extra space to finish checking files.")
         }
@@ -141,7 +164,7 @@ struct StoragePlanner: View {
                 Text("≈ \(expected) for \(StorageText.duration(seconds)). Choose a local folder to check free space.")
                     .foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
             }
-            Text((screen.choice.seconds == 0 ? "Choose Limit to set a timer. " : "This estimate uses your selected time limit. ") + "File sizes vary with the footage. Tape Shelf stops recording early to leave \(screen.storageReserveGB) GB free plus at least 1 GB for file checks. This also applies to Record Now.")
+            Text((screen.choice.seconds == 0 ? "The estimate won’t stop recording. Use Limit to set a timer. " : "This estimate uses your time limit. ") + "Recordings stop early to leave \(screen.plannedReserveGB) GB free plus at least 1 GB for file checks.")
                 .font(style.note).foregroundStyle(Enamel.muted).lineSpacing(1.5)
                 .fixedSize(horizontal:false,vertical:true)
         }.padding(14).background(Enamel.light,in:RoundedRectangle(cornerRadius:12))

@@ -3,23 +3,85 @@ import AVKit
 import SwiftUI
 import AppKit
 
-// Associate the system's actual route picker with the player holding both
-// tracks. An audio-output chooser alone cannot send the live picture.
-struct AirRoutePicker: NSViewRepresentable {
-    let player: AVPlayer
-    func makeNSView(context: Context) -> AVRoutePickerView {
-        let picker = AVRoutePickerView()
-        picker.player = player
-        picker.isRoutePickerButtonBordered = false
-        picker.setRoutePickerButtonColor(.controlAccentColor,for:.active)
-        picker.toolTip = "Choose one TV for video"
-        return picker
+// Anchor AVKit's own list to the toolbar. Mouse, keyboard and VoiceOver
+// all press the same visible button, with the video player already bound.
+private struct AirRoutePicker: NSViewRepresentable {
+    @MainActor final class Anchor: NSObject, @MainActor AVRoutePickerViewDelegate {
+        weak var host: NSView?
+        private var closed: (() -> Void)?
+
+        func present(_ player: AVPlayer, changed: @escaping (Bool) -> Void) -> Bool {
+            if closed != nil { return true }
+            guard let host, host.window != nil else { return false }
+            let picker = AVRoutePickerView(frame:host.bounds)
+            picker.player = player
+            picker.delegate = self
+            picker.isRoutePickerButtonBordered = false
+            for state: AVRoutePickerView.ButtonState in [.normal,.active,.normalHighlighted,.activeHighlighted] {
+                picker.setRoutePickerButtonColor(.clear,for:state)
+            }
+            host.addSubview(picker)
+            guard picker.accessibilityPerformPress() else {
+                picker.removeFromSuperview()
+                return false
+            }
+            closed = { changed(false) }
+            changed(true)
+            return true
+        }
+
+        func routePickerViewDidEndPresentingRoutes(_ picker: AVRoutePickerView) {
+            picker.removeFromSuperview()
+            finish()
+        }
+
+        func finish() {
+            guard let closed else { return }
+            self.closed = nil
+            // Let the picker consume Escape before re-enabling Back.
+            DispatchQueue.main.async { closed() }
+        }
     }
-    func updateNSView(_ picker: AVRoutePickerView, context: Context) {
-        if picker.player !== player { picker.player = player }
+
+    let anchor: Anchor
+
+    func makeCoordinator() -> Anchor { anchor }
+    func makeNSView(context: Context) -> NSView {
+        let host = NSView()
+        anchor.host = host
+        return host
     }
-    static func dismantleNSView(_ view: AVRoutePickerView,coordinator: Void) {
-        view.player = nil
+    func updateNSView(_ view: NSView, context: Context) {}
+    static func dismantleNSView(_ view: NSView,coordinator: Anchor) { coordinator.finish() }
+}
+
+struct AirDestination<Label: View>: View {
+    @Environment(\.studioCommands) private var commands
+    @State private var anchor = AirRoutePicker.Anchor()
+    @Binding var options: Bool
+    let active: Bool
+    let prepare: () -> AVPlayer?
+    let changed: (Bool) -> Void
+    let stop: () -> Void
+    @ViewBuilder var label: () -> Label
+
+    var body: some View {
+        Button(action:commands {
+            guard let video = prepare() else { options = true; return }
+            if !anchor.present(video,changed:changed) {
+                if !active { stop() }
+                options = true
+            }
+        }, label:label)
+        .background {
+            AirRoutePicker(anchor:anchor).allowsHitTesting(false)
+        }
+        .keyboardShortcut("a",modifiers:[.command,.shift])
+        .contextMenu {
+            Button("AirPlay Options…",action:commands { options = true })
+            if active { Button("Stop AirPlay",action:commands(stop)) }
+        }
+        .accessibilityAction(named:"AirPlay Options",commands { options = true })
     }
 }
 
@@ -31,7 +93,7 @@ private struct AirOptions<Content: View>: View {
         VStack(alignment:.leading,spacing:13) {
             HStack {
                 Image(systemName:"airplayvideo").font(.title2).foregroundStyle(Sleeve.teal)
-                Text("AirPlay").font(Paper.title(20))
+                Text("AirPlay Options").font(Paper.title(20))
                 Spacer()
                 Button(action:close) { Image(systemName:"xmark.circle") }
                     .buttonStyle(InstrumentButton(compact:true)).accessibilityLabel("Close AirPlay options")
@@ -43,37 +105,27 @@ private struct AirOptions<Content: View>: View {
     }
 }
 
-private struct AirSetup<Content: View>: View {
-    let canStart: Bool
-    let start: (AirAddress) -> Void
-    @ViewBuilder var content: () -> Content
+private struct AirNetwork: View {
+    @Binding var preferred: String
     @State private var networks = [AirAddress]()
-    @State private var selected = ""
 
     var body: some View {
         Group {
             if networks.count > 1 {
-                Picker("Network IP",selection:$selected) {
+                Picker("Network IP",selection:$preferred) {
+                    Text("Automatic").tag("")
                     ForEach(networks,id:\.description) { address in Text(address.description).tag(address.description) }
                 }
             } else if networks.isEmpty {
                 Text("Join a private Wi-Fi or Ethernet network.").foregroundStyle(Sleeve.red)
-            }
-            content()
-            HStack {
                 Button("Refresh") { reload() }
-                Spacer()
-                Button("Start AirPlay") {
-                    if let address = networks.first(where:{ $0.description == selected }) { start(address) }
-                }.buttonStyle(DeckButton(finish:.primary,compact:true))
-                    .disabled(networks.isEmpty || !canStart)
-            }.onAppear { reload() }
-        }
+            }
+        }.onAppear { reload() }
     }
 
     private func reload() {
         networks = AirAddress.networks()
-        selected = networks.first?.description ?? ""
+        if !networks.contains(where:{ $0.description == preferred }) { preferred = "" }
     }
 }
 
@@ -83,26 +135,19 @@ struct ArchiveAirPanel: View {
 
     var body: some View {
         AirOptions(close:{ dismiss() }) {
-            if let tv = player.tv {
-                if player.tvReady {
-                    HStack(spacing:10) {
-                        AirRoutePicker(player:tv.player).frame(width:42,height:34)
-                            .background(Paper.sheet,in:RoundedRectangle(cornerRadius:7))
-                            .accessibilityLabel("Choose AirPlay TV")
-                        Text(player.tvMessage ?? "Choose one TV for video")
-                    }
-                } else { ProgressView("Preparing AirPlay…") }
-                Button(player.onTV ? "Stop AirPlay" : "Cancel") { player.stopTV(); dismiss() }
+            if player.onTV {
+                Text(player.tvMessage ?? "Connected to TV")
+                Button("Stop AirPlay") { player.stopTV(); dismiss() }
                     .buttonStyle(ActionKey(ink:Sleeve.red))
             } else {
                 if let issue = player.tvIssue { Text(issue).foregroundStyle(Enamel.gold) }
-                Text("Watch this recording on your TV. No export needed.")
+                Text("Choose a TV with AirPlay or ⇧⌘A. Press Play to watch a paused recording.")
                 Text("Use a trusted home network. The TV can request picture and sound from this recording over a temporary, unencrypted stream.")
                     .foregroundStyle(Sleeve.muted).font(.callout)
-                AirSetup(canStart:!player.auditioning,start:player.prepareTV) {
-                    Picker("Audio",selection:$player.audio) {
-                        ForEach(ReviewOptions.Audio.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                    }
+                AirNetwork(preferred:$player.tvNetwork)
+                    .onChange(of:player.tvNetwork) { _,_ in if !player.onTV { player.stopTV() } }
+                Picker("Audio",selection:$player.audio) {
+                    ForEach(ReviewOptions.Audio.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }
             }
         }
@@ -151,10 +196,8 @@ struct AirPlaybackProgress: Equatable {
 }
 
 @MainActor final class LiveAirPlay: ObservableObject {
-    enum Phase { case off, preparing, choose, sending }
+    enum Phase { case off, choose, preparing, sending }
     @Published private(set) var phase: Phase = .off
-    @Published private(set) var seconds = 0
-    @Published private(set) var remaining = 90
     @Published private(set) var error: String?
     @Published private(set) var buffering = false
     @Published private(set) var playback = AirPlaybackProgress()
@@ -167,11 +210,13 @@ struct AirPlaybackProgress: Equatable {
         if phase == .sending { player?.isMuted = !sound }
     } }
     @Published var stereo = false
+    @Published var network = ""
     private(set) var player: AVPlayer?
     private weak var screen: Screen?
     private var encoder: AirEncoder?
     private var address: AirAddress?
     private var service: AirServer?
+    private var title: ArchiveTV?
     private var relay: ArchiveTV?
     private var liveAttached = false
     // A fixed playlist may predate the final packet if the Mac paused
@@ -180,7 +225,9 @@ struct AirPlaybackProgress: Equatable {
     private var waitingForSegment: Int?
     private var handoff = 0.0
     #if PREVIEW_TEST
-    var simulatedRoute = false
+    var simulatedRoute = false {
+        didSet { if simulatedRoute && phase == .choose && title?.prepared == true { connect() } }
+    }
     var testEncoder: AirEncoder? { encoder }
     var replayPending: Bool { waitingForSegment != nil || relay?.pending == true }
     #endif
@@ -225,32 +272,76 @@ struct AirPlaybackProgress: Equatable {
         localSeconds = 0
     }
 
+    func chooseTV() -> AVPlayer? {
+        if let player { return player }
+        guard let address = AirAddress.preferred(network) else { return nil }
+        start(on:address)
+        return player
+    }
+
     func start(on address: AirAddress) {
         guard phase == .off, let screen, screen.canOfferTV else { return }
         self.address = address
         error = nil
-        let video = AVPlayer()
-        video.isMuted = true
-        #if PREVIEW_TEST
-        video.allowsExternalPlayback = false
-        #endif
-        player = video
+        let id = identity
+        let receiver = ArchiveTV(address:address,muted:true) { [weak self] event in
+            guard let self, self.identity == id else { return }
+            switch event {
+            case .ready:
+                self.title?.showTitle()
+                if self.selectedTV { self.connect() }
+            case .route(true): self.connect()
+            case .failed(let reason): self.stop(message:reason)
+            default: break
+            }
+        }
+        player = receiver.player
+        title = receiver
+        phase = .choose
+        receiver.prepare(waitingForVideo:!screen.watchingReplay)
+    }
+
+    func pickerChanged(_ open: Bool) {
+        screen?.airPickerOpen = open
+        guard phase == .choose else { return }
+        monitor?.cancel()
+        if open { return }
+        let id = identity
+        // Dismissing the list can also mean pairing is in progress. Only a
+        // silent card is available until the player reports an external route.
+        monitor = Task { [weak self] in
+            try? await Task.sleep(for:.seconds(90))
+            guard !Task.isCancelled, self?.identity == id else { return }
+            self?.stop()
+        }
+    }
+
+    private func connect() {
+        guard phase == .choose, let screen else { return }
+        guard screen.canOfferTV else { stop(); return }
         screen.airPreparing = true
+        screen.setAirExternal(true)
         activity = ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
             reason:"Watching Tape Shelf on an AirPlay TV")
-        if screen.watchingReplay { prepareReplay() }
-        else { prepareLive() }
+        if screen.watchingReplay {
+            prepareReplay()
+            screen.replay.sendToTV()
+        } else { prepareLive() }
     }
 
     // Reuse the routed AVPlayer across Live and Replay. Release one
     // producer before starting another. Neither owns the USB input.
-    private func resetSource() {
+    private func resetSource(keepTitle: Bool = false) {
         identity = UUID()
         monitor?.cancel()
         monitor = nil
         screen?.airFeed.attach(nil)
         player?.isMuted = true
-        player?.pause()
+        if !keepTitle {
+            title?.stop(keepRoute:true)
+            title = nil
+            player?.pause()
+        }
         service?.stop()
         service = nil
         encoder?.stop()
@@ -268,21 +359,20 @@ struct AirPlaybackProgress: Equatable {
         stalled = nil
         buffering = false
         phase = .preparing
-        seconds = 0
-        remaining = 90
         started = ProcessInfo.processInfo.systemUptime
         handoff = started
     }
 
     private func prepareLive() {
         guard let screen, let address else { return }
-        resetSource()
+        resetSource(keepTitle:true)
         let id = identity
         let wide = screen.wide, both = stereo
         monitor = Task { [weak self] in
             do {
+                let waiting = try? AirWaitingScreen(wide:wide)
                 let built = try await Task.detached(priority:.userInitiated) {
-                    try AirEncoder(wide:wide,stereo:both)
+                    try AirEncoder(wide:wide,stereo:both) { waiting?.picture($0) ?? $0 }
                 }.value
                 guard let self, self.identity == id, !Task.isCancelled else { built.stop(); return }
                 self.encoder = built
@@ -299,10 +389,12 @@ struct AirPlaybackProgress: Equatable {
                         self.link = url
                     }
                 }
+                waiting?.observe(screen)
                 screen.airFeed.attach(built)
                 while !Task.isCancelled && self.identity == id {
                     self.poll()
                     try await Task.sleep(for:.milliseconds(180))
+                    waiting?.observe(screen)
                 }
             } catch {
                 if let self, self.identity == id {
@@ -315,6 +407,10 @@ struct AirPlaybackProgress: Equatable {
     private func poll() {
         guard let screen, let encoder else { stop(); return }
         if let message = encoder.problem { stop(message:message); return }
+        if title != nil && !selectedTV {
+            stop(message:"The AirPlay TV disconnected.",routeLost:true)
+            return
+        }
         if screen.hasCapture && screen.capture?.recorded?.priority.available == false {
             stop(message:"AirPlay stopped to give recording priority.")
             return
@@ -328,9 +424,9 @@ struct AirPlaybackProgress: Equatable {
             stop(message:"The live stream stopped updating. Check the capture device, then start AirPlay again.")
             return
         }
-        let count = min(status.segments,AirWindow.minimum)
-        if count != seconds { seconds = count }
-        if let video = player, !liveAttached, let link, count == AirWindow.minimum {
+        if let video = player, !liveAttached, let link, status.segments >= AirWindow.minimum {
+            title?.stop(keepRoute:true)
+            title = nil
             liveAttached = true
             handoff = now
             let item = AVPlayerItem(url:link)
@@ -345,12 +441,11 @@ struct AirPlaybackProgress: Equatable {
         }
         if phase == .preparing {
             if now-started > 22 { stop(message:"AirPlay timed out. Check network access and try again."); return }
-            if liveAttached && player?.currentItem?.status == .readyToPlay { phase = .choose; started = now }
+            guard liveAttached && player?.currentItem?.status == .readyToPlay else { return }
         }
-        guard let player, phase != .preparing else { return }
+        guard let player else { return }
         if selectedTV {
             if phase != .sending {
-                screen.setAirExternal(true)
                 player.isMuted = !sound
                 phase = .sending
                 player.play()
@@ -385,28 +480,26 @@ struct AirPlaybackProgress: Equatable {
             // End the private stream on route loss. Never push a live camera
             // to a second receiver or leave a delayed echo playing locally.
             stop(message:"The AirPlay TV disconnected.",routeLost:true)
-        } else if phase == .choose {
-            let left = max(0,90-Int(now-started))
-            if left != remaining { remaining = left }
-            if left == 0 { stop(message:"The stream closed because no TV was selected.") }
         }
     }
 
     // Losing the input ends a live stream. A routed Replay reads only
     // recorded packets, including after the user unplugs a finished deck.
     func liveInputEnded(_ message: String) {
-        if relay == nil { stop(message:message,restoreSound:false) }
+        if relay == nil && screen?.watchingReplay != true {
+            stop(message:phase == .choose ? nil : message,restoreSound:false)
+        }
     }
 
     func returnToLive() {
-        guard phase != .off else { return }
+        guard phase != .off, phase != .choose else { return }
         guard screen?.canStreamLive == true else { stop(); return }
         if relay != nil || !liveAttached { prepareLive() }
         else { player?.play() }
     }
 
     func holdReplay() {
-        guard phase != .off else { return }
+        guard phase != .off, phase != .choose else { return }
         waitingForSegment = nil
         if let relay { relay.pause() }
         else { player?.pause() }
@@ -414,22 +507,13 @@ struct AirPlaybackProgress: Equatable {
 
     private func prepareReplay() {
         guard let address, let player else { return }
-        let connected = screen?.airExternal == true
         resetSource()
         let id = identity
-        let receiver = ArchiveTV(address:address,muted:true,player:player) { [weak self] event in
+        relay = ArchiveTV(address:address,muted:true,player:player) { [weak self] event in
             guard let self, self.identity == id else { return }
-            switch event {
-            case .ready:
-                self.phase = .choose
-                self.started = ProcessInfo.processInfo.systemUptime
-            case .failed(let reason): self.stop(message:reason)
-            default: break
-            }
+            if case .failed(let reason) = event { self.stop(message:reason) }
         }
-        relay = receiver
-        if connected { phase = .sending }
-        else { receiver.prepare() }
+        phase = .sending
         monitor = Task { [weak self] in
             while !Task.isCancelled, self?.identity == id {
                 self?.pollReplay()
@@ -443,7 +527,7 @@ struct AirPlaybackProgress: Equatable {
     // the requested frame immediately from a fixed playlist. Switch to
     // continuous playback once enough of the tape has arrived.
     func followReplay(_ source: ReplaySource, at ms: Int, play: Bool) {
-        guard phase != .off, let screen, screen.watchingReplay else { return }
+        guard phase != .off, phase != .choose, let screen, screen.watchingReplay else { return }
         if relay == nil { prepareReplay() }
         guard let relay, phase == .sending else { return }
         let media = source.snapshot
@@ -479,16 +563,7 @@ struct AirPlaybackProgress: Equatable {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
-        if phase == .preparing {
-            if now-started > 22 { stop(message:"AirPlay timed out. Check network access and try again.") }
-            return
-        }
         if selectedTV {
-            if phase == .choose {
-                phase = .sending
-                screen.setAirExternal(true)
-                screen.replay.sendToTV()
-            }
             if let target = waitingForSegment {
                 let media = source.snapshot
                 if ArchiveStream.canSeek(target,in:media) {
@@ -500,13 +575,9 @@ struct AirPlaybackProgress: Equatable {
             let status = waitingForSegment == nil ? player.timeControlStatus : .waitingToPlayAtSpecifiedRate
             progress.observe(status,buffering:waitingForSegment != nil,pausedByUser:!screen.replay.playing && relay?.pending == false)
             if playback != progress { playback = progress }
-        } else if phase == .sending {
+        } else {
             player.isMuted = true
             if now-handoff > 4 { stop(message:"The AirPlay TV disconnected.",routeLost:true) }
-        } else {
-            let left = max(0,90-Int(now-started))
-            if left != remaining { remaining = left }
-            if left == 0 { stop(message:"The stream closed because no TV was selected.") }
         }
     }
 
@@ -518,8 +589,8 @@ struct AirPlaybackProgress: Equatable {
         player?.allowsExternalPlayback = false
         player = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
-        screen?.setAirExternal(false,restoreSound:restoreSound)
-        screen?.airPreparing = false
+        if screen?.airExternal == true { screen?.setAirExternal(false,restoreSound:restoreSound) }
+        if screen?.airPreparing == true { screen?.airPreparing = false }
         timing = nil
         nextReading = 0
         soundDelay = 0
@@ -541,7 +612,6 @@ struct AirSound: View {
 }
 
 struct AirButton: View {
-    @Environment(\.studioCommands) private var commands
     @Environment(\.deckSurface) private var dark
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -554,7 +624,7 @@ struct AirButton: View {
         switch air.phase {
         case .off: return ""
         case .preparing: return "Preparing AirPlay"
-        case .choose: return "Choose an AirPlay TV"
+        case .choose: return screen.airPickerOpen ? "Choose an AirPlay TV" : ""
         case .sending: return "Connecting to TV"
         }
     }
@@ -565,7 +635,8 @@ struct AirButton: View {
         let problem = air.error != nil && !disconnected
         let ready = dark ? Enamel.mint : Sleeve.teal
         let waiting = dark ? Enamel.gold : Sleeve.amber
-        Button(action:commands { screen.airPanel.toggle() }) {
+        AirDestination(options:$screen.airPanel,active:screen.airExternal,prepare:air.chooseTV,
+                       changed:air.pickerChanged,stop:{ air.stop() }) {
             Image(systemName:problem ? "exclamationmark.triangle" : "airplayvideo")
                 .font(.title3)
                 .symbolEffect(.bounce,value:confirmation)
@@ -576,17 +647,17 @@ struct AirButton: View {
                         Image(systemName:playing ? "checkmark.circle.fill" : "minus.circle.fill")
                             .font(.system(size:10,weight:.semibold)).foregroundStyle(playing ? ready : waiting)
                             .offset(x:3,y:-2).accessibilityHidden(true)
-                    } else if air.phase != .off {
+                    } else if air.phase == .preparing || air.phase == .sending {
                         Circle().fill(waiting).frame(width:7,height:7)
                             .offset(x:2,y:-1).accessibilityHidden(true)
                     }
                 }
         }
         .buttonStyle(InstrumentButton())
-        .keyboardShortcut("a",modifiers:[.command,.shift])
         .accessibilityLabel("AirPlay")
         .accessibilityValue(problem ? (air.error ?? "") : statusTitle)
-        .help(air.error ?? (statusTitle.isEmpty ? "AirPlay picture and sound…  ⇧⌘A" : statusTitle + "  ⇧⌘A"))
+        .help(air.error ?? (screen.airExternal ? "Choose another TV  ⇧⌘A. Control-click to stop AirPlay or change the sound." :
+            "Choose an AirPlay TV  ⇧⌘A. Control-click for options."))
         .onChange(of:air.playback.hasPlayed) { _, played in
             guard played else { return }
             if !reduced { confirmation += 1 }
@@ -609,47 +680,27 @@ struct AirPanel: View {
                 }
             }
             switch air.phase {
-            case .off:
+            case .off,.choose:
                 Text(screen.watchingReplay ? "Watch Replay on TV. Use the Mac to play, pause or scrub." :
                     "Watch live before or during recording. The TV plays a few seconds behind the Mac.")
                 Text("Use a trusted network. This temporary, unencrypted stream can carry recorded footage and the camera’s live picture and sound.")
                     .foregroundStyle(Sleeve.muted).font(.callout)
-                AirSetup(canStart:screen.canOfferTV,start:air.start) {
-                    Picker("Audio",selection:$air.stereo) {
-                        Text(ReviewOptions.Audio.mono.rawValue).tag(false)
-                        Text(ReviewOptions.Audio.stereo.rawValue).tag(true)
-                    }
-                    if screen.reviewAudio && !screen.watchingReplay {
-                        Text("Pause the Archive player first.").foregroundStyle(Sleeve.red)
-                    } else if !screen.canOfferTV {
-                        Text(screen.hasCapture && screen.capture?.recorded?.priority.available == false ?
-                            "Waiting for recording to catch up." : "Waiting for live input.").foregroundStyle(Sleeve.muted)
-                    }
-                    Toggle("Sound on TV",isOn:$air.sound)
+                AirNetwork(preferred:$air.network)
+                    .onChange(of:air.network) { _,_ in if air.phase == .choose { air.stop() } }
+                Picker("Audio",selection:$air.stereo) {
+                    Text(ReviewOptions.Audio.mono.rawValue).tag(false)
+                    Text(ReviewOptions.Audio.stereo.rawValue).tag(true)
                 }
-            case .preparing,.choose,.sending:
-                HStack(spacing:10) {
-                    if let player = air.player {
-                        AirRoutePicker(player:player).frame(width:42,height:34)
-                            .background(Paper.sheet,in:RoundedRectangle(cornerRadius:7))
-                    }
-                    if air.phase != .sending {
-                        VStack(alignment:.leading,spacing:3) {
-                            Text("Choose an AirPlay TV").font(.headline)
-                            if air.phase == .preparing {
-                                if screen.watchingReplay { ProgressView("Preparing Replay…").controlSize(.small) }
-                                else {
-                                    ProgressView(value:Double(air.seconds),total:Double(AirWindow.minimum)).tint(Sleeve.teal)
-                                        .accessibilityLabel("Preparing live video")
-                                }
-                            } else {
-                                Text("Open the picker within \(air.remaining) s.").monospacedDigit().font(.callout)
-                            }
-                        }
-                    } else {
-                        Text(air.playback.status.title ?? "Connecting to TV…").font(.headline)
-                    }
+                if screen.reviewAudio && !screen.watchingReplay {
+                    Text("Pause the Archive player first.").foregroundStyle(Sleeve.red)
+                } else if !screen.canOfferTV {
+                    Text(screen.hasCapture && screen.capture?.recorded?.priority.available == false ?
+                        "Waiting for recording to catch up." : "Waiting for live input.").foregroundStyle(Sleeve.muted)
                 }
+                Toggle("Sound on TV",isOn:$air.sound)
+            case .preparing,.sending:
+                Text(air.playback.status.title ?? "Connecting to TV…")
+                    .font(.headline)
                 if air.phase == .sending && screen.watchingReplay {
                     Text(screen.hasCapture ? "The TV follows Replay. Go Live returns both screens to the camera." :
                         "Recording finished. Keep watching here or choose Back to Live to end TV playback.")
@@ -657,8 +708,7 @@ struct AirPanel: View {
                     AirControls(timing:air.timing,delay:air.soundDelay,listening:air.localSeconds,
                                 failed:screen.soundError,adjust:air.adjustSound,compare:air.compareOnMac)
                 } else {
-                    Text("Choose one TV for video. If the TV shows a code, enter it on the Mac.")
-                    if !screen.hasCapture && !screen.watchingReplay { Text("You can start recording while AirPlay connects.").font(.callout) }
+                    Text("The TV plays a few seconds behind the Mac. You can record while it connects.")
                 }
                 Text("Stop AirPlay before switching back to the camera lens.")
                     .font(.callout).foregroundStyle(Sleeve.muted)

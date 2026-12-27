@@ -129,7 +129,16 @@ struct MovieChoices: Identifiable {
     var reviewed = false
     var heading: String {
         if highlight != nil { return "Clip highlight" }
-        return sources.count == 1 ? "Export clip" : "Combined movie"
+        return sources.count == 1 ? "Export range" : "Combined movie"
+    }
+    var omittedEdits: String? {
+        guard !reviewed else { return nil }
+        let cuts = sources.contains { !$0.edits.removals.isEmpty }
+        let chapters = sources.contains { !$0.edits.chapters.isEmpty }
+        guard cuts || chapters else { return nil }
+        let edits = cuts && chapters ? "Smart Trim cuts and chapters" : cuts ? "Smart Trim cuts" : "chapters"
+        let route = sources.count == 1 ? "export from" : "export each clip separately from"
+        return "This MP4 leaves out \(edits). To include them, \(route) \(cuts ? "Smart Trim" : "Chapters")."
     }
 }
 
@@ -180,6 +189,10 @@ struct MovieSheet: View {
                     Spacer()
                     Button("Full Clip") { selection = ClipRange() }
                 }
+            }
+            if let message = choice.omittedEdits {
+                Label(message,systemImage:"info.circle")
+                    .font(.callout).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
             }
             Divider()
             HStack {

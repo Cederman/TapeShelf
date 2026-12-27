@@ -5,18 +5,18 @@ import SwiftUI
 // Optional, explicitly launched keyboard and VoiceOver rehearsal. No USB
 // session, input feed, player, media helpers, or personal shelf boot.
 @MainActor final class InterfaceLab: NSObject, NSApplicationDelegate {
-    private let screen = SilentOutput.screen()
+    private let screen = Screen(monitorAudio:MonitorAudio { SilentOutput() },allowsNewRecordings:false)
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("TapeShelf-Lab-" + UUID().uuidString)
     private lazy var model = ShelfModel(screen:screen,store:CatalogStore(directory:root.appendingPathComponent("Shelf")),movies:root)
     private lazy var studio = StudioState(library:model)
     private var window: NSWindow!
+    private var sampleExport: ExportSummary?
     private let readingMenu = ReadingMenu()
     private lazy var studioMenu = StudioMenu(studio)
 
     func applicationDidFinishLaunching(_ note: Notification) {
         screen.handleDisconnect(1)
         screen.destination = root
-        screen.backgroundWork = "Fixture"
         screen.showShelf = { [weak self] _ in self?.archive() }
         screen.showGuide = { [weak self] in self?.guide() }
         model.live = { [weak self] in self?.monitor() }
@@ -86,23 +86,33 @@ import SwiftUI
         if screen.capture?.phase == .writing { screen.capture?.phase = .interrupted }
         screen.handleDisconnect(2)
     }
+    static func sampleMKV(_ model: ShelfModel) -> ExportSummary? {
+        guard let clip = model.take, model.ready?.state.canReview == true, clip.duration > 0 else { return nil }
+        let origin = model.ready?.session?.segments.first?.startMS ?? clip.project?.originMS ?? 0
+        let markers = try? MKVMarker.snapshot(clip.edits.chapters,origin:origin,end:clip.duration)
+        return ExportSummary(file:model.movies.appendingPathComponent("Recording.mkv"),
+                             durationMS:clip.duration,chapters:markers?.count ?? clip.edits.chapters.count)
+    }
+
     @objc private func advanceExport() {
-        guard studio.page == .archive, model.inReview, window.attachedSheet == nil else { return }
-        if let job = screen.exportJob {
+        guard studio.page == .archive, window.attachedSheet == nil else { return }
+        if let job = screen.exportJob, let sample = sampleExport {
             let value = job.progress
             if value.cancelling {
                 model.rehearseExport(job,outcome:.cancelled)
+                sampleExport = nil
             } else if value.pass == 1 {
-                job.update(.copy,50_600,92_000,"Picture & sound",lossless:true)
+                job.update(.copy,sample.durationMS*55/100,sample.durationMS,"Picture & sound",lossless:true)
             } else if value.pass == 2 {
                 job.update(.validate,3,4,"Checking chapters",lossless:true)
             } else {
                 job.update(.published,1,1,"MKV ready",lossless:true)
-                let sample = ExportSummary(file:model.movies.appendingPathComponent("Recording.mkv"),
-                                           durationMS:92_000,chapters:3)
                 model.rehearseExport(job,outcome:.saved(sample))
+                sampleExport = nil
             }
-        } else if model.exportPage == nil {
+        } else if model.inReview && !model.reviewDraft.changing && model.exportPage == nil {
+            guard model.reviewDraft.desk.saveName(model), let summary = Self.sampleMKV(model) else { return }
+            sampleExport = summary
             let job = ReviewJob()
             job.update(.checkSource,3,20,"Checking capture",lossless:true)
             model.rehearseExport(job)

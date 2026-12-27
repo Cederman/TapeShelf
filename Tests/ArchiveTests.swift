@@ -108,7 +108,31 @@ import SwiftUI
         precondition(next.reviewDraft.selectedNote == note && next.reviewDraft.showNotes)
         precondition(next.take?.trim == take.trim)
         next.back()
+        precondition(next.inReview && next.reviewDraft.changing && next.reviewDraft.trim == first.reviewDraft.trim)
+        next.reviewDraft.changing = false
+        next.back()
         precondition(next.index.review == nil)
+        next.receive(folder.appendingPathComponent("Capture",isDirectory:true),open:true)
+        PreviewTests.wait { !next.busy && !next.player.pendingSeek }
+        precondition(next.alternate?.location == .copy && next.take?.document?.path == project.path)
+        precondition(next.index.tapes.first?.takes.first?.path == take.path)
+        let duplicate = next.take!.folder
+        let originalName = next.screen.titleOnShelf?(take.id,take.folder)
+        precondition(originalName != nil && next.screen.titleOnShelf?(take.id,duplicate) == nil)
+        precondition(next.screen.nameOnShelf?(take.id,duplicate,"Copy label")?.contains("another copy") == true)
+        precondition(next.screen.titleOnShelf?(take.id,take.folder) == originalName)
+        let job = ReviewJob()
+        next.rehearsalSeed = { _,_ in }
+        next.rehearseExport(job,outcome:.cancelled)
+        next.receive(take.folder)
+        PreviewTests.wait { !next.busy }
+        precondition(next.showingExport && next.alternate?.location == .copy)
+        next.receive(take.folder,open:true)
+        PreviewTests.wait { !next.busy && !next.player.pendingSeek }
+        precondition(next.inReview && next.take?.path == take.path && next.alternate == nil)
+        precondition(!next.showingExport && next.exportPage?.outcome == .cancelled)
+        next.returnToReview(job)
+        next.back()
         print("PASS Finder copy restored its own trim, note and playhead without changing the registered recording.")
     }
 
@@ -120,6 +144,42 @@ import SwiftUI
         PreviewTests.wait { !model.busy }
         precondition(model.index.tapes.count == 1 && model.entries[saved.id]?.state == .review,model.notice ?? "Shelf not found")
         let tape = model.index.tapes[0]
+        // Simulate unplugging and reconnecting a volume with the generated take.
+        // Refresh in the open review must rebind the same player without creating a second card.
+        let link = tape.takes[0]
+        let originalFolder = link.recordingFolder
+        let offline = root.appendingPathComponent("Away-"+UUID().uuidString,isDirectory:true)
+        precondition(originalFolder.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path)
+        precondition(link.savedFolderPath == (originalFolder.path as NSString).abbreviatingWithTildeInPath)
+        model.select(tape)
+        PreviewTests.wait { model.player.available || model.player.message != nil }
+        precondition(model.canEditRange)
+        model.reviewDraft.trim = ClipRange(start:80,end:400)
+        model.reviewDraft.changing = true
+        try FileManager.default.moveItem(at:originalFolder,to:offline)
+        model.refresh()
+        PreviewTests.wait { !model.busy }
+        precondition(model.results.allFoldersMissing && model.visible.count == 1)
+        precondition(model.visible[0].takes[0].path == link.path && model.visible[0].label == tape.label)
+        precondition(!model.canEditRange)
+        model.saveRange()
+        model.back()
+        precondition(model.inReview && model.reviewDraft.changing && model.take?.trim == link.trim)
+        try render(model,"offline-range",706,522,enhanced:true)
+        model.cancelRange()
+        model.back()
+        precondition(!model.inReview && model.take?.trim == link.trim)
+        print("PASS offline range remains editable on return or cancellable without changing the saved range.")
+        model.select(model.visible[0])
+        precondition(model.inReview && model.take?.id == saved.id && model.player.master == nil && !model.player.available)
+        try FileManager.default.moveItem(at:offline,to:originalFolder)
+        model.refresh()
+        PreviewTests.wait { !model.busy }
+        precondition(!model.results.allFoldersMissing && model.index.tapes.count == 1 && model.ready?.state == .review)
+        PreviewTests.wait { model.player.available || model.player.message != nil }
+        precondition(model.inReview && model.player.available && !model.player.running && model.take?.id == saved.id)
+        model.back()
+        print("PASS Refresh restores playback on the same tape after its recording folder returns.")
         var flagged = saved
         flagged.segments[0].damaged = 1
         flagged.segments[0].events.append(ArchiveEvent(atMS:542116,throughMS:542156,track:"Video",reason:"Incomplete frame",uncertain:false))
@@ -132,18 +192,29 @@ import SwiftUI
         func inventory() throws -> [String] {
             try FileManager.default.subpathsOfDirectory(atPath:root.path).sorted()
         }
+        model.search = "Another recording"
+        model.filter = .missing
+        precondition(model.visible.isEmpty)
+        screen.showShelf = { [weak model] url in
+            guard let url else { preconditionFailure("Expected a specific recording.") }
+            model?.receive(url,open:true)
+        }
+        screen.reviewSavedRecording()
+        PreviewTests.wait { !model.busy }
+        screen.showShelf = nil
+        precondition(model.inReview && model.index.tapes.count == 1 && model.search.isEmpty && model.filter == .all)
         let files = try inventory()
-        model.select(tape)
         precondition(model.current?.id == saved.tapeID && model.take?.id == saved.id && model.player.folder?.standardizedFileURL.path == folder.standardizedFileURL.path)
         PreviewTests.wait { model.player.available || model.player.message != nil }
         precondition(model.player.available && !model.player.running && model.player.tv == nil,model.player.message ?? "No local player")
         precondition(model.ready?.copy == nil && model.latest == nil)
+        print("PASS Review in Archive cleared unrelated filters and opened the exact saved recording paused.")
         let decoder = model.player.master
-        let prior = screen.titleOnShelf?(saved.id)
-        precondition(prior != nil && screen.nameOnShelf?(saved.id,"   ") != nil)
-        precondition(screen.nameOnShelf?(saved.id,"Semester") == nil && screen.titleOnShelf?(saved.id) == "Semester")
+        let prior = screen.titleOnShelf?(saved.id,folder)
+        precondition(prior != nil && screen.nameOnShelf?(saved.id,folder,"   ") != nil)
+        precondition(screen.nameOnShelf?(saved.id,folder,"Semester") == nil && screen.titleOnShelf?(saved.id,folder) == "Semester")
         let original = try ArchiveSession.read(folder)
-        precondition(original.title == saved.title && screen.nameOnShelf?(saved.id,prior!) == nil)
+        precondition(original.title == saved.title && screen.nameOnShelf?(saved.id,folder,prior!) == nil)
         print("PASS name after recording updates the shelf without touching the original manifest.")
         model.mark(name:"At the gap",at:680)
         precondition(model.take?.moments.first?.uncertain == true)
@@ -172,7 +243,10 @@ import SwiftUI
         model.mark(name:"Öppning",at:0)
         let marks = RibbonNote.list(model.take!,saved)
         precondition(marks.contains { $0.time == 0 && $0.name == "Öppning" })
-        precondition(model.change { book in try book.edit(saved.id) { $0.trim = ClipRange(start:80,end:400) } })
+        model.reviewDraft.changing = true
+        model.reviewDraft.trim = ClipRange(start:80,end:400)
+        model.saveRange()
+        precondition(!model.reviewDraft.changing)
         precondition(model.options(for:[model.take!],useEdits:true)[0].range == ClipRange(start:80,end:400))
         try render(model,"watch")
         try render(model,"watch-minimum",706,522)
@@ -205,7 +279,11 @@ import SwiftUI
         let single = model.options(for:tape.takes,useEdits:false)
         model.makeMovie(single,options:ReviewOptions(destination:root))
         precondition(!screen.mayQuit() && !screen.canStart)
+        let exporting = CaptureSpeech.current(screen)
+        precondition(exporting.export == .working && !screen.canChangeInput)
         PreviewTests.wait { !model.busy }
+        let spoken = CaptureSpeech.current(screen)
+        precondition(spoken.change(from:exporting) == "MP4 export complete." && spoken.change(from:spoken) == nil)
         precondition(model.latest != nil && model.ready?.copy == model.latest,model.notice ?? "MP4 export unavailable")
         precondition(model.player.master === decoder && model.player.point == 480)
         // No export may replace the original player or reset its position.
@@ -240,6 +318,9 @@ import SwiftUI
         precondition((try? MoviePreflight.request(base,current:selected,session:saved)) == nil)
         let request = try MoviePreflight.request(selected,current:model.take,session:saved)
         precondition(!request.range.trimmed && request.cuts == [cut.cut] && request.chapters == [chapter])
+        let excerpt = model.options(for:[selected],useEdits:true)
+        precondition(excerpt.count == 1 && excerpt[0].range == selected.trim && excerpt[0].range.trimmed)
+        precondition(excerpt[0].cuts.isEmpty && excerpt[0].chapters.isEmpty)
         let persisted = try db.load()
         precondition(persisted.tapes[0].takes[0].edits == selected.edits)
         desk.page = .gaps
@@ -261,6 +342,7 @@ import SwiftUI
         let lossless = try MKVExport(clip:model.take!,session:saved)
         model.makeMKV(lossless,replacing:nil)
         PreviewTests.wait { !model.busy }
+        precondition(CaptureSpeech.current(screen).change(from:exporting) == "MKV export complete.")
         try finished(lossless.destination,chapters:lossless.markers.count,cuts:0,length:lossless.duration)
         precondition(model.take?.lastExport?.chapters == lossless.markers)
         let digest = try LocalStore.hash(lossless.destination)
@@ -271,6 +353,7 @@ import SwiftUI
         guard let failed = model.exportPage, case .failed = failed.outcome else {
             throw ArchiveError("Missing explanation for an existing MKV.")
         }
+        precondition(CaptureSpeech.current(screen).change(from:exporting)?.hasPrefix("Export failed.") == true)
         let unchanged = try LocalStore.hash(lossless.destination)
         precondition(digest == unchanged && model.latest == nil && failed.power.closing?.stage != .published)
         model.returnToReview(failed.job)
@@ -281,6 +364,7 @@ import SwiftUI
         PreviewTests.wait { !model.busy }
         let remaining = try inventory().filter { $0.hasSuffix(".mp4") }
         precondition(model.exportPage?.outcome == .cancelled && model.latest == nil && Set(copies) == Set(remaining))
+        precondition(CaptureSpeech.current(screen).change(from:exporting)?.hasPrefix("Export cancelled.") == true)
         model.returnToReview(cancelled)
         precondition(model.exportPage == nil && model.player.master === decoder && model.player.point == 480)
         print("PASS refused replacement and cancelled MP4 showed distinct results. The existing movies stayed intact.")
@@ -334,18 +418,29 @@ import SwiftUI
         precondition(restored.inReview && restored.player.master?.current?.sourceMS == 480)
         precondition(!restored.player.running && restored.player.tv == nil && restored.player.audio == .stereo)
         precondition(restored.reviewDraft.changing && restored.reviewDraft.trim == draft && restored.reviewDraft.desk.zoomed)
+        precondition(!restored.canPlanRecording)
+        restored.capture(again:true)
+        precondition(!restored.screen.archiveWindow && restored.reviewDraft.trim == draft)
         precondition(restored.take?.trim == ClipRange(start:80,end:400) && restored.picks == [saved.id])
+        restored.back()
+        precondition(restored.inReview && restored.reviewDraft.changing && restored.reviewDraft.trim == draft)
+        restored.receive(folder,open:true)
+        precondition(!restored.busy && restored.reviewDraft.trim == draft && restored.notice?.contains("range") == true)
+        restored.reviewDraft.changing = false
         restored.back()
         precondition(restored.index.review == nil)
         print("PASS quit and reopen restores the paused original and unsaved range, leaving the approved edit intact.")
         model.search = ""
         model.filter = .all
+        model.reviewDraft.changing = false
         model.capture(again:true)
-        precondition(screen.archiveWindow && screen.nextTape == saved.tapeID && !screen.hasCapture)
-        screen.archiveWindow = false
+        precondition(!model.canPlanRecording && screen.archiveWindow && screen.nextTape == saved.tapeID && !screen.hasCapture)
+        screen.captureTitle = "Another clip"
+        precondition(screen.choice.tapeName == tape.label.name && screen.nextTape == saved.tapeID)
+        screen.cancelSetup()
         model.capture(again:false)
         precondition(screen.archiveWindow && screen.nextTape == nil && screen.captureTitle == "")
-        screen.archiveWindow = false
+        screen.cancelSetup()
         model.back()
         precondition(model.player.folder == nil && model.player.master == nil && !model.player.available && !model.inReview)
         precondition(model.persist())
@@ -366,9 +461,44 @@ import SwiftUI
         model.player.seek(480)
         PreviewTests.wait { !model.player.pendingSeek }
         precondition(model.player.master?.current?.sourceMS == 480)
+        let excerpts = root.appendingPathComponent("Excerpts",isDirectory:true)
+        try FileManager.default.createDirectory(at:excerpts,withIntermediateDirectories:true)
+        model.makeMovie(model.options(for:[model.take!],useEdits:true),options:ReviewOptions(destination:excerpts))
+        let job = screen.exportJob!
+        model.returnToReview(job)
         model.back()
-        model.latest = nil
+        precondition(!model.inReview && model.player.master == nil && model.exportPage?.job === job)
+        PreviewTests.wait { !model.busy }
+        guard let page = model.exportPage, page.minimized, case let .saved(result) = page.outcome else {
+            throw ArchiveError(model.notice ?? "Missing result on the shelf.")
+        }
+        precondition(result.durationMS == 320 && result.file == model.latest && screen.exportJob == nil)
+        precondition(FileManager.default.fileExists(atPath:result.file.path) && !page.rehearsal)
+        try render(model,"finished-on-shelf",706,522,enhanced:true)
+        model.showExport(job)
+        precondition(model.showingExport && model.exportReturnTitle == "Back to Archive")
+        model.returnToReview(job)
+        precondition(!model.inReview && model.exportPage == nil && model.latest == nil)
+        print("PASS 320 ms range MP4 completed from the originals after leaving Review. Shelf summary reopened and closed.")
         print("PASS a damaged export has no effect on original playback.")
+        // The saved moment is beyond the exported range and touches a signal
+        // gap. Search must open the original, keeping the uncertainty visible.
+        model.search = "At the gap"
+        precondition(model.visible.count == 1)
+        model.openResult(model.visible[0])
+        PreviewTests.wait { !model.player.pendingSeek }
+        guard let mark = model.take?.moments.first(where:{ $0.name == "At the gap" }) else {
+            throw ArchiveError("Missing saved search result.")
+        }
+        precondition(model.inReview && model.take?.id == saved.id && model.player.available && !model.player.running)
+        precondition(model.player.folder?.standardizedFileURL.path == folder.standardizedFileURL.path)
+        precondition(model.player.point == 680 && mark.uncertain && model.reviewDraft.selectedNote == mark.id.uuidString)
+        let detail = model.reviewNotes.first { $0.savedID == mark.id }?.detail ?? ""
+        precondition(detail.contains("uncertain") || detail.contains("check picture"))
+        model.back()
+        precondition(model.search == "At the gap")
+        model.search = ""
+        print("PASS search found the uncertain moment at 680 ms on the paused original beyond the exported range.")
         print("PASS native archive, unplayed until Play, local silent fixture, direct seeking, sound handoff, two marks, range and repeated capture setup without starting USB.")
         let titles = ["Sommar i skärgården","Första skoldagen","Midsommar","Året vi flyttade","Vinterlov","Klassresan till Malmö", "Nyår hos mormor", "An unusually long handwritten title with many people and places", "家族で過ごす夏", "Зимние каникулы", "Bröllopet","E-180"]
         for n in 0..<124 {

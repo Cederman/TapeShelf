@@ -65,7 +65,11 @@ extension RecorderTests {
         let lock = NSLock()
         var room: Int64 = 12_000_000_000
         var settings = WriteOptions()
-        settings.space = { _ in lock.withLock { room } }
+        settings.space = { _ in
+            let bytes = lock.withLock { room }
+            guard bytes >= 0 else { throw ArchiveError("Recording drive unavailable.") }
+            return bytes
+        }
         settings.resumeOnPlayback = true
         settings.maximumMS = 2000
         let paused = CaptureWriter(destination:output,profile:profile,options:settings,update:{ reports.add($0) })
@@ -79,10 +83,25 @@ extension RecorderTests {
         feed(paused,start:12,count:4)
         lock.withLock { room = 1_000_000_000 }
         paused.resume(profile:profile)
-        var refusal = reports.wait(.paused)
-        while refusal.phase == .paused && refusal.warning == nil { refusal = reports.wait(.paused) }
-        precondition(refusal.phase == .paused && refusal.warning != nil && refusal.storage?.mayRecord == false)
+        // The encoder may finish a part and emit another paused report
+        // before the next free-space probe. Wait for the reading, not a row.
+        func waitForDisk(_ matches: (CaptureProgress) -> Bool) -> CaptureProgress {
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline {
+                let row = reports.wait(.paused)
+                precondition(row.phase == .paused && !paused.recording)
+                if matches(row) { return row }
+            }
+            fatalError("Timed out waiting for the paused recorder to recheck the disk.")
+        }
+        let refusal = waitForDisk { $0.storage?.mayRecord == false }
+        precondition(refusal.warning != nil && refusal.blockedForSpace)
+        lock.withLock { room = -1 }
+        let offline = waitForDisk { $0.storage == nil }
+        precondition(offline.blockedForSpace && offline.warning != nil)
         lock.withLock { room = 12_000_000_000 }
+        let restored = waitForDisk { $0.storage?.mayRecord == true }
+        precondition(!restored.blockedForSpace && restored.warning == nil)
         paused.resume(profile:profile)
         precondition(reports.wait(.writing).phase == .writing && paused.recording)
         feed(paused,start:137,count:13)

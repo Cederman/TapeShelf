@@ -1,25 +1,34 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import SwiftUI
 
-// Keep the result with the review after the worker finishes. Switching
-// Studio pages must leave the set and its sound at the current time.
+// The job and its result belong to Archive. They can outlive the review
+// that started them, including when returning to the shelf.
 struct ArchiveExport {
     enum Outcome: Equatable {
         case saved(ExportSummary)
         case cancelled
         case failed(String)
 
+        var feedback: ExportFeedback {
+            switch self {
+            case .saved(let summary): return summary.lossless ? .mkv : .mp4
+            case .cancelled: return .cancelled
+            case .failed: return .failed
+            }
+        }
+
         var stopped: String? {
             switch self {
             case .saved: return nil
             case .cancelled: return "Export cancelled"
-            case .failed: return "Export stopped"
+            case .failed: return "Export failed"
             }
         }
     }
 
     let job: ReviewJob
     let title: String
+    var rehearsal = false
     var minimized = false
     private(set) var outcome: Outcome?
     private(set) var power = TubeTransition(start:Date.timeIntervalSinceReferenceDate,closing:nil)
@@ -65,8 +74,8 @@ struct ArchiveExportView: View {
                                 .disabled(value.cancelling || value.stage == .published)
                                 .help("Stop this export. The originals stay unchanged.")
                         } else {
-                            Button("Back to Review",action:review).keyboardShortcut(.cancelAction)
-                                .help("Return to the paused recording  Esc")
+                            Button(model.exportReturnTitle,action:review).keyboardShortcut(.cancelAction)
+                                .help(model.inReview ? "Return to the paused recording  Esc" : "Return to your tapes  Esc")
                         }
                     }
                     .fixedSize().frame(width:style.large ? 134 : 116,alignment:.trailing)
@@ -81,7 +90,7 @@ struct ArchiveExportView: View {
                         .lineLimit(2).truncationMode(.middle).help(page.title)
                     switch page.outcome {
                     case .saved(let summary):
-                        MovieReceipt(file:summary.file,summary:summary,rehearsal:model.reviewDraft.desk.fixture)
+                        MovieReceipt(file:summary.file,summary:summary,rehearsal:page.rehearsal)
                     case .cancelled:
                         Text("Export cancelled").font(style.pageTitle).tapeHeading()
                         Text("No new movie was saved.")
@@ -90,7 +99,7 @@ struct ArchiveExportView: View {
                         Text(reason).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                     case nil:
                         ExportLegend(value:value)
-                        Button("Review While Exporting",action:review).keyboardShortcut(.cancelAction)
+                        Button(model.exportReturnTitle,action:review).keyboardShortcut(.cancelAction)
                             .buttonStyle(DeckButton(finish:.glass,compact:true))
                             .help("Keep exporting in the background  Esc")
                     }

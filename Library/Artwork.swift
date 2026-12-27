@@ -160,7 +160,7 @@ struct ArchiveMasthead: View {
         }.disabled(model.fileBusy)
     }
 
-    var body: some View {
+    private var toolbar: some View {
         HStack(alignment:.center,spacing:8) {
             VStack(alignment:.leading,spacing:5) {
                 Text("Archive").font(style.pageTitle)
@@ -182,12 +182,30 @@ struct ArchiveMasthead: View {
                 if !model.index.tapes.isEmpty {
                     Button { model.capture(again:false) } label: {
                         HStack(spacing:6) { Image(systemName:"record.circle"); Text("New Tape…") }
-                    }.buttonStyle(DeckButton(finish:.primary)).disabled(model.fileBusy)
+                    }.buttonStyle(DeckButton(finish:.primary)).disabled(!model.canPlanRecording)
+                     .help(model.canPlanRecording ? "Plan a new recording." :
+                           model.screen.recordingBlocker ?? "Wait for the current task to finish.")
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let missing = model.results.allFoldersMissing
+        VStack(alignment:.leading,spacing:height < 110 ? 3 : 9) {
+            toolbar
+            if missing {
+                HStack(spacing:10) {
+                    Label("Recording folders unavailable",systemImage:"questionmark.folder")
+                        .font(style.label.weight(.semibold)).foregroundStyle(Enamel.gold)
+                    Button("Refresh") { model.refresh(fromDisk:model.notice != nil) }
+                        .buttonStyle(PaperKey(compact:true)).disabled(model.fileBusy)
+                        .help("Reconnect the drive and check the saved folders again. Open a tape if its folder moved.")
                 }
             }
         }
         .padding(.horizontal,Enamel.gutter)
-        .padding(.top,18)
+        .padding(.top,missing && compact ? 6 : 18)
         .frame(maxWidth:.infinity,minHeight:height,maxHeight:height,alignment:.topLeading)
         .background {
             StudioScene(painting:.lake)

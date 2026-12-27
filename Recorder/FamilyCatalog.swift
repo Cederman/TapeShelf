@@ -278,10 +278,11 @@ struct TapeCard: Codable, Identifiable, Equatable {
     var last: Date { takes.map(\.created).max() ?? .distantPast }
     var marks: Int { takes.reduce(0) { $0+$1.marked+$1.moments.count } }
     var code: String { String(id.uuidString.prefix(6)) }
-    var searchable: String {
+    var searchable: String { searchText(includeTimes:true) }
+    func searchText(includeTimes: Bool) -> String {
         let fields = [label.name,label.filmed,label.about,label.notes,label.format.rawValue,code]
-        let clips = takes.flatMap { [$0.title,String($0.id.uuidString.prefix(8))]+$0.moments.map(\.name) }
-        let chapters = takes.flatMap { $0.edits.chapters.map(\.title) }
+        let clips = takes.flatMap { [$0.title,String($0.id.uuidString.prefix(8))] + (includeTimes ? $0.moments.map(\.name) : []) }
+        let chapters = includeTimes ? takes.flatMap { $0.edits.chapters.map(\.title) } : []
         let notes = takes.compactMap { $0.project?.notes }
         return (fields+clips+chapters+notes).joined(separator:" ")
     }

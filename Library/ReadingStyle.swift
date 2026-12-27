@@ -69,6 +69,9 @@ extension View {
     static let shared = FocusCues()
     private(set) var keyboard = false
     private var observer: Any?
+    func showKeyboardFocus() {
+        if !keyboard { keyboard = true }
+    }
 
     func start() {
         guard observer == nil else { return }
@@ -88,7 +91,7 @@ extension View {
             if key == .tab || key == .backTab { window?.recalculateKeyViewLoop() }
             switch key {
             case .tab,.backTab,.leftArrow,.rightArrow,.upArrow,.downArrow,.home,.end,.pageUp,.pageDown:
-                if !keyboard { keyboard = true }
+                showKeyboardFocus()
             default: break
             }
         default: break
@@ -111,6 +114,7 @@ struct TapeMenu<Items: View, Badge: View>: View {
     let name: String
     var value = ""
     var radius: CGFloat = Enamel.radius
+    var focusRequest: UUID? = nil
     @ViewBuilder let items: () -> Items
     @ViewBuilder let label: () -> Badge
     @Environment(\.isEnabled) private var enabled
@@ -121,6 +125,9 @@ struct TapeMenu<Items: View, Badge: View>: View {
             .accessibilityLabel(name).accessibilityValue(value)
             .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
             .focusable(true).focused($focused).tapeFocus(focused,radius:radius)
+            .onChange(of:focusRequest) { _,request in
+                if enabled, request != nil { focused = true }
+            }
             .onKeyPress(keys:[.space,.return,.downArrow],phases:.down) { key in
                 guard enabled, focused, key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]),
                       let control = NSApp.keyWindow?.firstResponder as? NSView else { return .ignored }

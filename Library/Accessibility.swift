@@ -32,6 +32,14 @@ enum Spoken {
     }
 }
 
+enum ExportFeedback: String {
+    case working = "Export started."
+    case mp4 = "MP4 export complete."
+    case mkv = "MKV export complete."
+    case cancelled = "Export cancelled. No new movie was saved."
+    case failed = "Export failed. Check the message before trying again."
+}
+
 // One coarse snapshot for VoiceOver. Omit frame counts, meters, countdown
 // ticks, tape titles and file paths. They are available on demand in the UI.
 struct CaptureSpeech: Equatable {
@@ -49,9 +57,13 @@ struct CaptureSpeech: Equatable {
     var marks = 0
     var uncertainMark = false
     var readyToResume = false
+    var resumeMismatch: ResumeMismatch?
+    var storageHold: String?
     var backgroundWork = false
+    var export: ExportFeedback?
     var connectedModel: String?
     var stoppedForSpace = false
+    var stoppedForTime = false
 
     @MainActor static func current(_ screen: Screen) -> Self {
         let p = screen.capture
@@ -62,13 +74,16 @@ struct CaptureSpeech: Equatable {
                     watchAlert:p?.phase == .writing && screen.watch.alert, countdown:screen.endRemaining != nil,
                     lowSpace:p?.phase == .writing && (p?.remainingSeconds ?? 600) < 300,
                     soundFailed:screen.soundError, marks:p?.moments ?? 0,
-                    uncertainMark:p?.uncertainMark == true,readyToResume:screen.readyToResume,
-                    backgroundWork:screen.backgroundWork != nil, connectedModel:screen.hardware?.name,
-                    stoppedForSpace:p?.stoppedForSpace == true)
+                    uncertainMark:p?.uncertainMark == true,readyToResume:screen.readyToResume,resumeMismatch:screen.resumeMismatch,
+                    storageHold:screen.storageHold,backgroundWork:screen.backgroundWork != nil,
+                    export:screen.exportJob == nil ? screen.exportResult : .working,
+                    connectedModel:screen.hardware?.name,
+                    stoppedForSpace:p?.stoppedForSpace == true,stoppedForTime:p?.stoppedForTime == true)
     }
 
     func change(from prior: Self) -> String? {
         if stoppedForSpace && !prior.stoppedForSpace { return "Recording stopped to save disk space. Stop the player while the Mac checks the files." }
+        if stoppedForTime && !prior.stoppedForTime { return "Time limit reached. Stop the player while the Mac checks the files." }
         if prior.phase != phase {
             switch phase {
             case .armed: return "Armed. Waiting for tape playback with sound."
@@ -76,7 +91,7 @@ struct CaptureSpeech: Equatable {
             case .paused: return "Recording paused. Pause the player separately. Resume to join the next section."
             case .interrupted: return "Recording interrupted. Stop the tape and check the input."
             case .finishing: return "Checking files. Keep the disk connected."
-            case .verified: return "Recording verified. Stop the tape separately."
+            case .verified: return "Files verified. Stop the tape separately."
             case .review: return "Recording saved with issues. Open the report."
             case .failed: return "Capture needs attention. Check the message before continuing."
             case .disarmed: return "Recording disarmed."
@@ -84,7 +99,14 @@ struct CaptureSpeech: Equatable {
             }
         }
         if restart && !prior.restart { return "Stop the player. Finish any recording, then quit and reopen Tape Shelf." }
-        if offline && !prior.offline && phase != .interrupted { return "Connect your capture device to this Mac." }
+        if let storageHold, prior.storageHold == nil { return storageHold }
+        if let resumeMismatch, resumeMismatch != prior.resumeMismatch { return resumeMismatch.detail }
+        if let export, export != prior.export { return export.rawValue }
+        if offline && !prior.offline && phase != .interrupted {
+            if phase == .finishing { return "Still checking files. Keep the recording drive connected." }
+            if phase == .paused { return "Recording paused. Stop the player and reconnect the adapter." }
+            return "Connect \(CaptureHardware.testedAdapterName) to this Mac."
+        }
         if countdown && !prior.countdown { return "Quiet input. Countdown started. Choose Keep Recording to continue." }
         if watchAlert && !prior.watchAlert { return "Check playback. The input has been quiet for a while, and more scenes may follow." }
         if lowSpace && !prior.lowSpace { return "Disk space is low. Recording will stop automatically to keep free space." }

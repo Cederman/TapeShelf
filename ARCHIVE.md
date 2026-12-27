@@ -4,13 +4,22 @@ Open **Tape Shelf** and press **⌘2** to browse the archive. **⌘1** returns t
 
 ## Find a tape
 
-**Shelf**, **Sleeves** and **Catalog** show the same collection. Use **⌘F** for a title, description, note, named moment or saved chapter. Press **Return** to focus the first match. A new search starts at the top. Filter for **To review**, **Locate folder**, **Undated** or **With moments**. Choose **Group by decade** from the sort menu to group by filming date. Focus a tape, use the arrows to browse and press Return to open it. **Esc** goes back.
+**Shelf**, **Sleeves** and **Catalog** show the same collection. Use **⌘F** for a title, description, note, named moment or saved chapter. Press **Return** to focus the first match. Browse with the arrows and press **Return** again to open the tape. **Esc** goes back.
 
-**Review notes** points to a recording with something to check. **Locate folder** means the saved path can’t be reached. A disconnected drive or moved folder can explain that. Reconnect the drive and choose **Refresh** first. **Check folder** means something about the contents needs attention.
+If a tape matches just one moment or chapter, the bottom bar shows its name and time. **Go to Moment** or **Go to Chapter** opens the matching clip, paused at that point. If the words also match a tape label, notes or several times, open the tape to choose where to start.
+
+Filter for **To review**, **Locate folder**, **Undated** or **With moments**. Choose **Group by decade** from the sort menu to group by filming date.
+
+**Review notes** points to a recording with something to check. **Check folder** means something about the contents needs attention.
+
+**Locate folder** means Tape Shelf can’t reach the recording at its saved location. The label stays in Archive. Playback needs the original files.
+
+- If the drive is disconnected, reconnect it and choose **Add → Refresh**. When all the recording folders are unavailable, **Refresh** also appears under **Archive**.
+- If you moved a folder, select the tape to see its last location and choose **Locate Recording…**. For a tape with several clips, open the tape and select the missing clip first. Choose the [whole recording folder](#move-or-back-up). Tape Shelf checks that the files match before changing the link.
 
 - **Record** (⌘R in the viewfinder) starts a separate recording immediately, with a date and time for a label. After the file checks, click **Name…** or rename the tape here with **… → Edit Tape Label…** (⌘I). The shelf stores your label, so keep its index with your backup.
 - **New Tape…** opens the recording setup with a fresh identity. Use it for a different cassette even when the sleeve matches a previous one.
-- **Capture Again…** adds another recording to the current tape. It never rewrites an earlier pass. Check which cassette is in the Panasonic yourself. The Mac cannot read a physical label or know the tape position.
+- **Capture Again…** adds a clip to the tape named at the top of Plan. You can change the clip title without changing which tape it belongs to. Check which cassette is in the player yourself. The Mac cannot read a physical label or know the tape position.
 - Use **Edit Tape Label…** to label a tape, set VHS, VHS-C or Video8, choose a sleeve colour and add notes. Film dates accept a year, year and month, or full date such as `1989-06-12`. Leave uncertain dates blank. The date the Mac recorded the tape is kept separately.
 - The **…** beside a clip lets you reorder it, move it to another tape or separate it. This changes the index only. An emptied label with notes, a description or a film date is retained.
 
@@ -48,6 +57,7 @@ If you quit during review, open Archive again to pick up where you paused. Tape 
 | Z | Switch between the full recording and a closer view of the timeline |
 | ⌘Z | Undo typing in a title, or undo the last saved trim or chapter edit |
 | Tab and Shift-Tab | Save a chapter name and move to the next or previous title |
+| Return in a chapter title | Save and move to the chapter’s controls. Press Space to use the focused control. |
 | ⌘E | Review MP4 export settings |
 | ⌘H | Hide Tape Shelf |
 | Esc or ⌘[ | Go back one screen. On a Swedish keyboard, use ⌘⌥8 for ⌘[. |
@@ -79,19 +89,23 @@ The first save shows a preview. Select **Save more stills here without asking un
 
 ## Watch on an AirPlay TV
 
-Connect the Mac and TV to the same trusted home network. Press ⇧⌘A, or choose **AirPlay** next to the camera in Viewfinder or the speaker in Archive. Select **Start AirPlay**. Use the system picker to choose one TV for video. If a code appears on the TV, enter it on the Mac. macOS may ask for Local Network access.
+Connect the Mac and TV to the same trusted home network. Click **AirPlay** next to the camera in Viewfinder or the speaker in Archive, or press **⇧⌘A**. Choose one TV from the list. If yours is missing, look under **Show More**. If a code appears on the TV, enter it on the Mac. Allow Local Network access if prompted.
 
-**From Viewfinder** you can start as soon as the picture arrives, before or during recording. Select the input and **Sound on TV** before you start. The TV needs a few seconds to buffer. Use the Mac picture for marks and stills. Starting or stopping a recording leaves live AirPlay running. If the Mac falls behind, Tape Shelf stops AirPlay to protect the recording.
+**From Viewfinder** you can connect before or during recording. Control-click **AirPlay** and choose **AirPlay Options…** to set **Sound on TV**, mono or stereo, or the network if the Mac has several connections.
+
+The TV shows **Waiting for video** while live playback starts. It also appears for the adapter’s idle screen or a sustained, nearly black, quiet signal like the one a stopped camera can send. The picture returns automatically. The waiting screen appears only on the TV. Tape Shelf records the original signal.
+
+Use the Mac for marks and stills because the TV runs a few seconds behind. Starting or stopping a recording leaves live AirPlay running. If the Mac falls behind, Tape Shelf stops AirPlay to protect the recording.
 
 **During [Replay](RECORDING.md#watch-while-recording)** the TV follows the Mac. Drag to preview on the Mac. Release to send the selected position to the TV. Pause, Play and Go Live work on both. Near Live, the TV can hold your chosen frame for a few seconds while it buffers. You can also start AirPlay while already watching Replay. When recording finishes, you can keep watching on both screens even after unplugging the capture device. You can use AirPlay without an export.
 
 **From Archive** you can stream the original without exporting. If paused, the TV shows **Press Play in Tape Shelf**. Click **Play on TV** or press **Space** on the Mac to start at the playhead. If the recording is already playing, it continues on the TV. Pause holds the current frame. During a new recording, use Viewfinder to watch Live or Replay.
 
-**Stop AirPlay** ends the stream. Closing the popover leaves it running. Stop streaming before switching back to a live camera lens or microphone. Local listening pauses while the TV plays and returns on disconnect.
+Control-click **AirPlay** and choose **Stop AirPlay** to end the stream. Closing the list leaves an existing connection running. Stop streaming before switching back to a live camera lens or microphone. Local listening pauses while the TV plays and returns on disconnect.
 
 Both modes use a short memory buffer and a temporary, unencrypted link on the selected network. The Mac and TV need IPv4 on the same local subnet. A guest network that isolates clients can prevent playback.
 
-**If the TV sounds out of sync**, open AirPlay during live playback. Watch an identifiable action with a sound, such as a door closing. Choose **Earlier** if the sound comes late or **Later** if it comes first. Each step moves TV sound by 20 ms, up to 300 ms each way. Wait for the change to reach the TV. **Reset** returns to the original timing. These adjustments apply only to the current stream.
+**If the TV sounds out of sync**, Control-click **AirPlay** and choose **AirPlay Options…** during live playback. Watch an identifiable action with a sound, such as a door closing. Choose **Earlier** if the sound comes late or **Later** if it comes first. Each step moves TV sound by 20 ms, up to 300 ms each way. Wait for the change to reach the TV. **Reset** returns to the original timing. These adjustments apply only to the current stream.
 
 **Compare on Mac for 10 s** lets you hear the white input locally while the TV continues. Expect the TV to be behind the live camera. The delay estimate measures the stream up to the player when it reports a time. The physical screen and speakers can add more delay. Adjusting the timing leaves pitch unchanged.
 
@@ -101,8 +115,8 @@ For a single lossless file, choose **Chapters → Export MKV**. The count includ
 
 To share an MP4 or edit it in another app, follow these steps.
 
-1. For a favourite scene, choose **Highlight…** beside a star. Adjust its boundaries. For a longer excerpt use **Set In**, **Set Out** or **Edit Range…**. Choose **Reset** to start over or **Save Range** to keep your In and Out points. Edits leave all source media intact.
-2. Use **Export…** for the clip you’re reviewing. For an independent excerpt, use **… → Export a Range…**. For multiple recordings of the same tape, tick the clips, choose **Export Selected…** and use the arrows to set the order. Choose whether to use the saved ranges. The movie joins them directly. The elapsed time between separate recordings is unknown.
+1. For a favourite scene, choose **Highlight…** beside a star. For a longer excerpt use **Set In**, **Set Out** or **Edit Range…**. Choose **Save Range** to keep your In and Out points or **Cancel** to keep the previous range. Finish this choice before going back. If the drive disconnects, reconnect it and choose **Refresh** to keep editing.
+2. Choose **Export MP4…** in **Smart Trim** or **Chapters** to apply your cuts and chapter titles to the full clip. **Export Range…**, **Highlight…** and **Export Selected…** leave out those edits. To combine several captures, tick the clips on **Tape**, choose **Export Selected…** and use the arrows to order them. You can apply their saved ranges. The movie joins the clips directly.
 3. Start with **4∶3**, **Top field first**, **White input · mono** and **Keep elapsed time** for the tested Panasonic setup. Use **16∶9** only for an anamorphic wide recording. Compare the other field order on a short moving scene if motion judders. These choices affect the exported movie.
 4. **Keep elapsed time** uses black or silence only on the missing track. **Cut missing sections** removes both tracks in each affected 40 ms interval, so valid sound or picture may be lost. Actual blue video or snow received from the player can remain in either version.
 5. Choose a destination and **Export MP4**. **Show in Finder** reveals the result. The app builds from the checked masters and saves a timing summary next to the movie. Keep the JSON with the export for its timing details. Archive continues to play the original. Cancellation leaves previous copies and masters intact.
@@ -111,7 +125,9 @@ The top bar shows overall progress. Each of the three steps fills a third of the
 
 The illustrated TV warms up before it shows the three steps. The cassette winds forward, then rewinds during the checks. The graphics follow the digital export and pause when it stalls. A connected player runs independently. Reduce Motion keeps the progress bar and skips the winding and power effects.
 
-When the TV switches off, the summary stays open. Check the movie name, folder, duration and chapter count. **Show in Finder** selects the file. **Back to Review** or **Esc** returns to the paused recording. If you choose **Review While Exporting**, you can reopen the progress screen with **Show Export** or read the result with **Show Summary**.
+When the TV switches off, check the movie name, folder, duration and chapter count. **Show in Finder** selects the file. **Back to Review** or **Esc** returns to the paused recording.
+
+Choose **Review While Exporting** to return to the clip while the export runs. You can go back to the shelf too. **Show Export** brings back progress. **Show Summary** opens the result. If you opened it from the shelf, **Back to Archive** returns there. **Cancel Export** stops the job and leaves any earlier movie in place.
 
 **Editing in Concat** is optional. When macOS can find Concat, use **Open Concat** after export. Drag the verified MP4 into the editor and keep the file in place. The [handoff notes](SMART-TRIM.md#edit-in-concat) explain what stays with Tape Shelf.
 

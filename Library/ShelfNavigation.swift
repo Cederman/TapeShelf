@@ -1,18 +1,65 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
 
+// A search can find a tape by its label, notes, clip title or several
+// different times. Seek only when one named position explains the match.
+struct SearchPosition {
+    enum Target { case moment(String), chapter(ChapterChoice) }
+    let clip: UUID
+    let name: String
+    let time: Int
+    let target: Target
+    var isMoment: Bool { if case .moment = target { return true }; return false }
+    var action: String { isMoment ? "Go to Moment" : "Go to Chapter" }
+    var hint: String { "Open \(isMoment ? "moment" : "chapter") \(name) at \(Spoken.time(time,precise:true)), paused." }
+
+    static func unique(_ query: String, on tape: TapeCard, entries: [UUID:ShelfEntry]) -> Self? {
+        guard !query.isEmpty, !tape.searchText(includeTimes:false).localizedStandardContains(query) else { return nil }
+        var result: Self?
+        for take in tape.takes {
+            for mark in take.moments where mark.name.localizedStandardContains(query) {
+                guard result == nil else { return nil }
+                result = Self(clip:take.id,name:mark.name,time:mark.atMS,target:.moment(mark.id.uuidString))
+            }
+            for mark in entries[take.id]?.session?.moments ?? [] where mark.name.localizedStandardContains(query) {
+                guard result == nil else { return nil }
+                result = Self(clip:take.id,name:mark.name,time:mark.atMS,target:.moment(mark.ribbonID))
+            }
+            for chapter in take.edits.chapters where chapter.title.localizedStandardContains(query) {
+                guard result == nil else { return nil }
+                result = Self(clip:take.id,name:chapter.title,time:chapter.atMS,target:.chapter(ChapterChoice(approval:chapter)))
+            }
+        }
+        guard let result, entries[result.clip]?.state.canReview == true,
+              let take = tape.takes.first(where:{ $0.id == result.clip }), (0..<take.duration).contains(result.time) else { return nil }
+        return result
+    }
+}
+
 // Keep filtering, localized sorting and row indexing independent of hover,
 // keyboard selection, transfer ticks and the act of revisiting the archive.
 // The owner replaces this snapshot on any search, filter, label or file change.
 @MainActor final class ShelfResults {
     let cards: [TapeCard]
+    let positions: [UUID:SearchPosition]
     let sections: [String:[TapeCard]]
+    let allFoldersMissing: Bool
     private let grouped: Bool
     private var lastLayout: (columns:Int, navigation:ShelfNavigation)?
 
     init(_ catalog: FamilyCatalog, entries: [UUID:ShelfEntry], search: String, filter: ShelfFilter) {
         let matches = catalog.visible(search:search,filter:filter,states:entries)
         cards = matches
+        let query = search.trimmingCharacters(in:.whitespacesAndNewlines)
+        var hits = [UUID:SearchPosition]()
+        if !query.isEmpty {
+            for tape in matches { hits[tape.id] = SearchPosition.unique(query,on:tape,entries:entries) }
+        }
+        positions = hits
+        // A filter can show only missing folders on an otherwise healthy shelf.
+        // Leave the warning off until every recording has a known state.
+        let takes = catalog.tapes.lazy.flatMap(\.takes)
+        allFoldersMissing = !takes.isEmpty && takes.allSatisfy { entries[$0.id]?.state == .missing }
         grouped = catalog.groupEras
         sections = catalog.groupEras ? Dictionary(grouping:matches) { $0.label.era } : ["":matches]
     }

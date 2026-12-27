@@ -491,7 +491,211 @@ import SwiftUI
         print("PASS \(tested) perimeter pixel checks in five layouts, 4:3 and wide, plus motion disabled, hidden and visible.")
     }
 
+    private static func checkSelectionLocks() {
+        let screen = Screen(allowsNewRecordings:false)
+        showVideo(screen)
+        screen.destination = FileManager.default.temporaryDirectory
+        screen.capacity = 108_000_000_000
+        precondition(screen.canChangeInput && !screen.canPlan && !screen.canStart && !screen.canQuickRecord)
+        precondition(screen.recordingBlocker?.contains("preview only") == true)
+        screen.recordingSetup()
+        screen.quickRecord()
+        screen.startCapture()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let preview = ShelfModel(screen:screen,store:CatalogStore(directory:root),movies:root)
+        preview.live = { preconditionFailure("An unavailable recording action left Archive") }
+        precondition(!preview.fileBusy && !preview.canPlanRecording)
+        preview.capture(again:false)
+        precondition(!screen.archiveWindow && screen.activeWriter == nil && !screen.hasCapture)
+        let recorder = Screen()
+        let shelf = ShelfModel(screen:recorder,store:CatalogStore(directory:root),movies:root)
+        shelf.live = preview.live
+        precondition(shelf.canPlanRecording)
+        recorder.scan = PALScan(origin:.composite)
+        precondition(!shelf.canPlanRecording)
+        shelf.capture(again:false)
+        recorder.routing = true
+        recorder.scan = nil
+        shelf.capture(again:false)
+        recorder.routing = false
+        recorder.exportJob = ReviewJob()
+        shelf.capture(again:false)
+        recorder.exportJob = nil
+        precondition(!recorder.archiveWindow && shelf.canPlanRecording)
+        print("PASS preview-only, scanning, switching and exporting keep unavailable recording actions in Archive.")
+        screen.beginScan()
+        precondition(screen.scan != nil)
+        screen.backgroundWork = "Checking files"
+        screen.observeInputScan(sample(true))
+        precondition(screen.scan == nil)
+        for work in ["Checking files","Recovery","Export"] {
+            screen.backgroundWork = work
+            screen.chooseInput(.separate)
+            screen.beginScan()
+            precondition(!screen.canChangeInput && screen.scan == nil && !screen.routing)
+        }
+        screen.backgroundWork = nil
+        screen.exportJob = ReviewJob()
+        precondition(!screen.canChangeInput && !screen.canStart && !screen.canQuickRecord)
+        screen.exportJob = nil
+        screen.chooseInput(.separate)
+        precondition(screen.routing)
+        screen.backgroundWork = "Recovery"
+        precondition(screen.readyToReopen(code:4) && !screen.routing && screen.connector == .composite)
+        screen.beginSession()
+        showVideo(screen)
+        precondition(screen.readyForInput && !screen.canChangeInput && screen.connector == .composite)
+        screen.backgroundWork = nil
+        screen.beginScan()
+        for _ in 0..<4 { screen.observeInputScan(sample(true)) }
+        precondition(screen.readyToReopen(code:4) && screen.connector == .separate)
+        screen.beginSession()
+        screen.backgroundWork = "Recovery"
+        waitForVideo(screen)
+        precondition(screen.scan?.cancelled == true && !screen.routing && !screen.readyForInput)
+        screen.backgroundWork = nil
+        showVideo(screen)
+        precondition(screen.routing)
+        screen.backgroundWork = "Export"
+        precondition(screen.readyToReopen(code:4) && screen.connector == .separate)
+        screen.beginSession()
+        showVideo(screen)
+        precondition(!screen.routing && screen.scan?.cancelled == true)
+        screen.backgroundWork = nil
+        showVideo(screen)
+        precondition(screen.readyToReopen(code:4) && screen.connector == .composite)
+        screen.beginSession()
+        showVideo(screen)
+        precondition(screen.readyForInput && screen.canChangeInput && screen.scan == nil)
+        print("PASS preview without a writer, file work blocks both legs of a PAL scan and restores the original socket.")
+    }
+
+    private static func checkStorageAndTimer(_ progress: CaptureProgress) throws {
+        let screen = Screen()
+        screen.handleDisconnect(1)
+        screen.showGuide = {}
+        try InterfaceTests.render(MonitorView(screen:screen),as:"plug-large",width:706,height:522,enhanced:true)
+        let root = URL(fileURLWithPath:"/Volumes/Tapes")
+        let other = URL(fileURLWithPath:"/Volumes/Weekend")
+        screen.destination = root
+        for save in [false,true] {
+            screen.archiveWindow = true
+            screen.choice.folder = other
+            screen.plannedReserveGB = 10
+            screen.capacity = 108_000_000_000
+            precondition(screen.storageChanged && screen.recordingBudget?.reserve == 10_000_000_000)
+            precondition(!screen.canStart && screen.destination == root && screen.storageReserveGB == 2)
+            precondition(screen.startBlocker?.contains("Elgato Video Capture V2") == true && screen.hardware == nil)
+            if save {
+                screen.captureTitle = "Another cassette"
+                screen.choice.seconds = 300
+                screen.choice.wait = true
+                screen.saveStorage()
+                precondition(screen.destination == other && screen.storageReserveGB == 10)
+            } else {
+                try InterfaceTests.render(RecordingSetup(screen:screen),as:"plan-storage",width:508,height:792)
+                screen.captureTitle = "Another cassette"
+                screen.cancelSetup()
+                precondition(screen.destination == root && screen.storageReserveGB == 2)
+            }
+            precondition(!screen.archiveWindow && screen.canPlan && !screen.storageChanged)
+            precondition(screen.captureTitle.isEmpty, "A discarded title carried over to a different cassette")
+            precondition(screen.choice.seconds == 0 && !screen.choice.wait && !screen.hasCapture)
+        }
+        screen.archiveWindow = true
+        screen.capacity = 108_000_000_000
+        screen.handleDisconnect(3)
+        precondition(screen.startBlocker?.contains("reopen") == true)
+        try InterfaceTests.render(RecordingSetup(screen:screen),as:"plan-unsafe",width:508,height:792)
+        screen.cancelSetup()
+        let checking = Screen()
+        checking.destination = root
+        checking.capacity = 108_000_000_000
+        precondition(checking.startBlocker?.contains("Checking") == true)
+        try InterfaceTests.render(RecordingSetup(screen:checking),as:"plan-checking",width:508,height:792)
+        waitForVideo(checking)
+        precondition(checking.startBlocker == nil && checking.canStart)
+        checking.capacity = nil
+        checking.capacityPending = true
+        precondition(checking.startBlocker == "Checking free space…")
+        checking.capacityPending = false
+        checking.capacity = 1_000_000_000
+        precondition(checking.startBlocker?.contains("another recording folder") == true)
+        try InterfaceTests.render(RecordingSetup(screen:checking),as:"plan-too-small",width:508,height:792)
+        screen.unsafeRetry = false
+        waitForVideo(screen)
+        screen.capture = progress
+        screen.capture?.phase = .writing
+        screen.choice.seconds = 300
+        try InterfaceTests.render(MonitorView(screen:screen),as:"wait-record",width:706,height:522,enhanced:true)
+        screen.requestStop()
+        try InterfaceTests.render(StopConfirmation(screen:screen,request:screen.stopRequest!),as:"stop-timed",width:446,height:256,enhanced:true)
+        screen.capture?.phase = .interrupted
+        screen.choice.resumeOnPlayback = true
+        try InterfaceTests.render(StopConfirmation(screen:screen,request:screen.stopRequest!),as:"stop-usb",width:446,height:324,enhanced:true)
+        screen.choice.resumeOnPlayback = false
+        screen.capture?.phase = .writing
+        let recording = CaptureSpeech.current(screen)
+        screen.stopRequest = nil
+        screen.capture?.phase = .finishing
+        screen.capture?.stopReason = CaptureProgress.timeLimitReason
+        screen.automaticFinish = true
+        precondition(CaptureSpeech.current(screen).change(from:recording)?.contains("Stop the player") == true)
+        precondition(!screen.canChangeInput && screen.finishReminder.contains("Time limit"))
+        try InterfaceTests.render(MonitorView(screen:screen),as:"time-limit",width:706,height:522,enhanced:true)
+        screen.handleDisconnect(2)
+        precondition(CaptureSpeech.current(screen).change(from:CaptureSpeech(phase:.finishing,stoppedForTime:true))?.contains("drive") == true)
+        screen.automaticFinish = false
+        screen.capture?.stopReason = nil
+        try InterfaceTests.render(MonitorView(screen:screen),as:"checks-no-usb",width:706,height:522,enhanced:true)
+        print("PASS no-device planning, Cancel and Save Storage, recording without video, time limit and verification after USB loss.")
+    }
+
+    private static func checkReceipts(_ screen: Screen,_ progress: CaptureProgress) throws {
+        let location = URL(fileURLWithPath:"/Volumes/Tapes/Weekend/Capture")
+        var saved = ArchiveSession(profile:screen.profile)
+        saved.title = "Weekend"
+        saved.closed = Date()
+        saved.incomingMS = 90_000
+        var piece = SegmentInfo(id:1,startMS:0,endMS:90_000)
+        piece.verified = true
+        saved.segments = [piece]
+        var opened: URL?
+        screen.showShelf = { opened = $0 }
+        screen.archive = saved
+        screen.capture = progress
+        screen.capture?.folder = location
+        screen.capture?.phase = .finishing
+        screen.reviewSavedRecording()
+        precondition(opened == nil)
+        screen.capture?.phase = .verified
+        screen.reviewSavedRecording()
+        precondition(opened == location)
+        try InterfaceTests.render(MonitorView(screen:screen),as:"plain-receipt",width:880,height:670)
+        try InterfaceTests.render(MonitorView(screen:screen),as:"plain-receipt-small",width:540,height:460,enhanced:true)
+
+        // Previously recovered recordings must keep the original ID in the
+        // report without presenting the source ID as a timed signal warning.
+        let reason = "Recovered copy of 22222222-1111-4444-9999-000000000000. Check the ending."
+        saved.events.append(ArchiveEvent(atMS:0,track:"Session",reason:reason))
+        saved.state = "Recovered copy · check ending"
+        saved.title += " (recovered)"
+        screen.archive = saved
+        screen.capture?.phase = .review
+        screen.capture?.checkedBytes = 0
+        let clip = TakeLink(saved,at:location)
+        precondition(saved.hasIssues && saved.recoveredCopy && ReviewCue(saved) == nil)
+        precondition(RibbonNote.list(clip,saved).isEmpty)
+        try InterfaceTests.render(MonitorView(screen:screen),as:"recovered-receipt",width:880,height:670)
+        try InterfaceTests.render(MonitorView(screen:screen),as:"recovered-receipt-small",width:540,height:460,enhanced:true)
+        saved.events.append(ArchiveEvent(atMS:30_000,track:"Input",reason:"Video signal lost"))
+        precondition(ReviewCue(saved)?.atMS == 30_000 && saved.events.first?.reason == reason)
+        precondition(RibbonNote.list(clip,saved).map(\.time) == [30_000])
+        print("PASS review after checks, recovered source preserved in report and first signal warning at 30 s.")
+    }
+
     static func recordingStates() throws {
+        checkSelectionLocks()
         let s = Screen()
         s.capacity = 108_000_000_000
         s.destination = URL(fileURLWithPath:"/Volumes/Tapes")
@@ -506,6 +710,7 @@ import SwiftUI
         s.choice = RecordingChoice()
         showVideo(s)
         precondition(s.canStart && s.canQuickRecord)
+        try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-connected",width:508,height:792)
         s.capacity = 10_300_000_000
         precondition(!s.canStart)
         precondition(Screen.recordingActivity.contains(.idleSystemSleepDisabled))
@@ -530,6 +735,7 @@ import SwiftUI
         p.checkedBytesPerMinute = 786_400_000
         p.folder = s.destination
         p.logEntries = 100
+        try checkStorageAndTimer(p)
         s.capture = p
         s.requestStop()
         let ask = s.stopRequest!
@@ -563,6 +769,33 @@ import SwiftUI
         s.capture?.phase = .paused
         precondition(s.readyToResume)
         try InterfaceTests.render(MonitorView(screen:s),as:"paused",width:540,height:460,enhanced:true)
+        let pause = CaptureSpeech.current(s)
+        s.capture?.storage = StorageBudget(free:1_000_000_000)
+        s.capture?.remainingSeconds = 0
+        s.capture?.blockedForSpace = true
+        let refusal = s.capture?.storage?.refusal
+        s.capture?.warning = refusal
+        precondition(s.captureWarning == nil && !s.canResume && s.captureHeading(.paused) == "Paused")
+        let held = CaptureSpeech.current(s)
+        precondition(held.change(from:pause)?.contains("recording drive") == true)
+        try InterfaceTests.render(MonitorView(screen:s),as:"low-space-pause",width:540,height:460,enhanced:true)
+        s.capture?.phase = .armed
+        precondition(s.storageHold?.contains("disarm") == true)
+        try InterfaceTests.render(MonitorView(screen:s),as:"low-space-armed",width:706,height:522,enhanced:true)
+        s.capture?.phase = .interrupted
+        s.choice.resumeOnPlayback = true
+        waitForVideo(s)
+        precondition(!s.canResume && !s.readyToResume)
+        try InterfaceTests.render(MonitorView(screen:s),as:"low-space-reconnect",width:706,height:522,enhanced:true)
+        s.choice.resumeOnPlayback = false
+        s.capture?.storage = nil
+        s.capture?.warning = "The recording drive is unavailable."
+        precondition(!s.canResume && s.captureHeading(.interrupted) == "Recording paused" && s.captureWarning != nil)
+        try InterfaceTests.render(MonitorView(screen:s),as:"drive-unavailable",width:706,height:522,enhanced:true)
+        showVideo(s)
+        s.capture = p
+        s.capture?.phase = .paused
+        precondition(s.canResume && CaptureSpeech.current(s).change(from:held)?.contains("Resume") == true)
         s.capture = p
         print("PASS storage plan before USB, 10 GB reserve, independent timer, background activity, Pause, Stop request, duplicate, stale and disarm confirmation.")
         let started = CaptureSpeech.current(s)
@@ -576,11 +809,26 @@ import SwiftUI
         precondition(!s.readyToResume && s.captureHeading(p.phase) == "Recording paused")
         waitForVideo(s)
         precondition(!s.readyToResume && s.captureHeading(p.phase) == "Waiting for video")
+        precondition(s.canResume)
         let waiting = CaptureSpeech.current(s)
         showVideo(s)
         precondition(s.readyToResume && s.captureHeading(p.phase) == "Ready to resume")
         precondition(CaptureSpeech.current(s).change(from:waiting)?.contains("Resume") == true)
         try InterfaceTests.render(MonitorView(screen:s),as:"resume",width:540,height:460,enhanced:true)
+        s.setHardware(CaptureHardware(name:"Other Capture Test",compactName:"Other USB",vendorID:0xeeee,productID:0x0039))
+        precondition(!s.canResume && s.captureHeading(p.phase) == "Different adapter")
+        precondition(CaptureSpeech.current(s).change(from:waiting)?.contains(device.name) == true)
+        try InterfaceTests.render(MonitorView(screen:s),as:"mismatch",width:706,height:522,enhanced:true)
+        showVideo(s)
+        s.connector = .separate
+        precondition(!s.canResume && s.captureHeading(p.phase) == "Different input")
+        s.connector = .composite
+        s.capture?.phase = .paused
+        s.handleDisconnect(2)
+        showVideo(s)
+        precondition(s.capture?.phase == .paused && s.canResume && s.readyToResume && s.pendingRestore == nil)
+        try InterfaceTests.render(MonitorView(screen:s),as:"manual-reconnect",width:706,height:522,enhanced:true)
+        s.capture = p
         s.choice.resumeOnPlayback = true
         precondition(!s.readyToResume && s.captureHeading(p.phase) == "Waiting for playback")
         s.choice.resumeOnPlayback = false
@@ -597,6 +845,22 @@ import SwiftUI
         p.phase = .verified
         s.capture = p
         try InterfaceTests.render(MonitorView(screen:s),as:"verified",width:540,height:460,enhanced:true)
+        try checkReceipts(s,p)
+        let plan = Screen()
+        plan.destination = URL(fileURLWithPath:"/Volumes/Tapes")
+        let tape = TapeCard(id:UUID(uuidString:"ABCD1234-1234-4321-1234-000011112222")!,
+                            label:TapeLabel(name:"The summer we rented a boat and spent a week in the islands"),takes:[])
+        plan.recordingSetup(tape:tape)
+        plan.captureTitle = "Another boat trip"
+        plan.capacity = 108_000_000_000
+        try InterfaceTests.render(RecordingSetup(screen:plan),as:"capture-again",width:508,height:792,enhanced:true)
+        plan.plannedReserveGB = 10
+        plan.choice.wait = true
+        try InterfaceTests.render(RecordingSetup(screen:plan),as:"capture-again-storage",width:508,height:792,enhanced:true)
+        plan.saveStorage()
+        precondition(plan.storageReserveGB == 10 && plan.nextTape == nil && plan.choice.tapeName == nil)
+        precondition(!plan.archiveWindow && !plan.choice.wait && plan.captureTitle.isEmpty)
+        print("PASS Save Storage keeps only the folder and reserve, clearing the title, tape association and start options.")
         print("PASS preparation, armed, uncertain mark, interruption, restored picture, input mismatch, verification progress and final receipt.")
     }
 }

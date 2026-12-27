@@ -48,9 +48,9 @@ struct GapReview: View {
                 Label(removed ? "Cut" : "Remove",systemImage:removed ? "checkmark" : "scissors")
             }
             .buttonStyle(DeckButton(finish:removed ? .warm : .glass,compact:true))
-            .accessibilityLabel(removed ? "Marked to cut from export" : "Remove from reviewed export")
+            .accessibilityLabel(removed ? "Marked to cut from reviewed MP4" : "Remove from reviewed MP4")
             .disabled(item == nil || removed || (row.candidate?.protected ?? false))
-            .help("Remove this section from the exported movie. The original stays on the shelf.")
+            .help("Cut this section from the reviewed MP4. The original stays on the shelf.")
             Spacer(minLength:0)
             Button {
                 player.pause()
@@ -229,7 +229,7 @@ private struct CutEdges: View {
     var body: some View {
         VStack(alignment:.leading,spacing:15) {
             Text("Adjust cut").font(style.pageTitle).tapeHeading()
-            Text("Remove "+Paper.clock(max(0,end-range.start),precise:true)+" from the exported copy. The cut applies to both picture and sound.")
+            Text("Remove "+Paper.clock(max(0,end-range.start),precise:true)+" from the reviewed MP4. The cut applies to both picture and sound.")
                 .fixedSize(horizontal:false,vertical:true)
             RangeEditor(duration:clip.duration,trim:$range)
             HStack { coarse(true); Spacer(); coarse(false) }.buttonStyle(DeckButton(compact:true))
