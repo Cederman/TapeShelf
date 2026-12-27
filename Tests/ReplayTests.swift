@@ -22,17 +22,27 @@ import SwiftUI
         }
     }
 
-    private static func deliver(to screen: Screen, pictures: [Data], count: Int) -> DispatchGroup {
+    private static func deliver(to screen: Screen, pictures: [Data], count: Int,
+                                tail: DispatchSemaphore? = nil) -> DispatchGroup {
         let sent = DispatchGroup()
         let pcm = Data(repeating:0,count:384*4)
         sent.enter()
         DispatchQueue.global(qos:.userInitiated).async {
             defer { sent.leave() }
             let start = DispatchTime.now().uptimeNanoseconds
+            var delay: UInt64 = 0
             for n in 1...(count*5) {
+                // A slow TV handoff can use up the finite test input. Reserve
+                // six seconds for the event playlist to grow after the seek.
+                // Keep the synthetic source clock continuous across the wait.
+                if let tail, n == (count-150)*5+1 {
+                    let before = DispatchTime.now().uptimeNanoseconds
+                    tail.wait()
+                    delay = DispatchTime.now().uptimeNanoseconds-before
+                }
                 let stamp = start + UInt64(n)*8_000_000
                 let now = DispatchTime.now().uptimeNanoseconds
-                if stamp > now { usleep(UInt32((stamp-now)/1000)) }
+                if stamp+delay > now { usleep(UInt32((stamp+delay-now)/1000)) }
                 pcm.withUnsafeBytes {
                     screen.archive(video:false,time:stamp,bytes:$0.baseAddress!,length:$0.count,intact:true)
                 }
@@ -233,7 +243,9 @@ import SwiftUI
         options.segmentMS = 4000
         screen.startCapture(options:options,immediate:true)
         try wait("start",screen) { screen.capture?.phase == .writing }
-        let sent = deliver(to:screen,pictures:pictures,count:frames)
+        let tail = DispatchSemaphore(value:0)
+        defer { tail.signal() }
+        let sent = deliver(to:screen,pictures:pictures,count:frames,tail:tail)
         air.start(on:.loopback)
         try wait("open packets",screen) { screen.canReplay && replay.end > 900 }
         precondition(screen.capture?.checked == 0 && screen.activeWriter?.recording == true)
@@ -313,6 +325,7 @@ import SwiftUI
         let routed = air.player!
         let near = replay.end-440
         replay.jump(to:near)
+        tail.signal()
         try wait("newest frame while TV buffers",screen) {
             routed.timeControlStatus == .paused && abs(routed.currentTime().seconds*1000-Double(near)) < 22
         }
