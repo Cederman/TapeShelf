@@ -175,8 +175,14 @@ final class CaptureWriter: @unchecked Sendable {
     private var paths: URL?
     private var tools: MediaTools?
     private var progress = CaptureProgress()
+    private let source: RecordingSource?
+    // The generation and admission window are protected by lock. Both
+    // timelines and all file state stay on the serial IO queue.
+    private var sourceGeneration: UInt64
+    private var admission = PresentationAdmission()
+    private var presentation = PresentationTimeline()
     private var timeline = PacketTimeline()
-    private var latestMS: Int { timeline.latestMS }
+    private var latestMS: Int { source == nil ? timeline.latestMS : presentation.latestMS }
     private var current: SegmentWriter?
     private var finalizing = 0
     private var ending = false
@@ -206,9 +212,12 @@ final class CaptureWriter: @unchecked Sendable {
     private var waitingMarks = [UInt64:[Int]]()
 
     init(destination: URL, profile: CaptureProfile, title: String = "", options: WriteOptions = WriteOptions(),
+         source: RecordingSource? = nil, generation: UInt64 = 0,
          update: @escaping @Sendable (CaptureProgress) -> Void) {
         root = destination
-        session = ArchiveSession(profile:profile)
+        self.source = source
+        sourceGeneration = generation
+        session = ArchiveSession(format:source == nil ? 1 : 2,profile:profile)
         if let tapeID = options.tapeID { session.tapeID = tapeID }
         session.requestedLimitMS = options.maximumMS
         if !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { session.title = String(title.prefix(200)) }
@@ -291,10 +300,20 @@ final class CaptureWriter: @unchecked Sendable {
             // A manual press is the start boundary. Admit immediately into
             // the existing bounded queue, behind preflight on the same IO
             // lane. No packet can reach disk if those checks fail.
-            accepting = !options.waitForPlayback && !suspended
+            accepting = source == nil && session.profile.negotiated == nil && !options.waitForPlayback && !suspended
             if accepting { session.created = Date() }
             io.async { [self] in
                 do {
+                    if let source {
+                        guard !source.videoID.isEmpty, !source.audioID.isEmpty, source.format == .interlaced480,
+                              session.profile == .sourceTimed(source.format),
+                              !options.waitForPlayback, options.leadInMS == 0, !options.resumeOnPlayback,
+                              options.endCountdownSeconds == nil, options.smartEndSeconds == nil else {
+                            throw ArchiveError("Check the selected source, format and manual recording settings.")
+                        }
+                    } else if session.profile.negotiated != nil {
+                        throw ArchiveError("This format requires a source with session timestamps.")
+                    }
                     let binaries = try MediaTools.locate()
                     try binaries.ready()
                     guard (0...3_000).contains(options.leadInMS),
@@ -341,8 +360,16 @@ final class CaptureWriter: @unchecked Sendable {
         try session.save(folder)
         try LocalStore.syncFolder(root)
         try checkSpace(0,starting:true)
-        beginLog(folder)
-        try session.save(folder)
+        if source != nil {
+            // The profile, time convention and first journal header must
+            // survive a crash before admission opens for this source.
+            session.activePart = 1
+            try session.save(folder)
+            current = try SegmentWriter(folder:folder,id:1,start:0,media:session.media)
+        } else {
+            beginLog(folder)
+            try session.save(folder)
+        }
         progress.phase = .writing
         lock.withLock { accepting = !closing && !suspended }
         startSpacePoll()
@@ -440,32 +467,62 @@ final class CaptureWriter: @unchecked Sendable {
 
     func admit(video: Bool, time: UInt64, bytes: UnsafeRawPointer, length: Int, intact: Bool) -> Admission {
         lock.withLock {
-            guard accepting || (waiting && options.leadInMS > 0), !closing, !suspended, length > 0 else { return .idle }
-            let rolling = waiting
-            guard length <= options.memoryLimit - queued else {
-                accepting = false
-                waiting = false
-                closing = true
-                io.async { [self] in
-                    if rolling { disarmed(); return }
-                    end("The capture queue filled. Recording stopped before further loss. Check the disk speed.")
-                }
-                priority.protect()
-                return .busy
+            guard source == nil, accepting || (waiting && options.leadInMS > 0),
+                  !closing, !suspended, length > 0 else { return .idle }
+            return enqueueLocked(length:length) {
+                IncomingBlock(video:video,hostNS:time,payload:Data(bytes:bytes,count:length),intact:intact)
             }
-            queued += length
-            let packet = IncomingBlock(video:video,hostNS:time,payload:Data(bytes:bytes,count:length),intact:intact)
-            io.async { [self] in
-                defer { lock.withLock { queued -= length } }
-                guard !failedIO, !ending else { return }
-                if rolling { remember(packet); return }
-                guard !reachedLimit(packet) else { return }
-                if options.simulatedDelayUS > 0 { usleep(options.simulatedDelayUS) }
-                do { try accept(packet) } catch { abort(error) }
-            }
-            if queued >= options.memoryLimit/4 { priority.protect(); return .busy }
-            return .accepted(packet)
         }
+    }
+
+    // Only the original source may continue a take. The first changed
+    // packet closes admission before the next callback can enter.
+    @discardableResult
+    func admit(_ packet: IncomingBlock, from route: RecordingSource, generation: UInt64) -> Admission {
+        lock.withLock {
+            guard let source, generation == sourceGeneration, accepting, !closing, !suspended else { return .idle }
+            guard source == route, packet.intact, let timing = packet.presentation,
+                  timing.valid(source.format,video:packet.video,length:packet.payload.count),
+                  admission.accept(timing,video:packet.video) else {
+                pauseLocked(manual:false,reason:"The source, format or timestamp changed. Check the input before resuming.")
+                return .idle
+            }
+            return enqueueLocked(length:packet.payload.count) { packet }
+        }
+    }
+
+    func interrupt(generation: UInt64, reason: String) {
+        lock.withLock {
+            guard source != nil, sourceGeneration == generation else { return }
+            pauseLocked(manual:false,reason:reason)
+        }
+    }
+
+    private func enqueueLocked(length: Int, makePacket: () -> IncomingBlock) -> Admission {
+        let rolling = waiting
+        guard length <= options.memoryLimit - queued else {
+            accepting = false
+            waiting = false
+            closing = true
+            io.async { [self] in
+                if rolling { disarmed(); return }
+                end("The capture queue filled. Recording stopped before further loss. Check the disk speed.")
+            }
+            priority.protect()
+            return .busy
+        }
+        queued += length
+        let packet = makePacket()
+        io.async { [self] in
+            defer { lock.withLock { queued -= length } }
+            guard !failedIO, !ending else { return }
+            if rolling { remember(packet); return }
+            guard !reachedLimit(packet) else { return }
+            if options.simulatedDelayUS > 0 { usleep(options.simulatedDelayUS) }
+            do { try accept(packet) } catch { abort(error) }
+        }
+        if queued >= options.memoryLimit/4 { priority.protect(); return .busy }
+        return .accepted(packet)
     }
 
     @discardableResult func finish(reason: String? = nil, note: String? = nil, disarmOnly: Bool = false) -> Bool {
@@ -530,7 +587,7 @@ final class CaptureWriter: @unchecked Sendable {
                 else if let host {
                     if let frame = recentFrames.last(where:{ $0.host == host }) {
                         resolve(i,to:frame)
-                    } else if timeline.containsFrame(host:host) {
+                    } else if timeline.containsFrame(host:host) || presentation.containsFrame(host:host) {
                         waitingMarks[host,default:[]].append(i)
                     } else { session.moments[i].uncertain = true }
                 }
@@ -542,7 +599,7 @@ final class CaptureWriter: @unchecked Sendable {
     func observeInput(_ reading: CaptureReading) {
         lock.withLock {
             let rolling = waiting && options.leadInMS > 0
-            guard (accepting || rolling) && !closing && !suspended else { return }
+            guard source == nil, (accepting || rolling) && !closing && !suspended else { return }
             io.async { [self] in
                 guard !ending else { return }
                 if rolling {
@@ -651,47 +708,59 @@ final class CaptureWriter: @unchecked Sendable {
     func suspend(forSleep: Bool = false) { pause(manual:false,forSleep:forSleep) }
 
     func pause(manual: Bool = true, forSleep: Bool = false) {
-        lock.withLock {
-            if !manual { transportGeneration &+= 1 }
-            guard began && !closing && !suspended, !manual || accepting else { return }
-            suspended = true
-            accepting = false
-            waiting = false
-            io.async { [self] in
-                if progress.phase == .armed { disarmed(); return }
-                guard !ending, let folder = paths else { return }
-                do {
-                    try drain()
-                    try seal()
-                    scenes.pause()
-                    if manual {
-                        cancelLimit()
-                        progress.phase = .paused
-                        session.state = "Paused"
-                    } else {
-                        suspendedAt = latestMS
-                        sleepInterruption = forSleep
-                        progress.phase = .interrupted
-                        session.state = forSleep ? "Mac sleep" : "USB disconnected"
+        lock.withLock { pauseLocked(manual:manual,forSleep:forSleep) }
+    }
+
+    private func pauseLocked(manual: Bool, forSleep: Bool = false, reason: String? = nil) {
+        if !manual { transportGeneration &+= 1 }
+        guard began && !closing && !suspended, !manual || accepting else { return }
+        suspended = true
+        accepting = false
+        waiting = false
+        io.async { [self] in
+            if progress.phase == .armed { disarmed(); return }
+            guard !ending, let folder = paths else { return }
+            do {
+                try drain()
+                try seal()
+                scenes.pause()
+                if manual {
+                    cancelLimit()
+                    progress.phase = .paused
+                    session.state = "Paused"
+                } else {
+                    suspendedAt = latestMS
+                    sleepInterruption = forSleep
+                    progress.phase = .interrupted
+                    session.state = forSleep ? "Mac sleep" : reason ?? (source == nil ? "USB disconnected" : "Capture interrupted")
+                    if let reason {
+                        progress.warning = reason
+                        session.events.append(ArchiveEvent(atMS:latestMS,track:"Both",reason:reason))
                     }
-                    blankEvent = nil
-                    lastBlankState = "watching"
-                    lastFlag.removeAll()
-                    log(manual ? "control" : "disconnected",checkpoint:true) { row in
-                        if manual { row.reason = "manualPause" }
-                        if forSleep { row.reason = "systemSleep" }
-                    }
-                    session.incomingMS = latestMS
-                    try session.save(folder)
-                    send()
-                } catch { abort(error) }
-            }
+                }
+                blankEvent = nil
+                lastBlankState = "watching"
+                lastFlag.removeAll()
+                log(manual ? "control" : "disconnected",checkpoint:true) { row in
+                    if manual { row.reason = "manualPause" }
+                    if forSleep { row.reason = "systemSleep" }
+                }
+                session.incomingMS = latestMS
+                try session.save(folder)
+                send()
+            } catch { abort(error) }
         }
     }
 
-    func resume(profile: CaptureProfile, automatic: Bool = false) {
+    func resume(profile: CaptureProfile, automatic: Bool = false, source route: RecordingSource? = nil,
+                generation next: UInt64 = 0) {
         lock.withLock {
-            guard began && suspended && !accepting && !closing else { return }
+            guard began && suspended && !accepting && !closing, source == route else { return }
+            if source != nil {
+                guard !automatic, next > sourceGeneration else { return }
+                sourceGeneration = next
+                transportGeneration &+= 1
+            }
             let generation = transportGeneration
             io.async { [self] in
                 let manual = progress.phase == .paused
@@ -732,6 +801,7 @@ final class CaptureWriter: @unchecked Sendable {
                     }
                     let admitted = lock.withLock {
                         guard !closing, suspended, transportGeneration == generation else { return false }
+                        if source != nil { admission.resume(join:manual,end:presentation.endTicks) }
                         suspended = false
                         accepting = true
                         return true
@@ -749,9 +819,10 @@ final class CaptureWriter: @unchecked Sendable {
                     }
                     progress.blockedForSpace = false
                     lastSpaceMS = latestMS
+                    if source != nil { presentation.resume(join:manual) }
                     if manual {
                         pendingManualJoin = latestMS > 0
-                        timeline.joinAfterPause()
+                        if source == nil { timeline.joinAfterPause() }
                         scheduleLimit(afterPause:true)
                     }
                     log("resumeRequested") {
@@ -795,11 +866,11 @@ final class CaptureWriter: @unchecked Sendable {
     private func readSpace() throws -> StorageBudget {
         let bytes = try options.space(paths ?? root)
         let budget = StorageBudget(free:bytes,reserve:options.storageReserve,
-                                   pendingRaw:pendingEncodingBytes + Int64(current?.part.bytes ?? 0))
+                                   pendingRaw:pendingEncodingBytes + Int64(current?.part.bytes ?? 0),media:session.media)
         lastFreeBytes = budget.free
         progress.storage = budget
         progress.remainingSeconds = budget.seconds
-        progress.estimatedSeconds = finalizing < 2 && !options.preserveStaging && mediaFailure == nil
+        progress.estimatedSeconds = source == nil && finalizing < 2 && !options.preserveStaging && mediaFailure == nil
             ? storageRate.estimate(budget.available) : nil
         return budget
     }
@@ -873,13 +944,14 @@ final class CaptureWriter: @unchecked Sendable {
         }
     }
     private func accept(_ packet: IncomingBlock) throws {
-        timeline.append(packet)
+        if let timing = packet.presentation { presentation.append(packet,timing:timing) }
+        else { timeline.append(packet) }
         try processTimeline(draining:false)
         if latestMS - lastUpdateMS >= 250 { send() }
     }
 
     private func processTimeline(draining: Bool) throws {
-        while let block = timeline.next(draining:draining) {
+        while let block = source == nil ? timeline.next(draining:draining) : presentation.next(draining:draining) {
             session.originNS = timeline.clock?.origin
             session.clockEvidence = timeline.clock?.evidence
             if pendingManualJoin {
@@ -889,7 +961,7 @@ final class CaptureWriter: @unchecked Sendable {
             }
             if let stop = suspendedAt {
                 session.events.append(ArchiveEvent(atMS:stop,throughMS:max(stop,block.ms),track:"Both",
-                    reason:sleepInterruption ? "Mac went to sleep" : "USB connection interrupted"))
+                    reason:sleepInterruption ? "Mac went to sleep" : source == nil ? "USB connection interrupted" : "Capture interrupted"))
                 log("usbGap",at:stop,through:max(stop,block.ms),checkpoint:true) { row in
                     if sleepInterruption { row.reason = "systemSleep" }
                 }
@@ -917,12 +989,12 @@ final class CaptureWriter: @unchecked Sendable {
             let id = session.segments.count+1
             session.activePart = id
             try session.save(folder)
-            current = try SegmentWriter(folder:folder,id:id,start:block.ms)
+            current = try SegmentWriter(folder:folder,id:id,start:block.ms,media:session.media)
             log("partOpened",at:block.ms) { $0.part = id }
         }
         try current?.write(block)
         if block.source.video, let part = current?.part {
-            scenes.observe(block,available:priority.available)
+            if source == nil { scenes.observe(block,available:priority.available) }
             progress.video += 1
             let frame = FrameLocation(host:block.source.hostNS,part:part.id,frame:part.videoFrames,time:block.ms,damaged:!block.source.intact)
             recentFrames.append(frame)
@@ -930,7 +1002,7 @@ final class CaptureWriter: @unchecked Sendable {
             if let indices = waitingMarks.removeValue(forKey:frame.host) {
                 for i in indices { resolve(i,to:frame) }
             }
-        } else { progress.audio += block.source.payload.count/4 }
+        } else { progress.audio += block.source.payload.count/session.media.audioStride }
         lastTrackMS[block.source.video ? "Video" : "Audio"] = block.end
     }
 
@@ -940,6 +1012,7 @@ final class CaptureWriter: @unchecked Sendable {
 
     private func seal() throws {
         guard let writer = current, let folder = paths, let tools else { return }
+        guard writer.part.videoFrames + writer.part.audioPackets > 0 else { return }
         let part = try writer.finish()
         current = nil
         session.segments.append(part)

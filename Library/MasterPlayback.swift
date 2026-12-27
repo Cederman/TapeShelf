@@ -47,6 +47,17 @@ private final class MasterFeed: @unchecked Sendable {
         queue = DispatchQueue(label:"TapeShelf.master.decode",qos:origin.replay == nil ? .userInitiated : .utility)
     }
 
+    func step(from point: Int, by offset: Int, send: @escaping @MainActor @Sendable (Result<Int,Error>) -> Void) {
+        queue.async { [self] in
+            let result = Result {
+                let source = try reader ?? origin.open(check:{})
+                reader = source
+                return try source.step(from:point,by:offset,check:{})
+            }
+            DispatchQueue.main.async { send(result) }
+        }
+    }
+
     func decode(_ ranges: [Range<Int>], audio: ReviewOptions.Audio?, request: PlaybackRequest,
                 send: @escaping @MainActor @Sendable (Result<Output,Error>) -> Void) {
         queue.async { [self] in
@@ -58,7 +69,7 @@ private final class MasterFeed: @unchecked Sendable {
                 }
                 try check()
                 let source = try reader ?? origin.open(check:check)
-                let output = try samples ?? MasterSamples()
+                let output = try samples ?? MasterSamples(media:source.media)
                 reader = source
                 samples = output
                 func emit(_ field: MasterField) throws {
@@ -87,6 +98,12 @@ private final class MasterFeed: @unchecked Sendable {
         let last = lastMS/40
         let current = min(point/40,last)
         return min(last,max(0,current+offset))*40
+    }
+
+    func step(from point: Int, by offset: Int, through last: Int,
+              send: @escaping @MainActor @Sendable (Result<Int,Error>) -> Void) {
+        if origin.media.clock == .sessionPTS { feed.step(from:point,by:offset,send:send) }
+        else { send(.success(Self.frameStep(from:point,by:offset,through:last))) }
     }
 
     enum Event {
@@ -147,7 +164,7 @@ private final class MasterFeed: @unchecked Sendable {
         }
         return .recording { [origin] in
             let reader = try origin.open(check:Task.checkCancellation)
-            let output = try MasterSamples()
+            let output = try MasterSamples(media:reader.media)
             let range = ms..<(ms+1)
             var found: MasterSample?
             try reader.fields([range],sound:false,check:Task.checkCancellation) { field in
@@ -209,7 +226,9 @@ private final class MasterFeed: @unchecked Sendable {
 
     private func begin() {
         let ticket = request
-        observer = clock.addPeriodicTimeObserver(forInterval:CMTime(value:1,timescale:50),queue:.main) { [weak self] _ in
+        let format = origin.media
+        let interval = CMTime(value:Int64(format.frameRateDenominator),timescale:Int32(2*format.frameRate))
+        observer = clock.addPeriodicTimeObserver(forInterval:interval,queue:.main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if let self, self.request === ticket { self.pump() }
             }
@@ -221,7 +240,7 @@ private final class MasterFeed: @unchecked Sendable {
     }
 
     // Only the timeline needs 10 Hz updates. AVFoundation presents the actual
-    // picture at 50 Hz from the same clock that drives the PCM renderer.
+    // fields from the same clock that drives the PCM renderer.
     private func pump() {
         if video.status == .failed || audio.status == .failed {
             finish(.failed(video.error ?? audio.error ?? ArchiveError("Couldn’t play the recording.")))
@@ -231,7 +250,7 @@ private final class MasterFeed: @unchecked Sendable {
         // the next part. Freeze both clocks before running past the last field.
         guard bufferingAt == nil else { return }
         var elapsed = elapsedMS
-        if let end = pending.last?.endMS, end < duration, elapsed + 40 >= end {
+        if let end = pending.last?.endMS, end < duration, elapsed + SourceTime.ms(origin.media.frameTicks) >= end {
             elapsed = min(elapsed,end-1)
             bufferingAt = elapsed
             clock.setRate(0,time:Self.time(elapsed))

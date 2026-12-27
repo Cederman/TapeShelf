@@ -8,8 +8,10 @@ struct IncomingBlock {
     var hostNS: UInt64
     var payload: Data
     var intact: Bool
+    var presentation: SourceTiming?
     var durationNS: UInt64 {
-        video ? PALTransport.frameNS : UInt64(payload.count / 4) * 1_000_000_000 / 48_000
+        if let presentation { return UInt64(max(0,presentation.duration.ticks)/3) }
+        return video ? PALTransport.frameNS : UInt64(payload.count / 4) * 1_000_000_000 / 48_000
     }
     var estimatedStart: UInt64 { hostNS > durationNS ? hostNS-durationNS : 0 }
 }
@@ -17,8 +19,14 @@ struct IncomingBlock {
 struct TimestampedBlock {
     let source: IncomingBlock
     let ms: Int
-    var end: Int { ms + Int((source.durationNS+500_000)/1_000_000) }
+    var end: Int {
+        if let sessionTicks, let timing = source.presentation {
+            return SourceTime.ms(sessionTicks+timing.duration.ticks)
+        }
+        return ms + Int((source.durationNS+500_000)/1_000_000)
+    }
     var event: ArchiveEvent?
+    var sessionTicks: Int64?
 }
 
 // A sampling oscillator may differ a little from the Mac's clock. Over a
@@ -208,6 +216,15 @@ struct PacketTimeline {
 
 struct PacketInfo {
     static let header = "track,host_ns,session_ms,part_ms,bytes,complete,payload_offset\n"
+    static func header(for media: RecordingFormat) throws -> String {
+        if media == .elgatoPAL { return header }
+        guard media == .interlaced480 else { throw ArchiveError("Unsupported packet layout.") }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
+        let profile = String(decoding:try encoder.encode(media),as:UTF8.self)
+        return "# Tape Shelf 2 " + profile + "\n" + header.dropLast() +
+            ",pts_value,pts_scale,pts_epoch,duration_value,duration_scale,session_ticks_3000000000\n"
+    }
     let video: Bool
     let host: UInt64
     let sessionMS: Int
@@ -215,32 +232,60 @@ struct PacketInfo {
     let length: Int
     let complete: Bool
     let offset: UInt64
+    let presentation: SourceTiming?
+    let sessionTicks: Int64?
     var end: UInt64 { offset + UInt64(length) }
+    var endMS: Int {
+        if let sessionTicks, let presentation { return SourceTime.ms(sessionTicks+presentation.duration.ticks) }
+        return sessionMS + (video ? 40 : (length/4+24)/48)
+    }
+    // The original PAL chapter check includes the last partial millisecond of PCM.
+    var coverageEndMS: Int { presentation == nil && !video ? sessionMS + (length/4+47)/48 : endMS }
 
     var row: String {
-        [video ? "v" : "a",String(host),String(sessionMS),String(pts),String(length),
-         complete ? "1" : "0",String(offset)].joined(separator:",") + "\n"
+        var columns = [video ? "v" : "a",String(host),String(sessionMS),String(pts),String(length),
+                       complete ? "1" : "0",String(offset)]
+        if let p = presentation, let sessionTicks {
+            columns += [String(p.pts.value),String(p.pts.timescale),String(p.pts.epoch),
+                        String(p.duration.value),String(p.duration.timescale),String(sessionTicks)]
+        }
+        return columns.joined(separator:",") + "\n"
     }
     init(_ block: TimestampedBlock, start: Int, offset: UInt64) {
         video = block.source.video; host = block.source.hostNS
         sessionMS = block.ms; pts = block.ms-start; length = block.source.payload.count
         complete = block.source.intact; self.offset = offset
+        presentation = block.source.presentation
+        sessionTicks = block.sessionTicks
     }
-    init?(_ line: Substring) {
+    init?(_ line: Substring, media: RecordingFormat = .elgatoPAL) {
         let c = line.split(separator:",",omittingEmptySubsequences:false)
-        guard c.count == 7, c[0] == "a" || c[0] == "v", let h = UInt64(c[1]),
+        guard media == .elgatoPAL || media == .interlaced480,
+              c.count == (media.clock == .sessionPTS ? 13 : 7), c[0] == "a" || c[0] == "v", let h = UInt64(c[1]),
               let ms = Int(c[2]), let p = Int(c[3]), let size = Int(c[4]),
               c[5] == "1" || c[5] == "0", let at = UInt64(c[6]),
-              ms >= p, p >= 0, p <= 600_000, ArchiveSession.times.contains(ms), size > 0, size <= PALTransport.videoSize,
-              at <= UInt64(Int64.max), (c[0] == "v" ? size == PALTransport.videoSize : size % 4 == 0) else { return nil }
+              ms >= p, p >= 0, p <= 600_000, ArchiveSession.times.contains(ms), size > 0, size <= media.videoSize,
+              at <= UInt64(Int64.max), (c[0] == "v" ? size == media.videoSize : size % media.audioStride == 0) else { return nil }
         video = c[0] == "v"; host = h; sessionMS = ms; pts = p
         length = size; complete = c[5] == "1"; offset = at
+        if media.clock == .sessionPTS {
+            guard let value = Int64(c[7]), let scale = Int32(c[8]), let epoch = Int64(c[9]),
+                  let time = SourceTime(value,scale,epoch:epoch), let d = Int64(c[10]), let s = Int32(c[11]),
+                  let duration = SourceTime(d,s), let ticks = Int64(c[12]),
+                  (0...Int64(ArchiveSession.times.upperBound)*SourceTime.perMS).contains(ticks),
+                  SourceTime.ms(ticks) == ms else { return nil }
+            let timing = SourceTiming(pts:time,duration:duration)
+            guard timing.valid(media,video:video,length:length), complete else { return nil }
+            presentation = timing
+            sessionTicks = ticks
+        } else { presentation = nil; sessionTicks = nil }
     }
 
     static func checkedRows(_ url: URL, part: SegmentInfo) throws -> [PacketInfo] {
         try checkedRows(LocalStore.readIndex(url,limit:8*1024*1024),part:part)
     }
     static func checkedRows(_ data: Data, part: SegmentInfo) throws -> [PacketInfo] {
+        let header = try header(for:part.media)
         var digest = SHA256()
         digest.update(data:data)
         guard LocalStore.digest(digest) == part.indexSHA256,
@@ -248,30 +293,55 @@ struct PacketInfo {
             throw ArchiveError("The packet index has changed.")
         }
         var rows = [PacketInfo]()
-        var next = UInt64(PALTransport.header.count)
+        var next = UInt64(part.media.header.count)
+        var times = PacketTimes()
         var video = 0, pcm = 0, damaged = 0, lastVideo = -1, lastAudio = -1, endMS = part.startMS
         let failure = ArchiveError("The packet index and the recorded totals disagree for " + part.stem + ".")
-        for line in text.split(separator:"\n").dropFirst() {
-            guard let p = PacketInfo(line), p.sessionMS-p.pts == part.startMS,
+        for line in text.dropFirst(header.count).split(separator:"\n") {
+            guard let p = PacketInfo(line,media:part.media), times.accept(p), p.sessionMS-p.pts == part.startMS,
                   p.sessionMS > (p.video ? lastVideo : lastAudio), p.sessionMS <= part.endMS else { throw failure }
             let prefix = PALTransport.prefix(video:p.video,ms:p.pts,bytes:p.length)
             guard next + UInt64(prefix.count) == p.offset else { throw failure }
             next = p.end
+            endMS = max(endMS,p.endMS)
             if p.video {
                 video += 1
                 if !p.complete { damaged += 1 }
                 lastVideo = p.sessionMS
-                endMS = max(endMS,p.sessionMS+40)
             } else {
-                pcm += p.length/4
+                pcm += p.length/part.media.audioStride
                 lastAudio = p.sessionMS
-                endMS = max(endMS,p.sessionMS+(p.length/4+24)/48)
             }
             rows.append(p)
         }
         guard rows.count == part.videoFrames+part.audioPackets, video == part.videoFrames, pcm == part.soundFrames,
               next == part.bytes, endMS == part.endMS, damaged == part.damaged else { throw failure }
         return rows
+    }
+}
+
+// All packets in a part share a single source clock and an exact offset
+// into the take. Recovery stops at the last consistent, complete row.
+struct PacketTimes {
+    private var epoch: Int64?
+    private var offset: Int64?
+    private var last: Int64 = 0
+    private var videoEnd: Int64 = 0
+    private var audioEnd: Int64 = 0
+
+    mutating func accept(_ row: PacketInfo) -> Bool {
+        guard let time = row.presentation, let start = row.sessionTicks else {
+            return row.presentation == nil && row.sessionTicks == nil && epoch == nil
+        }
+        let delta = time.pts.ticks - start
+        guard start >= last, start >= (row.video ? videoEnd : audioEnd),
+              epoch == nil || (time.pts.epoch == epoch && offset == delta) else { return false }
+        epoch = time.pts.epoch
+        offset = delta
+        last = start
+        let end = start + time.duration.ticks
+        if row.video { videoEnd = end } else { audioEnd = end }
+        return true
     }
 }
 
@@ -298,16 +368,23 @@ final class SegmentWriter {
     private var lastSync: Int
     private(set) var part: SegmentInfo
 
-    init(folder: URL, id: Int, start: Int) throws {
-        part = SegmentInfo(id:id,startMS:start,endMS:start)
+    private var times = PacketTimes()
+
+    init(folder: URL, id: Int, start: Int, media: RecordingFormat = .elgatoPAL) throws {
+        let header = Data(try PacketInfo.header(for:media).utf8)
+        part = SegmentInfo(id:id,startMS:start,endMS:start,negotiated:media == .elgatoPAL ? nil : media)
         lastSync = start
         paths = SegmentPaths(folder,part)
         raw = try LocalStore.writer(paths.staging)
         index = try LocalStore.writer(paths.journal)
-        try raw.write(contentsOf:PALTransport.header)
-        part.bytes = UInt64(PALTransport.header.count)
-        let header = Data(PacketInfo.header.utf8)
+        try raw.write(contentsOf:media.header)
+        part.bytes = UInt64(media.header.count)
         try index.write(contentsOf:header)
+        if media.clock == .sessionPTS {
+            try raw.synchronize()
+            try index.synchronize()
+            try LocalStore.syncFolder(folder)
+        }
         journal.update(data:header)
         part.spool = SpoolIdentity(raw,journalBytes:header.count)
     }
@@ -322,13 +399,24 @@ final class SegmentWriter {
 
     func write(_ block: TimestampedBlock) throws {
         let b = block.source
+        let media = part.media
+        if media.clock == .sessionPTS {
+            guard let timing = b.presentation, let ticks = block.sessionTicks, b.intact,
+                  ticks >= 0, ticks <= Int64(ArchiveSession.times.upperBound)*SourceTime.perMS,
+                  SourceTime.ms(ticks) == block.ms, timing.valid(media,video:b.video,length:b.payload.count) else {
+                throw ArchiveError("Packet timing or format changed during recording.")
+            }
+        } else if b.presentation != nil || block.sessionTicks != nil {
+            throw ArchiveError("This PAL recording requires USB arrival times.")
+        }
         guard block.ms >= part.startMS, !b.payload.isEmpty,
-              b.video ? b.payload.count == PALTransport.videoSize :
-              (b.payload.count % 4 == 0 && b.payload.count <= PALTransport.videoSize) else {
+              b.video ? b.payload.count == media.videoSize :
+              (b.payload.count % media.audioStride == 0 && b.payload.count <= media.videoSize) else {
             throw ArchiveError("Unexpected packet size or timestamp. Pending data was retained.")
         }
         let header = PALTransport.prefix(video:b.video,ms:block.ms-part.startMS,bytes:b.payload.count)
         let entry = PacketInfo(block,start:part.startMS,offset:part.bytes+UInt64(header.count))
+        guard times.accept(entry) else { throw ArchiveError("The capture session clock changed within a part.") }
         let line = Data(entry.row.utf8)
         try raw.write(contentsOf:header)
         try raw.write(contentsOf:b.payload)
@@ -353,7 +441,7 @@ final class SegmentWriter {
         } else {
             audio.update(data:b.payload)
             limits.add(b.payload,packetMS:block.ms)
-            part.soundFrames += b.payload.count/4
+            part.soundFrames += b.payload.count/media.audioStride
             part.audioPackets += 1
         }
         if let event = block.event { part.events.append(event) }

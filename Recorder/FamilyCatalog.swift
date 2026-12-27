@@ -87,6 +87,19 @@ struct SavedMoment: Codable, Identifiable, Equatable {
         atMS = time
         let text = name.trimmingCharacters(in:.whitespacesAndNewlines)
         self.name = text.isEmpty ? "Moment" : String(text.prefix(160))
+        if session.media.clock == .sessionPTS {
+            for segment in session.segments where segment.verified && segment.startMS <= time && time < segment.endMS {
+                let path = SegmentPaths(folder,segment).journal
+                let rows = try PacketInfo.checkedRows(path,part:segment).filter(\.video)
+                if let i = rows.firstIndex(where:{ $0.sessionMS <= time && time < $0.endMS }) {
+                    part = segment.id
+                    frame = i+1
+                    return
+                }
+            }
+            uncertain = true
+            return
+        }
         // Find the picture on the same grid as playback, including a
         // collision or cadence hold spanning two original parts. A gap
         // without a source picture must never get a frame reference.

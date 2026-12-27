@@ -144,7 +144,11 @@ struct ChapterReview: View {
     @FocusState private var focusedRemove: String?
     @State private var moveFocus: ReviewDesk.ChapterFocus?
     private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
-    private var point: Int { min(max(0,clip.duration-1),player.point)/40*40 }
+    private var timed: Bool { model.ready?.session?.media.clock == .sessionPTS }
+    private var point: Int {
+        let time = min(max(0,clip.duration-1),player.point)
+        return timed ? time : time/40*40
+    }
     private var single: Bool { compact || style.large }
 
     private func preview(_ row: ChapterChoice) {
@@ -230,7 +234,7 @@ struct ChapterReview: View {
                 }
             } label: { Image(systemName:"slider.horizontal.3").frame(width:28,height:28).contentShape(Rectangle()) }
                 .disabled(!enabled || player.auditioning)
-                .help("Move to the playhead or adjust the start by frame.")
+                .help(timed ? "Move to the playhead or adjust the start time." : "Move to the playhead or adjust the start by frame.")
             Button { desk.removeChapter(row,model:model) } label: {
                 Image(systemName:"trash").frame(width:28,height:28).contentShape(Rectangle())
             }.buttonStyle(.plain).focusable(true).focused($focusedRemove,equals:row.id)
@@ -319,7 +323,9 @@ struct ChapterEditor: View {
     @FocusState private var focused: Bool
     @Environment(\.readingStyle) private var style
     @Environment(\.dismiss) private var dismiss
-    private var maximum: Int { max(0,clip.duration-1)/40*40 }
+    private var timed: Bool { model.ready?.session?.media.clock == .sessionPTS }
+    private var step: Int { timed ? 1 : 40 }
+    private var maximum: Int { max(0,clip.duration-1)/step*step }
     var body: some View {
         VStack(alignment:.leading,spacing:15) {
             Text(clip.edits.chapters.contains { $0.id == chapter.id } ? "Edit chapter" : "Name this chapter")
@@ -341,25 +347,29 @@ struct ChapterEditor: View {
                         .help("Move chapter to "+Paper.clock(playhead,precise:true))
                 }
                 if maximum > 0 {
-                    PositionRail(name:"Chapter start",value:chapter.atMS,limits:0...maximum) { chapter.atMS = $0 }
-                        .help("Drag to place the chapter, or use the arrow keys to move one frame.")
+                    PositionRail(name:"Chapter start",value:chapter.atMS,limits:0...maximum,increment:step) { chapter.atMS = $0 }
+                        .help(timed ? "Drag to place the chapter, or use the arrow keys to move one millisecond." :
+                            "Drag to place the chapter, or use the arrow keys to move one frame.")
                     HStack {
                         Text("0:00")
                         Spacer()
                         Text(Paper.clock(clip.duration,precise:true))
                     }.font(style.code).foregroundStyle(Enamel.muted).accessibilityHidden(true)
                     HStack {
-                        Button("−1 frame") { chapter.atMS = max(0,chapter.atMS-40) }
-                            .disabled(chapter.atMS == 0).accessibilityLabel("Move chapter one frame earlier")
-                        Button("+1 frame") { chapter.atMS = min(maximum,chapter.atMS+40) }
-                            .disabled(chapter.atMS >= maximum).accessibilityLabel("Move chapter one frame later")
+                        Button(timed ? "−1 ms" : "−1 frame") { chapter.atMS = max(0,chapter.atMS-step) }
+                            .disabled(chapter.atMS == 0)
+                            .accessibilityLabel(timed ? "Move chapter one millisecond earlier" : "Move chapter one frame earlier")
+                        Button(timed ? "+1 ms" : "+1 frame") { chapter.atMS = min(maximum,chapter.atMS+step) }
+                            .disabled(chapter.atMS >= maximum)
+                            .accessibilityLabel(timed ? "Move chapter one millisecond later" : "Move chapter one frame later")
                         Spacer()
-                        Text("1 frame = 0.04 s").font(style.note).foregroundStyle(Enamel.muted)
+                        Text(timed ? "Source time" : "1 frame = 0.04 s").font(style.note).foregroundStyle(Enamel.muted)
                     }.buttonStyle(DeckButton(compact:true))
                 }
             }.padding(13).background(Enamel.night,in:RoundedRectangle(cornerRadius:10))
             if let issue = desk.issue { DecisionNotice(desk:desk,text:issue) }
-            Text("You can find this chapter in Archive. It appears in the reviewed MP4 and the full MKV.")
+            Text(timed ? "This chapter appears in Archive and the full MKV." :
+                "You can find this chapter in Archive. It appears in the reviewed MP4 and the full MKV.")
                 .font(style.label).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             Divider()
             HStack {

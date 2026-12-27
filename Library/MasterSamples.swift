@@ -2,8 +2,8 @@
 import AVFoundation
 import CoreImage
 
-// Each progressive field has its own presentation time. The first and last
-// can be shorter than 20 ms when starting mid-frame or ending on sound.
+// Each progressive field has its own presentation time. A seek or a cut
+// can shorten the first and last fields.
 struct MasterSample: @unchecked Sendable {
     let timeMS: Int
     let endMS: Int
@@ -12,14 +12,15 @@ struct MasterSample: @unchecked Sendable {
     let picture: CMSampleBuffer
     let sound: CMSampleBuffer?
 
-    var stamp: Int { sourceMS/20*20 }
+    let media: RecordingFormat
+    var stamp: Int { media.clock == .sessionPTS ? sourceMS : sourceMS/20*20 }
 
     func image(wide: Bool = false) throws -> CGImage {
         guard let buffer = picture.imageBuffer else { throw ArchiveError("Wait for a picture.") }
         let source = CIImage(cvPixelBuffer:buffer)
-        let width: CGFloat = wide ? 1024 : 768
-        let sized = source.transformed(by:CGAffineTransform(scaleX:width/720,y:1))
-        guard let image = CIContext().createCGImage(sized,from:CGRect(x:0,y:0,width:width,height:576)) else {
+        let width = CGFloat(wide ? (media.height*16+4)/9 : media.width*media.aspectX/media.aspectY)
+        let sized = source.transformed(by:CGAffineTransform(scaleX:width/CGFloat(media.width),y:1))
+        guard let image = CIContext().createCGImage(sized,from:CGRect(x:0,y:0,width:width,height:CGFloat(media.height))) else {
             throw ArchiveError("Couldn’t read this picture.")
         }
         return image
@@ -31,14 +32,19 @@ struct MasterSample: @unchecked Sendable {
 final class MasterSamples {
     private let pool: CVPixelBufferPool
     private var videoFormat: CMVideoFormatDescription?
-    private let audioFormat = AVAudioFormat(commonFormat:.pcmFormatInt16,sampleRate:48_000,
-                                            channels:2,interleaved:true)!.formatDescription
+    private let media: RecordingFormat
+    private let audioFormat: CMAudioFormatDescription
     private let failure = ArchiveError("Couldn’t prepare the recorded picture and sound.")
 
-    init() throws {
+    init(media: RecordingFormat = .elgatoPAL) throws {
+        guard media == .elgatoPAL || media == .interlaced480,
+              let format = AVAudioFormat(commonFormat:.pcmFormatInt16,sampleRate:Double(media.sampleRate),
+                                         channels:AVAudioChannelCount(media.channels.count),interleaved:true) else { throw failure }
+        self.media = media
+        audioFormat = format.formatDescription
         var pool: CVPixelBufferPool?
         let attrs: [CFString:Any] = [
-            kCVPixelBufferWidthKey:720, kCVPixelBufferHeightKey:576,
+            kCVPixelBufferWidthKey:media.width, kCVPixelBufferHeightKey:media.height,
             kCVPixelBufferPixelFormatTypeKey:kCVPixelFormatType_422YpCbCr8,
             kCVPixelBufferIOSurfacePropertiesKey:[:] as [String:Any]
         ]
@@ -54,18 +60,22 @@ final class MasterSamples {
               CVPixelBufferLockBaseAddress(image,[]) == kCVReturnSuccess else { throw failure }
         do {
             defer { CVPixelBufferUnlockBaseAddress(image,[]) }
-            let stride = CVPixelBufferGetBytesPerRow(image)
-            guard let base = CVPixelBufferGetBaseAddress(image), stride >= 1440,
-                  pixels.count == PALTransport.videoSize else { throw failure }
+            let stride = CVPixelBufferGetBytesPerRow(image), width = media.width*2
+            guard let base = CVPixelBufferGetBaseAddress(image), stride >= width,
+                  pixels.count == media.videoSize else { throw failure }
             pixels.withUnsafeBytes { region in
                 let source = region.baseAddress!
-                if stride == 1440 { memcpy(base,source,PALTransport.videoSize) }
+                if stride == width { memcpy(base,source,media.videoSize) }
                 else {
-                    for row in 0..<576 { memcpy(base+row*stride,source+row*1440,1440) }
+                    for row in 0..<media.height { memcpy(base+row*stride,source+row*width,width) }
                 }
             }
         }
         CVBufferSetAttachment(image,kCVImageBufferYCbCrMatrixKey,kCVImageBufferYCbCrMatrix_ITU_R_601_4,.shouldPropagate)
+        if media == .interlaced480 {
+            CVBufferSetAttachment(image,kCVImageBufferColorPrimariesKey,kCVImageBufferColorPrimaries_SMPTE_C,.shouldPropagate)
+            CVBufferSetAttachment(image,kCVImageBufferTransferFunctionKey,kCVImageBufferTransferFunction_ITU_R_709_2,.shouldPropagate)
+        }
         if videoFormat == nil { videoFormat = try CMVideoFormatDescription(imageBuffer:image) }
         return try CMSampleBuffer(imageBuffer:image,formatDescription:videoFormat!,sampleTiming:timing)
     }
@@ -100,11 +110,18 @@ final class MasterSamples {
 
     func make(_ field: MasterField, audio: ReviewOptions.Audio?) throws -> MasterSample {
         let time = CMTime(value:Int64(field.timeMS),timescale:1000)
-        let duration = CMTime(value:Int64(field.endMS-field.timeMS),timescale:1000)
-        let timing = CMSampleTimingInfo(duration:duration,presentationTimeStamp:time,decodeTimeStamp:.invalid)
+        let timing: CMSampleTimingInfo
+        if let span = field.presentation {
+            let start = CMTime(value:(span.lowerBound+1)/3,timescale:1_000_000_000)
+            let end = CMTime(value:(span.upperBound+1)/3,timescale:1_000_000_000)
+            timing = CMSampleTimingInfo(duration:end-start,presentationTimeStamp:start,decodeTimeStamp:.invalid)
+        } else {
+            let duration = CMTime(value:Int64(field.endMS-field.timeMS),timescale:1000)
+            timing = CMSampleTimingInfo(duration:duration,presentationTimeStamp:time,decodeTimeStamp:.invalid)
+        }
         let video = try picture(field.pixels,timing:timing)
         let pcm = try audio.map { try sound(field.sound,mode:$0,at:time) }
         return MasterSample(timeMS:field.timeMS,endMS:field.endMS,sourceMS:field.sourceMS,
-                            location:field.location,picture:video,sound:pcm)
+                            location:field.location,picture:video,sound:pcm,media:media)
     }
 }

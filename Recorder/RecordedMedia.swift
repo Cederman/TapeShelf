@@ -2,6 +2,10 @@
 import Foundation
 import Darwin
 
+extension RecordedMedia {
+    var media: RecordingFormat { sealed.first?.media ?? current?.media ?? .elgatoPAL }
+}
+
 // Only the main thread and optional readers share this lock. The recorder
 // hands off a value and continues writing, even if a reader stops completely.
 final class ReplaySource: @unchecked Sendable {
@@ -106,9 +110,9 @@ final class SpoolReader: @unchecked Sendable {
     func video(_ tools: MediaTools, pictures: [PacketInfo], frames: Range<Int>) throws -> MasterDecoder {
         let start = max(0,frames.lowerBound-1)
         let end = min(pictures.count,frames.upperBound+1)
-        let filter = "bwdif=mode=send_field:parity=tff:deint=all,trim=start_frame=\(2*(frames.lowerBound-start))"
+        let filter = "bwdif=mode=send_field:parity=\(part.media.parity):deint=all,trim=start_frame=\(2*(frames.lowerBound-start))"
         let args = MediaTools.base + ["-filter_threads","2","-threads:v","1","-f","rawvideo",
-            "-pixel_format","uyvy422","-video_size","720x576","-framerate","25","-i","pipe:0",
+            "-pixel_format","uyvy422","-video_size","\(part.media.width)x\(part.media.height)","-framerate",part.media.fps,"-i","pipe:0",
             "-vf",filter,"-frames:v",String(frames.count*2),"-threads:v","1","-pix_fmt","uyvy422","-f","rawvideo","pipe:1"]
         let pipe = Pipe(), sink = pipe.fileHandleForWriting
         guard fcntl(sink.fileDescriptor,F_SETNOSIGPIPE,1) != -1 else { throw Self.changed }

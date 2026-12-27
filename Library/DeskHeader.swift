@@ -21,8 +21,9 @@ struct DeskHeader: View {
               let bytes = footprint.bytes, let ms = entry.session?.verifiedMS, ms > 0 else { return nil }
         return Int64(exactly:(Double(bytes)*60_000/Double(ms)).rounded())
     }
+    private var limit: String? { model.ready?.session?.media.playbackLimit }
     private var disabled: Bool {
-        model.showingExport || draft.changing || model.take == nil ||
+        limit != nil || model.showingExport || draft.changing || model.take == nil ||
           (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true))
     }
     private var reviewed: Bool { desk.fixture || desk.page != .notes || model.take?.edits.custom == true }
@@ -110,8 +111,8 @@ struct DeskHeader: View {
             } label: { Text(rangeOnly ? "Export Range…" : "Export MP4…") }
                 .buttonStyle(DeckButton(finish:.primary,compact:true))
                 .accessibilityLabel(rangeOnly ? "Export range as MP4" : "Review MP4 export").keyboardShortcut("e",modifiers:.command)
-                .disabled(disabled).help(reviewed ? "Review the full recording with Smart Trim cuts and chapters  ⌘E" :
-                    "Choose the range to export as MP4  ⌘E")
+                .disabled(disabled).help(limit ?? (reviewed ? "Review the full recording with Smart Trim cuts and chapters  ⌘E" :
+                    "Choose the range to export as MP4  ⌘E"))
                 .fixedSize()
         }
         .foregroundStyle(Enamel.type).padding(.horizontal,Enamel.gutter).padding(.vertical,11)

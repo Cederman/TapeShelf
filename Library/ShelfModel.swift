@@ -592,7 +592,8 @@ import Combine
     }
 
     var canEditRange: Bool {
-        guard inReview, !showingExport, let take, take.duration > 0, ready?.state.canReview == true else { return false }
+        guard inReview, !showingExport, let take, take.duration > 0, ready?.state.canReview == true,
+              ready?.session?.media.playbackLimit == nil else { return false }
         return !busy && !transferring && (!blocked || reviewDraft.desk.fixture)
     }
 

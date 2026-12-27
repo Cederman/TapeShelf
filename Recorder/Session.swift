@@ -120,6 +120,13 @@ struct CaptureProfile: Codable, Equatable {
     var captureDevice: String?
     var usbID: String?
     var usbRevision: String?
+    var negotiated: RecordingFormat?
+
+    static func sourceTimed(_ mode: RecordingFormat) -> Self {
+        Self(input:"AVFoundation",picture:"Native delivery",timing:"Capture session timestamps",
+             monitoring:"Stereo",geometry:"\(mode.width) × \(mode.height), \(mode.fps) fps, \(mode.packing), \(mode.aspect) SAR, \(mode.fieldDescription)",
+             sound:"\(mode.sampleRate) Hz, stereo 16-bit PCM, unchanged",negotiated:mode)
+    }
 }
 
 struct ArchiveEvent: Codable, Equatable {
@@ -203,8 +210,10 @@ struct SegmentInfo: Codable, Identifiable {
     var file: String { locatedMaster ?? stem + ".mkv" }
     private enum CodingKeys: String, CodingKey {
         case id, startMS, endMS, videoFrames, soundFrames, audioPackets, audioLimits, damaged, bytes
-        case pictureSHA256, soundSHA256, indexSHA256, masterSHA256, verified, error, events
+        case pictureSHA256, soundSHA256, indexSHA256, masterSHA256, verified, error, events, negotiated
     }
+    var negotiated: RecordingFormat?
+    var media: RecordingFormat { negotiated ?? .elgatoPAL }
     var videoFrames = 0
     var soundFrames = 0
     var audioPackets = 0
@@ -222,14 +231,15 @@ struct SegmentInfo: Codable, Identifiable {
     // Parts normally span 15 s. Allow a wide margin for future part sizes
     // and interruptions while keeping packet arithmetic and memory bounded.
     func valid(id expected: Int) -> Bool {
-        guard id == expected, ArchiveSession.times.contains(startMS), ArchiveSession.times.contains(endMS),
+        guard negotiated == nil || negotiated == .interlaced480,
+              id == expected, ArchiveSession.times.contains(startMS), ArchiveSession.times.contains(endMS),
               endMS >= startMS, endMS-startMS <= 600_000, (0...60_000).contains(videoFrames),
               (0...1_000_000).contains(audioPackets), (0...28_800_000).contains(soundFrames),
               (0...videoFrames).contains(damaged), soundFrames >= audioPackets,
               (soundFrames == 0) == (audioPackets == 0), videoFrames + audioPackets > 0,
               events.allSatisfy(\.valid) else { return false }
         if let counts = audioLimits, !counts.left.valid(self) || !counts.right.valid(self) { return false }
-        let rawBytes = UInt64(videoFrames * PALTransport.videoSize + soundFrames * 4 + PALTransport.header.count)
+        let rawBytes = UInt64(videoFrames * media.videoSize + soundFrames * media.audioStride + media.header.count)
         guard bytes >= rawBytes, bytes <= rawBytes + UInt64(videoFrames + audioPackets)*64 else { return false }
         func digest(_ text: String) -> Bool {
             text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
@@ -270,6 +280,7 @@ struct ArchiveSession: Codable, Identifiable {
     var captureLog: CaptureLogInfo?
     var clockEvidence: ClockEvidence?
     var profile: CaptureProfile
+    var media: RecordingFormat { profile.negotiated ?? .elgatoPAL }
     var originNS: UInt64?
     var state = "Preparing"
     var closed: Date?
@@ -301,8 +312,16 @@ struct ArchiveSession: Codable, Identifiable {
     static let times = 0...2_678_400_000
     func save(_ folder: URL) throws { try LocalStore.json(self,at:folder.appendingPathComponent(Self.indexName)) }
     static func read(_ folder: URL) throws -> Self {
-        let session: Self = try LocalStore.load(folder.appendingPathComponent(indexName))
-        guard session.format == 1, session.projectLayout == nil || session.projectLayout == 1, times.contains(session.incomingMS),
+        let session: Self
+        do { session = try LocalStore.load(folder.appendingPathComponent(indexName)) }
+        catch is DecodingError { throw ArchiveError("The capture index is incomplete or uses an unsupported format.") }
+        guard (session.format == 1 && session.profile.negotiated == nil) ||
+              (session.format == 2 && session.profile.negotiated == .interlaced480 && session.clockEvidence == nil &&
+               session.originNS == nil && session.evidence == nil && session.captureLog == nil),
+              session.segments.allSatisfy({ $0.negotiated == session.profile.negotiated }) else {
+            throw ArchiveError("This capture uses an unsupported or inconsistent recording format.")
+        }
+        guard session.projectLayout == nil || session.projectLayout == 1, times.contains(session.incomingMS),
               session.evidence.map({ (0...3_000_000).contains($0.windows) }) ?? true,
               session.clockEvidence?.valid ?? true,
               session.activePart == nil || session.activePart == session.segments.count+1,
@@ -333,7 +352,9 @@ struct ArchiveSession: Codable, Identifiable {
         for s in segments {
             rows.append([s.stem,Self.time(s.startMS),Self.time(s.endMS),String(s.videoFrames),String(s.soundFrames),s.verified ? "Yes" : "Pending"].joined(separator:" | "))
         }
-        rows += ["","## Things to review","","Time estimates use USB arrival and sample clocks. A delayed block may also reflect host buffering. Missing frames and audio are never invented for the master."]
+        rows += ["","## Things to review","",media.clock == .sessionPTS
+            ? "Times follow the capture session. Packet indexes retain source timestamps and durations. Gaps remain in the master."
+            : "Time estimates use USB arrival and sample clocks. A delayed block may also reflect host buffering. Missing frames and audio are never invented for the master."]
         if let failure { rows += ["",failure] }
         if let log = captureLog {
             rows += ["","## Recording log","",
@@ -347,7 +368,8 @@ struct ArchiveSession: Codable, Identifiable {
         }
         if let clockEvidence { rows += ["",clockEvidence.description] }
         if let stats = measuredAudio {
-            rows += ["",stats.left.summary("White"),stats.right.summary("Red"),
+            rows += ["",stats.left.summary(media.clock == .sessionPTS ? "Left" : "White"),
+                     stats.right.summary(media.clock == .sessionPTS ? "Right" : "Red"),
                      "These counts refer to the saved PCM. Full-scale samples alone do not prove distortion."]
         }
         if let evidence {

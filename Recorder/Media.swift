@@ -58,19 +58,26 @@ struct MediaTools: Sendable {
     }
 
     private func commands(_ part: SegmentInfo, _ paths: SegmentPaths, temp: URL) -> ([String],[String]) {
+        let media = part.media
         var encode = Self.base+["-copyts","-protocol_whitelist","file","-f","matroska","-i",paths.staging.path]
         if part.videoFrames > 0 {
-            encode += ["-map","0:v:0","-vf","setfield=tff,setsar=16/15,format=yuv422p",
+            var filter = "setfield=\(media.parity),setsar=\(media.aspectX)/\(media.aspectY),format=yuv422p"
+            if let primaries = media.primaries, let transfer = media.transfer {
+                // FFV1 needs these properties on the frames. Encoder options
+                // alone can leave both Matroska tags unknown.
+                filter += ",setparams=color_primaries=\(primaries):color_trc=\(transfer):colorspace=\(media.matrix)"
+            }
+            encode += ["-map","0:v:0","-vf",filter,
                        "-fps_mode:v","passthrough","-enc_time_base:v","1/1000",
                        "-c:v","ffv1","-level","3","-slices","8","-slicecrc","1",
-                       "-threads:v","4","-color_range","tv","-colorspace","bt470bg"]
+                       "-threads:v","4","-color_range",media.range,"-colorspace",media.matrix]
         }
         if part.soundFrames > 0 { encode += ["-map","0:a:0","-c:a","copy"] }
         encode += ["-avoid_negative_ts","disabled","-f","matroska","pipe:1"]
         // A copy-only second mux keeps the container's display-order tag in
         // agreement with FFV1 frames, including on FFmpeg 8.1.3.
         var remux = Self.base+["-copyts","-f","matroska","-i","pipe:0","-map","0","-c","copy"]
-        if part.videoFrames > 0 { remux += ["-field_order:v","tt"] }
+        if part.videoFrames > 0 { remux += ["-field_order:v",media.order] }
         remux += ["-avoid_negative_ts","disabled","-f","matroska",temp.path]
         return (encode,remux)
     }
@@ -127,10 +134,11 @@ struct MediaTools: Sendable {
     }
 
     func verify(_ part: SegmentInfo, movie: URL, journal: URL) throws {
+        let media = part.media
         let originals = try PacketInfo.checkedRows(journal,part:part)
         var expectedVideo = originals.filter(\.video).makeIterator()
         var expectedAudio = originals.filter { !$0.video }.makeIterator()
-        let query = "stream=codec_type,codec_name,pix_fmt,field_order,sample_aspect_ratio,width,height,time_base,sample_rate,channels,color_space,color_range:packet=codec_type,pts,size"
+        let query = "stream=codec_type,codec_name,pix_fmt,field_order,sample_aspect_ratio,width,height,time_base,avg_frame_rate,sample_rate,channels,color_space,color_range,color_primaries,color_transfer:packet=codec_type,pts,size"
         let index = try text(probe,["-v","error","-protocol_whitelist","file","-f","matroska","-show_entries",query,
                                    "-of","compact=p=0:nk=0",movie.path])
         var video = 0, audio = 0, vMetadata = false, aMetadata = false
@@ -139,13 +147,18 @@ struct MediaTools: Sendable {
                 let fields = Set(line.split(separator:"|").map(String.init))
                 guard fields.contains("time_base=1/1000") else { throw ArchiveError("Unexpected archive clock.") }
                 if fields.contains("codec_type=video") {
-                    let keys = ["codec_name=ffv1","field_order=tt","sample_aspect_ratio=16:15","width=720",
-                                "height=576","pix_fmt=yuv422p","color_range=tv","color_space=bt470bg"]
+                    let keys = ["codec_name=ffv1","field_order=\(media.order)","sample_aspect_ratio=\(media.aspect)",
+                                "width=\(media.width)","height=\(media.height)","pix_fmt=yuv422p",
+                                "color_range=\(media.range)","color_space=\(media.matrix)"]
                     guard !vMetadata else { throw ArchiveError("Unexpected duplicate video track.") }
-                    vMetadata = keys.allSatisfy { fields.contains($0) }
+                    vMetadata = keys.allSatisfy { fields.contains($0) } &&
+                        (media.clock != .sessionPTS || fields.contains("avg_frame_rate=\(media.fps)")) &&
+                        (media.primaries.map { fields.contains("color_primaries=\($0)") } ?? true) &&
+                        (media.transfer.map { fields.contains("color_transfer=\($0)") } ?? true)
                 } else {
                     guard !aMetadata, fields.contains("codec_type=audio") else { throw ArchiveError("Unexpected track.") }
-                    aMetadata = fields.contains("codec_name=pcm_s16le") && fields.contains("channels=2") && fields.contains("sample_rate=48000")
+                    aMetadata = fields.contains("codec_name=\(media.audio)") && fields.contains("channels=\(media.channels.count)") &&
+                        fields.contains("sample_rate=\(media.sampleRate)")
                 }
                 continue
             }
@@ -161,7 +174,7 @@ struct MediaTools: Sendable {
                 guard fields.contains(Substring("size=" + String(expected.length))) else {
                     throw ArchiveError("PCM packet length changed.")
                 }
-                audio += expected.length / 4
+                audio += expected.length / media.audioStride
             }
         }
         guard video == part.videoFrames, audio == part.soundFrames, vMetadata == (video>0), aMetadata == (audio>0),

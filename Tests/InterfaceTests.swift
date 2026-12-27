@@ -553,6 +553,35 @@ import SwiftUI
         }
         try render(ArchiveView(model:model),as:"review-regular",width:1060,height:784)
         try render(ArchiveView(model:model),as:"review-large",width:706,height:522,enhanced:true)
+        if let clip = model.take, let previous = model.entries[clip.id], var timed = previous.session {
+            let desk = model.reviewDraft.desk
+            let page = desk.page, activity = desk.activity
+            defer {
+                desk.page = page
+                desk.activity = activity
+                model.entries[clip.id] = previous
+            }
+            // Only the Elgato fixture has decoder status and blank detection.
+            desk.activity = nil
+            timed.format = 2
+            timed.profile = .sourceTimed(.interlaced480)
+            timed.events[0].reason = "Gap in capture session timestamps"
+            model.entries[clip.id]?.session = timed
+            precondition(!model.canEditRange && model.ready?.session?.media.playbackLimit != nil)
+            let stream = ArchiveStream(origin:.archive(root,timed),ranges:[0..<clip.duration],start:0,audio:.stereo,wide:false)
+            precondition(stream.resource("index.m3u8") == nil && stream.problem == timed.media.playbackLimit)
+            try render(ArchiveView(model:model),as:"source-review",width:1060,height:784)
+            try render(ArchiveView(model:model),as:"source-review-large",width:706,height:522,enhanced:true)
+            desk.page = .gaps
+            try render(ArchiveView(model:model),as:"source-trim",width:1060,height:784)
+            try render(ArchiveView(model:model),as:"source-trim-large",width:706,height:522,enhanced:true)
+            desk.page = .chapters
+            let chapter = ApprovedChapter(atMS:64_000,title:"Kväll hemma",suggestedMS:64_000)
+            let editor = ChapterEditor(desk:desk,model:model,clip:clip,chapter:chapter,playhead:0)
+            try render(editor,as:"source-chapter-dialog",width:492,height:410)
+            try render(editor,as:"source-chapter-dialog-large",width:492,height:472,enhanced:true)
+            print("PASS source-timed review explains the MP4 and AirPlay limits. No TV playlist published.")
+        }
         try ReviewDeskTests.run(model)
         let background = ReviewJob()
         background.update(.copy,50_600,92_000,"Picture & sound",lossless:true)

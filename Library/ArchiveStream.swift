@@ -113,6 +113,7 @@ final class ArchiveStream: AirResources, @unchecked Sendable {
     func resource(_ name: String) -> AirResource? {
         do {
             try check()
+            if let reason = origin.media.playbackLimit { throw ArchiveError(reason) }
             try refresh()
             guard length > 0 else { return nil }
             if name == "index.m3u8" { return playlist() }

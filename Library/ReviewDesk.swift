@@ -462,7 +462,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
         scanner = Task.detached(priority:.utility) { [weak self,weak model] in
             do {
                 var last = -1
-                var detector = TapeScenes.Detector()
+                var detector = TapeScenes.Detector(clock:session.media.clock)
                 let tiles = try TapeScanner.scan(folder:clip.folder,session:session,check:{ try Task.checkCancellation() },
                                                  receive:{ detector.observe($0) }) { value in
                     let percent = Int(99*value)

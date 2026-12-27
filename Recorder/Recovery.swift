@@ -137,7 +137,7 @@ enum ArchiveRecovery {
                 // The sidecar may be newer than the top-level index after a
                 // crash. Never replace known incoming hashes with others.
                 if regular(old.index), let saved: SegmentInfo = try? LocalStore.load(old.index),
-                   saved.valid(id:id), known == nil,
+                   saved.valid(id:id), saved.negotiated == previous.profile.negotiated, known == nil,
                    saved.startMS >= (copy.segments.last?.startMS ?? 0) { known = saved }
                 copy.activePart = target
                 try copy.save(out)
@@ -152,7 +152,7 @@ enum ArchiveRecovery {
                 }
                 if ready == nil && regular(old.staging) && regular(old.journal) {
                     do {
-                        var stage = try salvage(old,into:out,id:target,known:known)
+                        var stage = try salvage(old,into:out,id:target,known:known,media:previous.media)
                         guard stage.startMS >= (copy.segments.last?.startMS ?? 0), stage.valid(id:target) else {
                             throw ArchiveError("Invalid timeline in the incoming part.")
                         }
@@ -211,32 +211,40 @@ enum ArchiveRecovery {
         return out
     }
 
-    private static func salvage(_ old: SegmentPaths, into root: URL, id: Int, known: SegmentInfo?) throws -> SegmentInfo {
+    private static func salvage(_ old: SegmentPaths, into root: URL, id: Int, known: SegmentInfo?,
+                                media: RecordingFormat) throws -> SegmentInfo {
         let spool = try FileHandle(forReadingFrom:old.staging)
         defer { try? spool.close() }
         let size = try spool.seekToEnd()
         try spool.seek(toOffset:0)
-        guard try spool.read(upToCount:PALTransport.header.count) == PALTransport.header else { throw ArchiveError("Unrecognised incoming file.") }
+        guard try spool.read(upToCount:media.header.count) == media.header else { throw ArchiveError("Unrecognised incoming file.") }
+        let header = try PacketInfo.header(for:media)
         let lines = try LocalStore.readIndex(old.journal,limit:8*1024*1024)
         guard let end = lines.lastIndex(of:10),
-              let index = String(data:lines[...end],encoding:.utf8), index.hasPrefix(PacketInfo.header) else {
-            throw ArchiveError("Missing or unreadable arrival index.")
+              let index = String(data:lines[...end],encoding:.utf8), index.hasPrefix(header) else {
+            throw ArchiveError("Missing or unreadable packet index.")
         }
         var writer: SegmentWriter?
-        var next = UInt64(PALTransport.header.count)
+        var next = UInt64(media.header.count)
+        var times = PacketTimes()
+        var gaps = SourceGaps()
         var lastMS = -1, lastVideo = -1, lastAudio = -1
-        for line in index.split(separator:"\n").dropFirst() {
-            guard let p = PacketInfo(line), p.end <= size, p.sessionMS >= lastMS,
+        for line in index.dropFirst(header.count).split(separator:"\n") {
+            guard let p = PacketInfo(line,media:media), times.accept(p), p.end <= size, p.sessionMS >= lastMS,
                   p.sessionMS > (p.video ? lastVideo : lastAudio) else { break }
             if p.video { lastVideo = p.sessionMS } else { lastAudio = p.sessionMS }
             let prefix = PALTransport.prefix(video:p.video,ms:p.pts,bytes:p.length)
             guard p.offset == next+UInt64(prefix.count),
                   try spool.read(upToCount:prefix.count) == prefix,
                   let data = try spool.read(upToCount:p.length), data.count == p.length else { break }
-            if writer == nil { writer = try SegmentWriter(folder:root,id:id,start:p.sessionMS-p.pts) }
+            if writer == nil { writer = try SegmentWriter(folder:root,id:id,start:p.sessionMS-p.pts,media:media) }
             guard writer?.part.startMS == p.sessionMS-p.pts else { break }
-            let b = IncomingBlock(video:p.video,hostNS:p.host,payload:data,intact:p.complete)
-            try writer?.write(TimestampedBlock(source:b,ms:p.sessionMS))
+            let b = IncomingBlock(video:p.video,hostNS:p.host,payload:data,intact:p.complete,presentation:p.presentation)
+            var block = TimestampedBlock(source:b,ms:p.sessionMS,sessionTicks:p.sessionTicks)
+            if let start = p.sessionTicks, let timing = p.presentation {
+                block.event = gaps.observe(video:p.video,start:start,end:start+timing.duration.ticks)
+            }
+            try writer?.write(block)
             next = p.end
             lastMS = p.sessionMS
         }

@@ -149,6 +149,7 @@ private struct MKVProbe: Decodable {
         let tags: [String:String]?
         let codec_type, codec_name, time_base: String
         let field_order, sample_aspect_ratio, pix_fmt, color_range, color_space, extradata_hash, sample_rate: String?
+        let color_primaries, color_transfer, avg_frame_rate: String?
         let width, height, channels: Int?
     }
     struct Chapter: Decodable {
@@ -159,9 +160,10 @@ private struct MKVProbe: Decodable {
     let streams: [Stream]
     let chapters: [Chapter]?
 
-    static func read(_ file: URL, tools: MediaTools, markers: [MKVMarker]? = nil,
+    static func read(_ file: URL, tools: MediaTools, media: RecordingFormat, markers: [MKVMarker]? = nil,
                      pictures: [MKVPicture] = []) throws -> [Stream] {
-        var fields = "stream=codec_type,codec_name,time_base,field_order,sample_aspect_ratio,pix_fmt,color_range,color_space,extradata_hash,sample_rate,width,height,channels"
+        var fields = "stream=codec_type,codec_name,time_base,field_order,sample_aspect_ratio,pix_fmt,color_range,color_space,color_primaries,color_transfer,extradata_hash,sample_rate,width,height,channels"
+        if media.clock == .sessionPTS { fields += ",avg_frame_rate" }
         fields += ":stream_disposition=attached_pic:stream_tags=filename,mimetype"
         if markers != nil { fields += ":chapter=time_base,start:chapter_tags=title,THUMBNAIL" }
         let json = try tools.text(tools.probe,["-v","error","-protocol_whitelist","file","-f","matroska",
@@ -171,10 +173,13 @@ private struct MKVProbe: Decodable {
         }
         let video = probe.streams[0], sound = probe.streams[1]
         guard video.codec_type == "video", video.codec_name == "ffv1", video.time_base == "1/1000",
-              video.field_order == "tt", video.sample_aspect_ratio == "16:15", video.pix_fmt == "yuv422p",
-              video.color_range == "tv", video.color_space == "bt470bg", video.width == 720, video.height == 576,
-              video.extradata_hash != nil, sound.codec_type == "audio", sound.codec_name == "pcm_s16le",
-              sound.time_base == "1/1000", sound.channels == 2, sound.sample_rate == "48000" else {
+              video.field_order == media.order, video.sample_aspect_ratio == media.aspect, video.pix_fmt == "yuv422p",
+              video.color_range == media.range, video.color_space == media.matrix, video.width == media.width, video.height == media.height,
+              media.primaries == nil || media.primaries == video.color_primaries,
+              media.transfer == nil || media.transfer == video.color_transfer,
+              media.clock != .sessionPTS || video.avg_frame_rate == media.fps,
+              video.extradata_hash != nil, sound.codec_type == "audio", sound.codec_name == media.audio,
+              sound.time_base == "1/1000", sound.channels == media.channels.count, sound.sample_rate == String(media.sampleRate) else {
             throw ArchiveError("Check the FFV1 picture format and 48 kHz stereo PCM sound.")
         }
         if let markers {
@@ -304,7 +309,7 @@ extension ReviewJob {
             for (index,part) in parts.enumerated() {
                 checked(base+index,of:parts.count,detail:detail)
                 var hash = SHA256()
-                var remaining = video ? part.videoFrames*PALTransport.videoSize : part.soundFrames*4
+                var remaining = video ? part.videoFrames*part.media.videoSize : part.soundFrames*part.media.audioStride
                 while remaining > 0 {
                     try check()
                     let count = buffer.withUnsafeMutableBytes { region -> Int in
@@ -373,7 +378,7 @@ extension ReviewJob {
             let files = SegmentPaths(folder,part)
             do {
                 try ensureIntegrity(files,part)
-                let streams = try MKVProbe.read(files.master,tools:tools)
+                let streams = try MKVProbe.read(files.master,tools:tools,media:part.media)
                 guard format == nil || streams == format else { throw ArchiveError("The track settings differ from the first part.") }
                 format = streams
                 let rows = try PacketInfo.checkedRows(files.journal,part:part)
@@ -387,7 +392,7 @@ extension ReviewJob {
                     if row.video { lastPicture = row.sessionMS } else { lastSound = row.sessionMS }
                     frames.consider(row,part:part.id)
                     let start = row.sessionMS-request.origin
-                    let end = start+(row.video ? 40 : (row.length/4+47)/48)
+                    let end = row.coverageEndMS-request.origin
                     while next < request.markers.count && request.markers[next].startMS < end {
                         if request.markers[next].startMS >= start { covered.insert(next) }
                         next += 1
@@ -432,7 +437,7 @@ extension ReviewJob {
         }
         for picture in pictures { args += ["-attach",picture.name] }
         if !pictures.isEmpty { args += ["-metadata:s:t","mimetype=image/png"] }
-        args += ["-map_metadata:s","-1","-map","0:v:0","-map","0:a:0","-c","copy","-field_order:v","tt",
+        args += ["-map_metadata:s","-1","-map","0:v:0","-map","0:a:0","-c","copy","-field_order:v",session.media.order,
                  "-avoid_negative_ts","disabled","-f","matroska",temp.path]
         update(.copy,0,request.duration,"Picture & sound",lossless:true)
         status("Copying the full picture and sound…")
@@ -443,7 +448,7 @@ extension ReviewJob {
         update(.validate,0,parts.count*4+2,"Checking tracks and chapters",lossless:true)
         status("Checking the MKV…")
         try MatroskaChapters.verify(temp,markers:request.markers,pictures:pictures,check:check)
-        guard try MKVProbe.read(temp,tools:tools,markers:request.markers,pictures:pictures) == format else {
+        guard try MKVProbe.read(temp,tools:tools,media:session.media,markers:request.markers,pictures:pictures) == format else {
             throw ArchiveError("The MKV tracks differ from the capture.")
         }
         checked(0,of:parts.count,detail:"Checking packet times")
