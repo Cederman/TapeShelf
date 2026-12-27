@@ -93,7 +93,7 @@ Connect the Mac and TV to the same trusted home network. Click **AirPlay** next 
 
 **From Viewfinder** you can connect before or during recording. Control-click **AirPlay** and choose **AirPlay Options…** to set **Sound on TV**, mono or stereo, or the network if the Mac has several connections.
 
-The TV shows **Waiting for video** while live playback starts. It also appears for the adapter’s idle screen or a sustained, nearly black, quiet signal like the one a stopped camera can send. The picture returns automatically. The waiting screen appears only on the TV. Tape Shelf records the original signal.
+The TV shows **Waiting for video** while live playback starts or the adapter is idle. If the player sends a nearly black picture with quiet audio for about two seconds, Viewfinder and the TV may show **Playback looks paused**. A stopped camera can send the same signal. Choose **Show input** in Viewfinder to check. The picture returns automatically when playback resumes. Tape Shelf records the original signal.
 
 Use the Mac for marks and stills because the TV runs a few seconds behind. Starting or stopping a recording leaves live AirPlay running. If the Mac falls behind, Tape Shelf stops AirPlay to protect the recording.
 

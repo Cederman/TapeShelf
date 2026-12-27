@@ -5,39 +5,23 @@ import SwiftUI
 import Synchronization
 import UniformTypeIdentifiers
 
-// Only the live AirPlay encoder uses this card. A stopped camera can
-// maintain PAL lock and emit nearly black video with a quiet audio floor.
-// Neither darkness alone nor a single observation is enough to replace it.
 final class AirWaitingScreen: Sendable {
     private enum Input: Int, AtomicRepresentable { case picture, blue, black }
     private let input = Atomic<Input>(.picture)
     private let card: Data
+    private let paused: Data
 
     @MainActor init(wide: Bool) throws {
-        card = try AirPlayCard.waitingFrame(wide:wide)
+        card = try AirPlayCard.waitingFrame(wide:wide,title:.waiting)
+        paused = try AirPlayCard.waitingFrame(wide:wide,title:.paused)
     }
 
     @MainActor func observe(_ screen: Screen) {
         let next: Input
         if screen.presentation.waitingForVideo { next = .blue }
-        else if screen.state == .stable(.pal), screen.lastFrameAge == nil,
-                let last = screen.recent.last, let prior = screen.recent.dropLast().last,
-                last.elapsed == prior.elapsed+1, Self.quietBlack(prior), Self.quietBlack(last) {
-            next = .black
-        } else { next = .picture }
+        else if screen.quietBlackInput { next = .black }
+        else { next = .picture }
         input.store(next,ordering:.relaxed)
-    }
-
-    private static func quietBlack(_ sample: MonitorSnapshot) -> Bool {
-        let check = sample.check
-        return sample.quietCameraPossible && check.vcrReads == check.polls && check.missing == 0 &&
-            (0.8...1.2).contains(sample.interval) && (23...27).contains(sample.rate) &&
-            sample.incomplete == 0 && sample.videoErrors == 0 && sample.audioErrors == 0 &&
-            sample.shortRuns == 0 && sample.longRuns == 0 &&
-            (45_000...51_000).contains(Double(sample.samples)/sample.interval) &&
-            (sample.audio == .quiet || sample.audio == .silence) &&
-            (check.peakDB ?? -.infinity) < -42 && (check.rightPeakDB ?? -.infinity) < -42 &&
-            check.levels.count > 0 && check.levels.quantile(0.99) <= 22
     }
 
     // Signal reports trail the current packet. Let the first new picture
@@ -48,22 +32,7 @@ final class AirWaitingScreen: Sendable {
         case .blue:
             return ViewfinderRaster.classify(bytes,width:720,height:576) == .decoderBlue ? card : bytes
         case .black:
-            guard bytes.count == PALTransport.videoSize else { return bytes }
-            let blank = bytes.withUnsafeBytes { raw in
-                let p = raw.bindMemory(to:UInt8.self)
-                // Exclude the noisy analogue borders. Check luma and both
-                // chroma channels so a dark colour or caption stays visible.
-                for row in 16..<560 {
-                    var i = (row*720+24)*2
-                    let end = (row*720+696)*2
-                    while i < end {
-                        if p[i+1] > 34 || p[i] < 108 || p[i] > 148 { return false }
-                        i += 2
-                    }
-                }
-                return true
-            }
-            return blank ? card : bytes
+            return ViewfinderRaster.isNearBlack(bytes) ? paused : bytes
         }
     }
 }
@@ -86,16 +55,25 @@ final class AirPlayCard: NSObject, AVAssetWriterDelegate, AirResources, @uncheck
 
     func clear() { data.withLock { $0 = Data() } }
 
-    @MainActor private static func artwork(waitingForVideo: Bool) throws -> CGImage {
+    enum Title: String {
+        case ready = "Press Play in Tape Shelf"
+        case waiting = "Waiting for video"
+        case paused = "Playback looks paused"
+    }
+
+    @MainActor private static func artwork(_ title: Title) throws -> CGImage {
         let icon = Bundle.main.url(forResource:"VHS",withExtension:"icns").flatMap(NSImage.init(contentsOf:))
         let content = VStack(spacing:0) {
-            if let icon {
+            if title == .paused {
+                Image(systemName:"pause.fill").font(.system(size:192)).foregroundStyle(Enamel.mint)
+                    .frame(height:268)
+            } else if let icon {
                 Image(nsImage:icon).resizable().interpolation(.high).frame(width:268,height:268)
             } else {
                 Image(systemName:"airplayvideo").font(.system(size:192)).foregroundStyle(Enamel.mint)
             }
             Capsule().fill(Enamel.mint).frame(width:92,height:5).padding(.top,24)
-            Text(waitingForVideo ? "Waiting for video" : "Press Play in Tape Shelf")
+            Text(title.rawValue)
                 .font(.system(size:86,weight:.semibold))
                 .foregroundStyle(Color(red:1,green:0.973,blue:0.922))
                 .padding(.top,40)
@@ -111,8 +89,8 @@ final class AirPlayCard: NSObject, AVAssetWriterDelegate, AirResources, @uncheck
 
     // Draw once, with the inverse of the live encoder's square-pixel
     // scaling. The output has exactly the same PAL packing as the input.
-    @MainActor static func waitingFrame(wide: Bool) throws -> Data {
-        let image = try artwork(waitingForVideo:true)
+    @MainActor static func waitingFrame(wide: Bool, title: Title) throws -> Data {
+        let image = try artwork(title)
         let failure = ArchiveError("Couldn’t prepare the AirPlay waiting screen.")
         guard let context = CGContext(data:nil,width:720,height:576,bitsPerComponent:8,bytesPerRow:720*4,
             space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipFirst.rawValue),
@@ -138,7 +116,7 @@ final class AirPlayCard: NSObject, AVAssetWriterDelegate, AirResources, @uncheck
     }
 
     static func make(waitingForVideo: Bool = false) async throws -> AirPlayCard {
-        let image = try await artwork(waitingForVideo:waitingForVideo)
+        let image = try await artwork(waitingForVideo ? .waiting : .ready)
         try Task.checkCancellation()
         let attributes = CVPixelBufferCreationAttributes(pixelFormatType:.init(rawValue:kCVPixelFormatType_32BGRA),
                                                          size:size,compatibility:.cgBitmapContext)

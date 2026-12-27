@@ -38,7 +38,9 @@ struct ViewfinderSurface: View {
     @State private var inspect = false
     var body: some View {
         let signal = screen.presentation
-        let looking = inspect && signal.waitingForVideo
+        let paused = screen.playbackLooksPaused
+        let canInspect = signal.waitingForVideo || paused
+        let looking = inspect && canInspect
         ZStack {
             Color.black
             if screen.watchingReplay, let player = screen.replay.player, let progress = screen.capture {
@@ -49,19 +51,19 @@ struct ViewfinderSurface: View {
                     HStack { ReplayBadge(replay:screen.replay,progress:progress); Spacer() }
                     Spacer()
                 }
-            } else if signal.waiting && !looking {
-                WaitingScene(screen:screen,stage:signal,reconnect:reconnect) { inspect = true }
+            } else if (signal.waiting || paused) && !looking {
+                WaitingScene(screen:screen,stage:signal,paused:paused,reconnect:reconnect) { inspect = true }
             } else {
                 LivePicture(frames:screen.frames,wide:screen.wide,stale:screen.lastFrameAge != nil)
                     .transaction { t in t.animation = nil }
             }
         }
-        .onChange(of:signal) { _,input in if !input.waitingForVideo { inspect = false } }
+        .onChange(of:canInspect) { _,available in if !available { inspect = false } }
         .contentShape(Rectangle())
         .onTapGesture(count:2) { if screen.watchingReplay || (!signal.waitingForDevice && signal != .restart) { screen.toggleFullScreen?() } }
         .overlay(alignment:.topLeading) {
             if looking && !screen.watchingReplay {
-                Button("Back to connection help") { inspect = false }
+                Button(paused ? "Back to pause screen" : "Back to connection help") { inspect = false }
                     .buttonStyle(DeckButton(compact:true)).padding(10)
             }
         }

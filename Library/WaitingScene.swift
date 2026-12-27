@@ -53,6 +53,7 @@ struct ConnectionTrail: View {
 struct WaitingScene: View {
     @ObservedObject var screen: Screen
     let stage: ViewfinderSignal
+    let paused: Bool
     let reconnect: () -> Void
     let inspect: () -> Void
     @Environment(\.studio) private var studio
@@ -71,6 +72,7 @@ struct WaitingScene: View {
         if checkingFiles { return "Checking the recording" }
         if stage == .restart { return "Restart Tape Shelf" }
         if interrupted { return stage.waitingForDevice ? "Stop the player" : "Recording paused" }
+        if paused { return "Playback looks paused" }
         if screen.releasingInput { return "USB disconnected" }
         if stage == .needsDevice && screen.devices != nil && screen.probe != .checking { return "Choose a video source" }
         if stage.waitingForDevice && screen.probe == .checking { return "Checking USB" }
@@ -99,6 +101,10 @@ struct WaitingScene: View {
             if let mismatch = screen.resumeMismatch { return mismatch.detail }
             return screen.capture?.phase == .interrupted && screen.choice.resumeOnPlayback ? "Check the player and cable. Recording resumes when moving video and sound return." :
                 "The capture device is connected. Check the player and video cable before choosing Resume."
+        }
+        if paused {
+            return screen.capture?.phase == .writing ? "Your Mac is still recording. Press Play on your player to continue." :
+                "Press Play on your player to continue."
         }
         if stage == .needsDevice && screen.devices != nil {
             return short ? "Open the menu above or connect your Elgato." :
@@ -141,7 +147,7 @@ struct WaitingScene: View {
                 .accessibilityLabel("Check for a capture device")
                 .accessibilityValue(screen.probe == .checking ? "Checking" : screen.probe == .waiting ? "Still waiting for USB" : "")
                 .help("Check the USB connection now.")
-            } else if stage.waitingForVideo {
+            } else if stage.waitingForVideo || paused {
                 Button(action:inspect) {
                     Label("Show input",systemImage:"eye")
                 }.buttonStyle(DeckButton(compact:tight))
@@ -167,7 +173,7 @@ struct WaitingScene: View {
             let tiny = free < (style.large ? 145 : 126)
             let wide = w > 800 && free > 280
             let inset: CGFloat = tiny ? 14 : tight ? 20 : wide ? min(62,w*0.054) : 29
-            let tv = stage.waitingForVideo || stage == .acquiring || stage == .switching
+            let tv = paused || stage.waitingForVideo || stage == .acquiring || stage == .switching
             let settle = !reduced && !entered && sample == nil && (stage == .videoLeft || stage == .deviceLeft)
             let column = min(w-inset*2,tiny ? w-inset*2 : max(254,min(w*0.47,442)))
             ZStack(alignment:.leading) {
@@ -190,8 +196,13 @@ struct WaitingScene: View {
                 ],startPoint:.leading,endPoint:.trailing)
                 VStack(alignment:.leading,spacing:tiny ? 4 : tight ? 8 : wide ? 17 : 12) {
                     if !tiny && stage != .restart && (stage != .needsDevice || screen.devices == nil) {
-                        ConnectionTrail(count:stage.connectionCount,dense:tight)
-                            .padding(.bottom,tight ? 1 : 5)
+                        if paused {
+                            Image(systemName:"pause.fill").font(.title).foregroundStyle(Enamel.mint)
+                                .accessibilityHidden(true)
+                        } else {
+                            ConnectionTrail(count:stage.connectionCount,dense:tight)
+                                .padding(.bottom,tight ? 1 : 5)
+                        }
                     }
                     VStack(alignment:.leading,spacing:tight ? 5 : 9) {
                         Text(heading)
@@ -206,7 +217,7 @@ struct WaitingScene: View {
                                 .fixedSize(horizontal:false,vertical:true)
                         }
                     }
-                    if !checkingFiles && (stage.waitingForDevice || stage.waitingForVideo) {
+                    if !checkingFiles && (paused || stage.waitingForDevice || stage.waitingForVideo) {
                         if !tiny || (!interrupted && free >= 79) { actions(tight:tight).padding(.top,tight ? 0 : 4) }
                     }
                 }

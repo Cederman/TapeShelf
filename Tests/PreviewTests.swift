@@ -631,8 +631,15 @@ enum PreviewTests {
         black.withUnsafeBytes { screen.submit($0.bindMemory(to:UInt8.self).baseAddress!,width:720,height:576) }
         wait { screen.displayedPAL == black }
         report(1)
-        precondition(display.picture(black) == black)
+        precondition(!screen.playbackLooksPaused && display.picture(black) == black)
         report(2)
+        precondition(screen.playbackLooksPaused && screen.presentation == .locked)
+        for large in [false,true] {
+            try render(ViewfinderSurface(screen:screen,reconnect:{})
+                .environment(\.illustrationTime,3.10)
+                .environment(\.readingStyle,ReadingStyle(large:large,strong:large))
+                .frame(width:900,height:425),as:large ? "paused-large" : "paused")
+        }
         let normal = display.picture(black), stretched = wide.picture(black)
         precondition(normal != black && normal != stretched && stretched != black)
         for (frame,isWide) in [(normal,false),(stretched,true)] {
@@ -647,19 +654,24 @@ enum PreviewTests {
         var detail = black
         detail[720*576+721] = 220
         precondition(display.picture(detail) == detail)
+        detail.withUnsafeBytes { screen.submit($0.bindMemory(to:UInt8.self).baseAddress!,width:720,height:576) }
+        wait { screen.displayedPAL == detail }
+        precondition(!screen.playbackLooksPaused)
         let darkColour = frame((175,16,128))
         precondition(display.picture(darkColour) == darkColour)
+        black.withUnsafeBytes { screen.submit($0.bindMemory(to:UInt8.self).baseAddress!,width:720,height:576) }
+        wait { screen.displayedPAL == black }
         report(3,vcr:true)
-        precondition(display.picture(black) == black)
+        precondition(!screen.playbackLooksPaused && display.picture(black) == black)
         report(4)
         report(5,sound:true)
-        precondition(display.picture(black) == black)
+        precondition(!screen.playbackLooksPaused && display.picture(black) == black)
         report(6)
         report(7,high:32)
-        precondition(display.picture(black) == black)
+        precondition(!screen.playbackLooksPaused && display.picture(black) == black)
         report(8)
         report(10)
-        precondition(display.picture(black) == black)
+        precondition(!screen.playbackLooksPaused && display.picture(black) == black)
         for i in 1...3 {
             let stamp = UInt64(i)*40_000_000
             blue.withUnsafeBytes { screen.submit($0.bindMemory(to:UInt8.self).baseAddress!,width:720,height:576,time:stamp) }
@@ -668,7 +680,11 @@ enum PreviewTests {
         precondition(screen.raster == .decoderBlue)
         precondition(display.picture(blue) == blue)
         report(11,idle:true)
-        precondition(display.picture(blue) == normal && screen.displayedPAL == blue)
+        let waiting = display.picture(blue)
+        precondition(screen.presentation.waitingForVideo && !screen.playbackLooksPaused)
+        precondition(waiting != normal && waiting != blue && screen.displayedPAL == blue)
+        try ScreenProof.check(NSBitmapImageRep(cgImage:StillFrame(source:waiting,previous:nil,wide:false).image()),
+                              named:"airplay-idle")
         detail = blue
         detail[detail.count-1] += 1
         precondition(display.picture(detail) == detail)

@@ -91,7 +91,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
         // entry to the waiting illustration, never the incoming pixels. The
         // first nonuniform frame still restores the picture immediately.
         blueRun = next == .decoderBlue ? min(3,blueRun+1) : 0
-        if next != raster && !(raster == .picture && next == .decoderBlue && blueRun < 3) {
+        if next != raster && !((raster == .picture || raster == .nearBlack) && next == .decoderBlue && blueRun < 3) {
             raster = next
         }
         frames.image = image
