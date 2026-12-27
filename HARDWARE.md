@@ -9,7 +9,7 @@ Tape Shelf currently supports **one USB capture family and a PAL video workflow*
 | Picture | Yellow composite, PAL 625/50. Tested with the Panasonic NV-M5 and VW-AM5E adapter, and the Canon UC200. The S-Video socket can be selected in the app. A real S-Video transfer is still to be checked. |
 | Sound | The white input carries left or mono. Leave red disconnected for a mono source. Both incoming channels are preserved. Listening in mono sends the white input to both ears. True stereo separation remains to be verified with a two-channel source. |
 | Cassette and player | A matching player is essential. The Panasonic takes full-size PAL VHS and plays SP. The Canon is an 8 mm machine. A Hitachi menu reached the Mac through SCART, but that alone does not establish tape playback. |
-| Outside the current scope | USB webcams, other USB capture products, HDMI, direct DV/FireWire, NTSC and SECAM. A player with a compatible PAL analogue output can be tried independently of its tape format. This would be an analogue transfer. |
+| Outside the current recording support | USB webcams, other USB capture products, HDMI, direct DV/FireWire, NTSC and SECAM. A player with a compatible PAL analogue output can be tried independently of its tape format. This would be an analogue transfer. |
 
 ## Check the connection
 
@@ -34,9 +34,21 @@ Use the camera's live picture or a player's menu. Leave the tape out and confirm
 
 The `make test-reconnect-soak` and `make test-capture-navigation` tests exercise delayed release and repeated recovery. A physical check also includes the time the USB controller and driver take to report the change. To test interruption during a recording, use a replaceable test source in a separate session.
 
+## Preview a macOS video source
+
+The separate [Tape Shelf Preview build](DEVELOPMENT.md#try-a-macos-video-input) lists video sources offered by AVFoundation. It watches for arrivals and removals. Choose a device in **Video** to open it. A built-in camera is always an explicit choice. If the device goes away, its name stays selected. Reconnecting it can reopen the same source. Choose **Disconnect Video** to release it.
+
+The tested Elgato Video Capture V2 uses vendor-specific USB interfaces. On macOS 26.6 it did not appear as an AVFoundation video or audio input. Use the standard app for that adapter.
+
+**Preview only** means you can check the picture, audio meters and delivered format. Recording, live stills and live AirPlay are off. A working stream can show the adapter’s own idle picture. Check for recognizable motion before drawing conclusions about the source.
+
+The preview can display common RGB and YUV image buffers and individual JPEG frames. The meters read the first two channels of supported uncompressed audio. **Details** shows the actual dimensions, cadence, field information and audio format. A device can supply progressive frames even when its analogue input is interlaced. Missing field order or colour information stays unknown.
+
+No AVFoundation mode has passed an archival recording test. To evaluate one, use a known test pattern with different markers on alternate lines, separate left and right cues and an audio and video sync point. Check an external UVC source first, then an analogue USB adapter. Record the Mac and OS, model, revision, connector, delivered layout, cadence, sound, timestamps and drops. Omit endpoint IDs, serial numbers, paths and media. Release the device before testing a disposable PAL take in the standard app.
+
 ## Adding a capture adapter
 
-The app has a common monitoring interface and one concrete driver. There is no plug-in installer. A new backend requires code and hardware validation.
+The [capture coordinator](Diagnostics/CaptureBackend.swift) serves the Elgato recorder and the separate AVFoundation preview. A new backend requires code and hardware validation.
 
 1. **Recognize and claim the device.** Implement [CaptureBackend](Diagnostics/CaptureBackend.swift) with a selection ID scoped to the backend. Enumerate without opening a stream. The [USB watcher](Library/CaptureDeviceArrival.swift) counts Elgato matches without claiming them. The app uses libevc and libusb for that family. The driver reports the revision after opening the stream. Never send its control transfers to another device.
 2. **Separate arrival, connection and picture.** Arrival can wake a pending retry. Announce `MonitorDisplay.connected` only after a successful stream start. Pass settings, loss, recording status and fresh frames through the current session. Discard late replies after a route change. Drain transfers before releasing ownership or reopening. A failed drain must inhibit retries. Preserve the difference between no device, no picture, weak picture and a valid lock in [ViewfinderSignal.swift](Library/ViewfinderSignal.swift).

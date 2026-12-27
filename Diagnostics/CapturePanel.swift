@@ -82,11 +82,16 @@ extension Screen {
     private var inputAvailable: Bool {
         interruption == nil && !awaitingTransport && !routing && scan == nil && !switching && !changingLevels && !settling && pendingRestore == nil
     }
-    var readyForInput: Bool { snapshot != nil && inputAvailable }
+    var readyForInput: Bool { camera == nil && snapshot != nil && inputAvailable }
+    var liveCapabilities: Set<CaptureSource.Capability> {
+        if let camera { return camera.video?.capabilities ?? [] }
+        return CaptureSource.elgato.capabilities
+    }
     // A picture can arrive before the first one-second signal report. Live
     // viewing can start then, even if a recording is already in progress.
     var canStreamLive: Bool {
-        (picture != nil || snapshot != nil) && lastFrameAge == nil && inputAvailable && !reviewAudio && !archiveWindow &&
+        liveCapabilities.contains(.liveTV) && (picture != nil || snapshot != nil) &&
+        lastFrameAge == nil && inputAvailable && !reviewAudio && !archiveWindow &&
         (!hasCapture || capture?.recorded?.priority.available != false)
     }
     var recordingBlocker: String? {
@@ -482,7 +487,7 @@ extension Screen {
     }
 
     func openCapture(_ selection: URL, verified: ArchiveSession? = nil) {
-        guard !hasCapture, backgroundWork == nil else { return }
+        guard camera == nil, !hasCapture, backgroundWork == nil else { return }
         do {
             let folder = RecordingFolder.capture(in:selection)
             var item = try ArchiveSession.read(folder)
@@ -1071,6 +1076,18 @@ struct CapturePanel: View {
     }
 
     var body: some View {
+        if screen.camera != nil {
+            HStack(spacing:10) {
+                Label("Preview only",systemImage:"eye").font(style.title).foregroundStyle(Enamel.mint).fixedSize()
+                Text("Recording is off until this format has been verified.")
+                    .font(style.label).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+            }.accessibilityElement(children:.combine)
+        } else {
+            controls
+        }
+    }
+
+    private var controls: some View {
         VStack(alignment:.leading,spacing:7) {
             if screen.automaticFinish {
                 HStack {

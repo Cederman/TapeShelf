@@ -5,7 +5,10 @@ import SwiftUI
 // Optional, explicitly launched keyboard and VoiceOver rehearsal. No USB
 // session, input feed, player, media helpers, or personal shelf boot.
 @MainActor final class InterfaceLab: NSObject, NSApplicationDelegate {
-    private let screen = Screen(monitorAudio:MonitorAudio { SilentOutput() },allowsNewRecordings:false)
+    private let cameraLab = CommandLine.arguments.contains("--camera") ? CameraFixture() : nil
+    private lazy var screen = cameraLab.map { Screen(camera:CameraPreview(backend:$0)) } ??
+        Screen(monitorAudio:MonitorAudio { SilentOutput() },allowsNewRecordings:false)
+    private lazy var input = CaptureCoordinator(screen:screen)
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("TapeShelf-Lab-" + UUID().uuidString)
     private lazy var model = ShelfModel(screen:screen,store:CatalogStore(directory:root.appendingPathComponent("Shelf")),movies:root)
     private lazy var studio = StudioState(library:model)
@@ -15,7 +18,10 @@ import SwiftUI
     private lazy var studioMenu = StudioMenu(studio)
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        screen.handleDisconnect(1)
+        if let cameraLab {
+            cameraLab.rehearsing = true
+            input.start()
+        } else { screen.handleDisconnect(1) }
         screen.destination = root
         screen.showShelf = { [weak self] _ in self?.archive() }
         screen.showGuide = { [weak self] in self?.guide() }
@@ -31,7 +37,8 @@ import SwiftUI
     }
 
     private func addWindows() {
-        add(TapeStudio(state:studio,reconnect:{ [weak self] in self?.attach() }),"Studio",1110,760)
+        add(TapeStudio(state:studio,reconnect:{ [weak self] in self?.attach() }),
+            cameraLab == nil ? "Studio" : "Camera Preview",1110,760)
         let menu = NSMenu()
         let main = NSMenu()
         let item = NSMenuItem()
@@ -40,11 +47,19 @@ import SwiftUI
         main.addItem(withTitle:"Synthetic input",action:#selector(monitor),keyEquivalent:"1").target = self
         main.addItem(withTitle:"Sample shelf",action:#selector(archive),keyEquivalent:"2").target = self
         main.addItem(withTitle:"Tape guide",action:#selector(guide),keyEquivalent:"3").target = self
-        main.addItem(withTitle:"Simulate status change",action:#selector(status),keyEquivalent:"4").target = self
-        main.addItem(withTitle:"Simulate missing USB",action:#selector(unplug),keyEquivalent:"5").target = self
-        main.addItem(withTitle:"Simulate device without signal",action:#selector(attach),keyEquivalent:"6").target = self
-        main.addItem(withTitle:"Simulate PAL lock",action:#selector(lock),keyEquivalent:"7").target = self
-        main.addItem(withTitle:"Simulate interrupted input",action:#selector(interrupt),keyEquivalent:"8").target = self
+        if cameraLab != nil {
+            for (i,title) in ["Deny camera access","Unplug video source","Wait for frames","Show test card","Send unsupported format"].enumerated() {
+                let item = main.addItem(withTitle:title,action:#selector(rehearseCamera(_:)),keyEquivalent:String(i+4))
+                item.tag = i+4
+                item.target = self
+            }
+        } else {
+            main.addItem(withTitle:"Simulate status change",action:#selector(status),keyEquivalent:"4").target = self
+            main.addItem(withTitle:"Simulate missing USB",action:#selector(unplug),keyEquivalent:"5").target = self
+            main.addItem(withTitle:"Simulate device without signal",action:#selector(attach),keyEquivalent:"6").target = self
+            main.addItem(withTitle:"Simulate PAL lock",action:#selector(lock),keyEquivalent:"7").target = self
+            main.addItem(withTitle:"Simulate interrupted input",action:#selector(interrupt),keyEquivalent:"8").target = self
+        }
         main.addItem(withTitle:"Advance sample export",action:#selector(advanceExport),keyEquivalent:"9").target = self
         readingMenu.add(to:main)
         studioMenu.install(in:menu,application:main,name:"Interface Lab")
@@ -79,6 +94,9 @@ import SwiftUI
     @objc private func monitor() { show(.live) }
     @objc private func archive() { show(.archive) }
     @objc private func guide() { show(.guide) }
+    @objc private func rehearseCamera(_ item: NSMenuItem) {
+        if let camera = screen.camera { cameraLab?.simulate(item.tag,on:camera) }
+    }
     @objc private func unplug() { screen.handleDisconnect(1) }
     @objc private func attach() { ConnectionTests.waitForVideo(screen) }
     @objc private func lock() { ConnectionTests.showVideo(screen) }

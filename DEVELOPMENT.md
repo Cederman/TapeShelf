@@ -7,6 +7,7 @@ Start with [the build and test matrix](CONTRIBUTING.md#build-on-a-mac). The [Mak
 | Symptom | Start here | Check the result |
 | --- | --- | --- |
 | The adapter appears but there’s no picture | [USB arrival](Library/CaptureDeviceArrival.swift), [driver and callbacks](Diagnostics/Monitor.swift), [signal state](Library/ViewfinderSignal.swift) | [Hardware](HARDWARE.md) and [playback](PLAYBACK.md) |
+| A macOS source is missing or delivers a different format | [Discovery and sessions](Diagnostics/AVFoundationCapture.swift), [input state](Diagnostics/CameraPreview.swift), [sample probe](Diagnostics/CameraSamples.swift) | [Preview build](#try-a-macos-video-input) |
 | The meters move but the Mac is silent | [Screen](Diagnostics/Preview.swift), [monitor output](Diagnostics/LiveAudio.swift), [connection tests](Tests/ConnectionTests.swift) | [Interface Lab](#rehearse-in-interface-lab) |
 | A tab lags or a shortcut fires twice | [Page hosts](Library/Studio.swift), [focus and menus](Library/ReadingStyle.swift), [interaction tests](Tests/InteractionTests.swift) | `make test-interface test-responsiveness` |
 | A control or announcement is hard to follow | [Accessibility](Library/Accessibility.swift), [motion](Library/Motion.swift), [record button](Library/RecordKey.swift) | [UI comparisons](CONTRIBUTING.md#show-the-same-scene-twice) |
@@ -55,6 +56,36 @@ Look for **Interface Lab · Studio** in the window title. This separate test app
 | Export from the shelf | Start another export. At 51% press Esc twice. Choose **Show Export**, then **Browse While Exporting**. Press ⌘9 twice and choose **Show Summary**. | The same job reaches 91% and completes. The summary shows the original chapter count including any Opening chapter. **Back to Archive** returns to the shelf. |
 
 The [lab](Tests/InterfaceLab.swift) keeps mute in memory for one session. `make test-interface` uses isolated preferences to check that a new session remembers mute. For repeatable screenshots follow [the comparison steps](CONTRIBUTING.md#show-the-same-scene-twice). A motion proof checks the picture area during a transition. It can’t verify a real display, audible output or a spoken accessibility announcement.
+
+## Try a macOS video input
+
+The standard app uses the Elgato driver. AVFoundation discovery and access requests are off by default. To rehearse the preview without a device or a permission dialog, quit any older Interface Lab and run
+
+```sh
+make test-camera interface-lab
+open ".build/Interface Lab.app" --args --camera
+```
+
+In **Interface Lab · Camera Preview**, press ⌘7 for a test card and synthetic meters. Try ⌘5 for a disconnect, ⌘6 for no frames, ⌘8 for an unsupported format and ⌘4 for denied access. The lab’s **Open System Settings** action simulates a grant. Tab to **Video**, press Space, then Esc. Focus should stay on the menu. Try ⌘D for details. With VoiceOver enabled, check that an interruption or a return to live video is announced once. Changes to meters should stay quiet. ⌘R and ⇧⌘R must never start a recording or open Plan.
+
+The [synthetic checks](Tests/CameraTests.swift) use generated Core Media buffers, including distinct markers on alternating lines. Use a logged-in Mac for Core Image and window checks. `make test-interface` includes the camera checks. `make test-replay` also checks an Archive still using a disposable recording. For [matched renders](CONTRIBUTING.md#show-the-same-scene-twice), compare `ui-camera-pal` and `ui-camera-live`, then repeat with the `-small` suffix for large text in a narrow window. Both show the same card and audio levels before recording.
+
+To try a real device, build and launch the separate app
+
+```sh
+make capture-prototype
+open "$(cat .build/capture-prototype-path)"
+```
+
+The target stages the shared executable under a separate bundle ID and checks its ad hoc signature, camera and audio input entitlements, usage descriptions and launch settings. The app creates a fresh temporary catalog and media folder on each launch. It has no document registration, update checks, installer or automatic USB claim.
+
+Live preview needs no media helpers. Archive playback and stills use the [local FFmpeg and FFprobe installation](CONTRIBUTING.md#build-on-a-mac). Use disposable files in Archive. Edits to a project you add yourself can still affect that project.
+
+1. Start with **Choose source**. Connect a [test device](HARDWARE.md#preview-a-macos-video-source). The menus refresh on arrival and removal. Choose **Refresh** to retry. If macOS hides devices until you grant access, use **Allow Camera Access** in the Video menu.
+2. Select a source and try denying camera access. Open System Settings from Viewfinder, grant access and return. Replay the check with microphone access denied. Video should continue. Tape Shelf prefers linked audio only when macOS identifies it. Otherwise choose **Audio** explicitly or leave it off.
+3. Open **Details**. Compare active video with the actual sample layout and reported cadence with the last presentation timestamp (PTS) interval. The app requests [native video](https://developer.apple.com/documentation/avfoundation/avcapturevideodataoutput/videosettings) and [native audio](https://developer.apple.com/documentation/avfoundation/avcaptureaudiodataoutput/audiosettings). macOS lacks the preview sizing switches, so the probe reads each buffer’s dimensions. RGB conversion is for display only.
+4. Both tracks use the [session clock](https://developer.apple.com/documentation/avfoundation/avcapturesession/synchronizationclock). Count [late frames](https://developer.apple.com/library/archive/technotes/tn2445/_index.html) separately from other driver drops, replacements in the one-picture preview queue and PTS gaps. A backward or repeated timestamp, a new epoch or a jump over 1½ expected intervals counts as one gap. These counts can overlap.
+5. Unplug the source. Its name should stay visible while the picture and meters clear. Reconnect it and check for fresh frames. Disconnect the video source before leaving the test. Record hardware results separately from the synthetic checks.
 
 ## What the tests need to protect
 

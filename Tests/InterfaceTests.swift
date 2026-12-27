@@ -646,6 +646,11 @@ import SwiftUI
             return
         }
         if CommandLine.arguments.contains("--test-quit") { try QuitTests.run(app); return }
+        if CommandLine.arguments.contains("--test-camera") {
+            do { try CameraTests.run() }
+            catch { print("FAIL camera preview. \(error)"); exit(EXIT_FAILURE) }
+            return
+        }
         if CommandLine.arguments.contains("--navigation") || CommandLine.arguments.contains("--menu-fill") {
             // A missed timing threshold should fail the command without
             // triggering macOS crash reporting on a busy development Mac.
@@ -669,6 +674,7 @@ import SwiftUI
         }
         try EditorHandoffTests.run()
         try CaptureBackendTests.run()
+        try CameraTests.run()
         try ConnectionTests.run()
         try cursor()
         rapidCommands()

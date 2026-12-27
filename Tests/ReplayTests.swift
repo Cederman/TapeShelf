@@ -375,6 +375,21 @@ import SwiftUI
         try wait("restore in Archive",screen) { restored.inReview && restored.player.available }
         precondition(restored.player.point == 440 && !restored.player.running)
         restored.player.clear()
+        let preview = Screen(camera:CameraPreview(backend:CameraFixture()))
+        let playback = ShelfModel(screen:preview,store:db,movies:root)
+        playback.boot()
+        playback.resumeReview()
+        try wait("Archive in the capture prototype",preview) {
+            playback.inReview && playback.player.available && !playback.player.pendingSeek
+        }
+        guard case let (.recording(read),time)? = playback.player.still(), time == 440,
+              !playback.canPlanRecording, !preview.canTakeStill, !preview.canStreamLive else {
+            throw ArchiveError("Missing Archive still or unexpected live capture in preview.")
+        }
+        let savedImage = try read()
+        precondition(savedImage.width == checked.width && savedImage.height == checked.height)
+        playback.player.clear()
+        print("PASS the preview app can reopen the generated archive and read a still at 440 ms. Live stills and TV stay off.")
         print("PASS replay through Finish, all \(frames) pictures, \(frames*1920) PCM frames, exact mark, no media copies.")
         try capturePause(screen,pictures,library,db)
     }

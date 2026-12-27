@@ -740,7 +740,7 @@ import Combine
     }
 
     func restore(_ item: TakeLink) {
-        guard !fileBusy else { return }
+        guard screen.camera == nil, !fileBusy else { return }
         player.pause()
         screen.openCapture(item.folder,verified:entry(for:item)?.session)
         live()

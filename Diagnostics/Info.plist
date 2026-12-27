@@ -30,6 +30,10 @@
     <key>CFBundleShortVersionString</key><string>0.27</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>TapeShelfUpdatePublicKey</key><string>bQunzjks1PzoVLV76+TCwRIVLShOfYvNABnxaAlR4k0=</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Show live video from the camera or capture adapter you choose in Viewfinder.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Show sound levels for the audio input you choose in Viewfinder.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Stream live video or a saved recording to the TV you choose with AirPlay.</string>
     <key>NSAppTransportSecurity</key>

@@ -28,7 +28,9 @@ struct ReviewRoom: View {
         case .missing: return model.alternate != nil ? "Choose the folder with this project and its original files." :
             "Reconnect the drive and refresh, or choose the folder you moved."
         case .changed: return "Choose the recording folder containing the matching originals."
-        case .unfinished,.incomplete: return "Open the recovery tools or locate a complete recording folder."
+        case .unfinished,.incomplete:
+            if model.screen.camera != nil { return "Use Tape Shelf to recover this recording or locate a complete folder." }
+            return "Open the recovery tools or locate a complete recording folder."
         case .busy: return "Refresh Archive once the file checks finish."
         case .review,.ready: return message ?? "Connect the drive with the original files and try again."
         }
@@ -42,7 +44,9 @@ struct ReviewRoom: View {
             }
             Button("Locate Recording…") { model.locate(clip) }.disabled(editingRange)
         case .unfinished,.incomplete:
-            Button("Open in Viewfinder") { model.restore(clip) }.disabled(editingRange)
+            if model.screen.camera == nil {
+                Button("Open in Viewfinder") { model.restore(clip) }.disabled(editingRange)
+            }
             Button("Locate Recording…") { model.locate(clip) }.buttonStyle(DeckButton(compact:true)).disabled(editingRange)
         case .busy: EmptyView()
         case .review,.ready:

@@ -50,6 +50,21 @@ class PublisherTests(unittest.TestCase):
         with patch.object(publisher, 'gh_api', side_effect=[{'login':'other'}, good]), self.assertRaises(SystemExit):
             publisher.private_repo()
 
+    def test_preview_bundle_has_separate_consent_and_no_document_or_update_registration(self):
+        source = plistlib.loads((ROOT / 'Diagnostics/Info.plist').read_bytes())
+        self.assertNotIn('TapeShelfCapturePrototype', source)
+        preview = source.copy()
+        publisher.build_info.capture_prototype(preview)
+        self.assertNotEqual(source['CFBundleIdentifier'], preview['CFBundleIdentifier'])
+        self.assertTrue(preview['TapeShelfCapturePrototype'])
+        self.assertEqual(preview['CFBundleExecutable'], source['CFBundleExecutable'])
+        for key in ('NSCameraUsageDescription', 'NSMicrophoneUsageDescription'):
+            self.assertTrue(preview[key])
+            self.assertEqual(preview[key], source[key])
+        for key in ('TapeShelfUpdatePublicKey', 'CFBundleDocumentTypes', 'UTExportedTypeDeclarations'):
+            self.assertIn(key, source)
+            self.assertNotIn(key, preview)
+
     def test_build_identifies_local_changes_and_release_source(self):
         source = publisher.build_info.source
         self.assertEqual(source(self.root), {'release': False})
