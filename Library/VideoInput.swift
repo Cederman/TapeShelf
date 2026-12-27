@@ -34,8 +34,9 @@ struct PALScan {
 }
 
 @MainActor extension Screen {
-    private var inputSelectionLocked: Bool {
-        hasCapture || archiveWindow || reviewAudio || unsafeRetry || backgroundWork != nil || exportJob != nil
+    var inputSelectionLocked: Bool {
+        hasCapture || activeWriter != nil || archiveWindow || reviewAudio || unsafeRetry ||
+            backgroundWork != nil || exportJob != nil || libraryExport
     }
     var canChangeInput: Bool { !inputSelectionLocked && readyForInput }
     func beginScan() {
@@ -80,6 +81,11 @@ struct PALScan {
 
     private func route(to input: PALConnector) {
         guard !inputSelectionLocked, !routing else { return }
+        if let coordinator = self.input { coordinator.select(.elgato(input)) }
+        else { prepareRoute(to:input) }
+    }
+
+    func prepareRoute(to input: PALConnector) {
         air.liveInputEnded("AirPlay closed when you changed inputs.")
         if connector == .composite { compositeOptions = RestoreOptions(adjusted:decoder.active,levels:levels) }
         pendingRestore = (input == .composite ? compositeOptions : nil) ?? RestoreOptions(adjusted:false,levels:nil)

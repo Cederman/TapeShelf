@@ -360,7 +360,8 @@ extension MonitorDisplay {
 }
 
 // Only the interactive viewfinder requests an open-ended session.
-func run(input: evc_input, mode: String, duration: Int?, display: MonitorDisplay? = nil, probeBlueOff: Bool = false) -> Int32 {
+func run(input: evc_input, mode: String, duration: Int?, display: MonitorDisplay? = nil,
+         probeBlueOff: Bool = false, stop: DispatchSemaphore = stopRequest) -> Int32 {
     var handle: OpaquePointer?
     guard evc_open(&handle, 1) == 0, let device = handle else { return 1 }
     defer { evc_close(device) }
@@ -422,7 +423,7 @@ func run(input: evc_input, mode: String, duration: Int?, display: MonitorDisplay
     var failedReads = 0
     var longestRead = 0.0
     var exitCode: Int32 = 0
-    while stopRequest.wait(timeout: .now()) == .timedOut {
+    while stop.wait(timeout: .now()) == .timedOut {
         // Select a new physical socket only after an orderly stop and close.
         // A failed stop overrides this request and forbids a second owner.
         if display?.changingRoute == true { exitCode = 4; break }
@@ -517,6 +518,7 @@ func run(input: evc_input, mode: String, duration: Int?, display: MonitorDisplay
     return exitCode
 }
 
+// Standalone diagnostics share this signal. The app supplies one per open.
 let stopRequest = DispatchSemaphore(value: 0)
 
 #if !PREVIEW && !PLAYBACK_CHECK

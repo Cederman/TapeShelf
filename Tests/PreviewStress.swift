@@ -100,7 +100,14 @@ import AVFoundation
         let zeros = Data(repeating:0,count:384*4)
         if together { try priority(root,frames:frames,pcm:zeros) }
         let screen = Screen()
-        screen.beginSession()
+        let backend = CaptureFixture()
+        let input = CaptureCoordinator(screen:screen,backend:backend)
+        input.connect()
+        backend.latest.resolve()
+        let output = backend.latest.output
+        output.connected(.evcDevice(revision:0x4002))
+        try wait { screen.hardware != nil }
+        defer { input.shutdown {}; backend.latest.finish() }
         if together {
             precondition(!screen.canStreamLive)
             frames[0].withUnsafeBytes {
@@ -167,7 +174,7 @@ import AVFoundation
         let start = now()
         let seconds = duration
         DispatchQueue.global(qos:.userInitiated).async {
-            let bridge = SyntheticBridge(screen)
+            let bridge = SyntheticBridge(output)
             for i in 1...seconds*125 {
                 let t = start+UInt64(i)*8_000_000, now = Self.now()
                 if now < t { usleep(UInt32((t-now)/1000)) }

@@ -25,6 +25,8 @@ extension PreviewStress {
             setbuf(stdout,nil)
         }
         let screen = SilentOutput.screen()
+        let backend = CaptureFixture()
+        let input = CaptureCoordinator(screen:screen,backend:backend)
         screen.destination = root
         let device = CaptureHardware(name:"Test A",compactName:"A",vendorID:0xeeee,productID:0x0038)
         let other = CaptureHardware(name:"Test B",compactName:"B",vendorID:0xeeee,productID:0x0039)
@@ -39,8 +41,12 @@ extension PreviewStress {
         var reactions = [Double]()
         var since = 0
         for run in 0...losses {
-            screen.beginSession(rechecking:run > 0)
-            screen.setHardware(run == 0 ? device : other)
+            input.connect()
+            let connection = backend.latest
+            connection.resolve()
+            let output = connection.output
+            output.connected(run == 0 ? device : other)
+            try wait { screen.hardware != nil }
             screen.state = .stable(.pal)
             screen.levels = PictureValues(contrast:112)
             screen.accept(sample)
@@ -53,7 +59,8 @@ extension PreviewStress {
                 precondition(!screen.canResume && screen.resumeMismatch?.detail.contains(device.name) == true)
                 screen.resumeCapture()
                 precondition(screen.notice?.contains(device.name) == true && screen.activeWriter?.recording == false)
-                screen.setHardware(device)
+                output.connected(device)
+                try wait { screen.hardware == device }
                 screen.accept(sample)
                 screen.resumeCapture()
             }
@@ -61,7 +68,7 @@ extension PreviewStress {
             let sent = DispatchSemaphore(value:0)
             let start = now()
             DispatchQueue.global(qos:.userInitiated).async {
-                let feed = SyntheticBridge(screen)
+                let feed = SyntheticBridge(output)
                 for i in 1...250 {
                     let t = start+UInt64(i)*8_000_000, now = Self.now()
                     if now < t { usleep(UInt32((t-now)/1000)) }
@@ -88,8 +95,8 @@ extension PreviewStress {
             // The loss notification precedes driver teardown. Hold the
             // latter open while the user changes pages and declines Stop.
             let lost = now()
-            DispatchQueue.global(qos:.userInitiated).async { screen.inputLost() }
-            try wait { screen.releasingInput }
+            DispatchQueue.global(qos:.userInitiated).async { output.inputLost() }
+            try wait { screen.releasingInput && connection.stops == 1 }
             reactions.append(Double(now()-lost)/1e6)
             precondition(screen.picture == nil && !screen.readyForInput && !screen.listening && screen.activeWriter?.recording == false)
             try wait { screen.capture?.phase == .interrupted }
@@ -105,7 +112,8 @@ extension PreviewStress {
                 RunLoop.main.run(until:Date().addingTimeInterval(0.002))
             }
             interruptedChanges += nav.latencies.count-count
-            _ = screen.inputClosed(2)
+            precondition(input.working && backend.opens.count == run+1)
+            connection.finish(.lost)
             precondition(!screen.releasingInput && !screen.readyForInput && !screen.canQuickRecord)
             if extended && (run+1)%10 == 0 {
                 let block = nav.latencies[since...].sorted()
@@ -116,6 +124,9 @@ extension PreviewStress {
         }
         screen.finishCapture()
         try wait { screen.capture?.done == true }
+        input.shutdown {}
+        backend.latest.finish()
+        precondition(!input.working)
         guard let last = screen.capture, let saved = screen.archive, let folder = last.folder else {
             throw ArchiveError("Missing recovery result.")
         }

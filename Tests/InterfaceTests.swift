@@ -668,6 +668,7 @@ import SwiftUI
             return
         }
         try EditorHandoffTests.run()
+        try CaptureBackendTests.run()
         try ConnectionTests.run()
         try cursor()
         rapidCommands()

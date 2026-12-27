@@ -54,7 +54,7 @@ struct LivePicture: View {
 
 // Published state and rendering counters are confined to the main queue.
 // Audio submission and toggling share a lock. Rendering uses a single bounded slot.
-final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
+final class Screen: ObservableObject, @unchecked Sendable {
     let frames = PreviewFrames()
     @MainActor lazy var stills = StillSaver()
     @MainActor lazy var tubeSound = TubeSound()
@@ -199,16 +199,31 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     }
     var originalProfile: CaptureProfile?
     var originalControls: RestoreOptions?
+    @MainActor weak var input: CaptureCoordinator?
+    @MainActor private(set) var sessionID: UInt64 = 0
     let writerLock = NSLock()
     var writer: CaptureWriter?
     // Ordered with resume admission even before the main queue processes
     // the disconnect. Never hold this lock over a volume or driver call.
     private var transportEnded = false
     var awaitingTransport: Bool { writerLock.withLock { transportEnded } }
-    @MainActor func resumeWriter(profile: CaptureProfile, automatic: Bool) {
+
+    // The generation check and the synchronous handoff must be indivisible.
+    // Callers may queue bounded work here, but never wait for the UI or disk.
+    @discardableResult
+    func withInput<T>(_ id: UInt64, _ deliver: (CaptureWriter?) -> T) -> T? {
         writerLock.withLock {
-            if allowsNewRecordings && !transportEnded { writer?.resume(profile:profile,automatic:automatic) }
+            guard !transportEnded, changeLock.withLock({ pictureEpoch == id }) else { return nil }
+            return deliver(allowsNewRecordings ? writer : nil)
         }
+    }
+
+    @MainActor func resumeWriter(profile: CaptureProfile, automatic: Bool) {
+        withInput(sessionID) { $0?.resume(profile:profile,automatic:automatic) }
+    }
+    @MainActor func triggerWriter(manual: Bool = false) {
+        guard readyForInput, profile == originalProfile else { return }
+        withInput(sessionID) { $0?.trigger(manual:manual) }
     }
     var activity: NSObjectProtocol?
     @Published var decoder = DecoderTiming()
@@ -220,7 +235,6 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
     private var requestedLevels: PictureValues?
     private let changeLock = NSLock()
     private var requested: Bool?
-    var wantsTiming: Bool { true }
     @MainActor func requestTiming(restoring: Bool = false) {
         guard decoder.values != nil, !decoder.identical, !switching, !changingLevels, interruption == nil,
               !settingsLocked || (restoring && restoringPausedInput) else { return }
@@ -344,8 +358,9 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         listeningSpeed = nil
         startingSound = on
         listening = on
+        let epoch = sessionID
         monitorAudio.change(to:on) { [weak self] succeeded in
-            guard let self else { return }
+            guard let self, self.sessionID == epoch, !on || !self.awaitingTransport else { return }
             self.startingSound = false
             if !succeeded {
                 self.listening = false
@@ -364,19 +379,24 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
 
     // Signal loss immediately, before the driver drains outstanding USB work.
     // Only the worker completion below can release the connection for retry.
-    func inputLost() {
-        writerLock.withLock {
+    @discardableResult
+    func endInput(_ id: UInt64, lost: Bool) -> Bool {
+        let ended = writerLock.withLock {
+            guard !transportEnded, changeLock.withLock({ pictureEpoch == id }) else { return false }
             transportEnded = true
-            writer?.suspend()
+            changeLock.withLock { pictureEpoch &+= 1 }
+            if lost { writer?.suspend() }
+            return true
         }
-        let epoch = changeLock.withLock { pictureEpoch &+= 1; return pictureEpoch }
+        guard ended && lost else { return ended }
         DispatchQueue.main.async { [weak self] in
-            guard let self, epoch == self.changeLock.withLock({ self.pictureEpoch }),
+            guard let self, self.sessionID == id, self.awaitingTransport,
                   !self.releasingInput, self.interruption == nil else { return }
             self.healthyBeforeLoss = (self.snapshot?.elapsed ?? 0) >= 10
             self.releasingInput = true
             self.handleDisconnect(2)
         }
+        return true
     }
 
     @MainActor func inputClosed(_ code: Int32) -> Bool {
@@ -409,8 +429,13 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         levelsError = nil
         changingLevels = false
         settling = false
-        changeLock.withLock { requested = nil; requestedLevels = nil; pictureEpoch &+= 1 }
-        writerLock.withLock { transportEnded = false }
+        sessionID = writerLock.withLock {
+            transportEnded = false
+            return changeLock.withLock {
+                requested = nil; requestedLevels = nil; pictureEpoch &+= 1
+                return pictureEpoch
+            }
+        }
         recent.removeAll()
         resetBlankReading()
         state = nil
@@ -475,9 +500,8 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         activeWriter?.mark(host:pictureHostNS,stale:lastFrameAge != nil || picture == nil || state != .stable(.pal))
     }
 
-    func submit(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int, time: UInt64? = nil) {
+    func enqueuePreview(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int, time: UInt64?) {
         // Never gate available complete frames on a potentially intermittent flag.
-        if writerLock.withLock({ writer })?.canRender == false { return }
         guard slot.wait(timeout: .now()) == .success else { return }
         let epoch = changeLock.withLock { pictureEpoch }
         let arrival = Date()
@@ -533,12 +557,11 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         }
     }
 
-    func summary(_ value: MonitorSnapshot) {
+    func receiveSummary(_ value: MonitorSnapshot, writer: CaptureWriter?) {
         let epoch = changeLock.withLock { pictureEpoch }
-        guard !awaitingTransport else { return }
         let host = DispatchTime.now().uptimeNanoseconds
         let hint = blankLock.withLock { blankDetector.add(value) }
-        if let writer = writerLock.withLock({ writer }), writer.recording || writer.armed {
+        if let writer, writer.recording || writer.armed {
             writer.observeInput(CaptureReading(sample:value,hint:hint,at:host))
         }
         let produced = ProcessInfo.processInfo.systemUptime
@@ -555,6 +578,30 @@ final class Screen: ObservableObject, MonitorDisplay, @unchecked Sendable {
         }
     }
 }
+
+#if PREVIEW_TEST
+// Older fixtures also drive individual display methods directly. Production
+// workers can only deliver through the output created for their attempt.
+extension Screen: MonitorDisplay {
+    var wantsTiming: Bool { true }
+    func inputLost() {
+        endInput(changeLock.withLock { pictureEpoch },lost:true)
+    }
+    func summary(_ value: MonitorSnapshot) {
+        withInput(changeLock.withLock { pictureEpoch }) { receiveSummary(value,writer:$0) }
+    }
+    func submit(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int, time: UInt64? = nil) {
+        withInput(changeLock.withLock { pictureEpoch }) { writer in
+            if writer?.canRender != false { enqueuePreview(pixels,width:width,height:height,time:time) }
+        }
+    }
+    func archive(video: Bool, time: UInt64, bytes: UnsafeRawPointer, length: Int, intact: Bool) {
+        withInput(changeLock.withLock { pictureEpoch }) {
+            deliverPAL(video:video,arrivalEndNS:time,bytes:bytes,length:length,intact:intact,writer:$0)
+        }
+    }
+}
+#endif
 
 private struct PictureControls: View {
     @ObservedObject var screen: Screen
@@ -881,6 +928,17 @@ struct MonitorView: View {
         }
     }
 
+    func request(_ library: ShelfModel, input: CaptureCoordinator, close: @escaping () -> Void) -> NSApplication.TerminateReply {
+        // Account for the coordinator even if an open or a retry changes
+        // state between the first shelf save and the request to shut down.
+        let reply = request(library,inputActive:true) { [self] in
+            close()
+            input.shutdown { [self] in inputClosed() }
+        }
+        if closing { input.prepareForQuit() }
+        return reply
+    }
+
     func request(_ library: ShelfModel,inputActive: Bool,close: @escaping () -> Void) -> NSApplication.TerminateReply {
         if closing { return .terminateLater }
         let screen = library.screen
@@ -960,9 +1018,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var timer: Timer?
     private let quit = StudioQuit()
     private var closing: Bool { quit.closing }
-    private var working = false
-    private var retry = ReconnectPolicy()
-    private var deviceArrival: CaptureDeviceArrival?
+    private lazy var input = CaptureCoordinator(screen:screen,backend:ElgatoBackend())
 
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
@@ -1037,6 +1093,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         quit.saveFailed = { [weak self] reason in
             DispatchQueue.main.async {
                 guard let self, let panel = self.window else { return }
+                self.input.cancelShutdown()
                 self.showSaveFailure(reason,in:panel)
             }
         }
@@ -1053,7 +1110,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.appearance = NSAppearance(named:.darkAqua)
         panel.contentMinSize = StudioState.minimum
         panel.contentView = NSHostingView(rootView:TapeStudio(state:studio,reconnect:{ [weak self] in
-            self?.connect(manual:true)
+            self?.input.connect(manual:true)
         }).tapeAppearance())
         panel.setContentSize(size)
         panel.delegate = self
@@ -1103,16 +1160,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [screen] _ in
             Task { @MainActor in screen.checkPreviewAge() }
         }
-        deviceArrival = CaptureDeviceArrival { [weak self] in
-            // Let macOS finish publishing the USB interfaces. An older
-            // scheduled retry is invalidated as soon as connect starts.
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.22) { [weak self] in
-                guard let self, self.screen.hardware == nil,
-                      self.screen.interruption != nil || self.screen.deviceRetry else { return }
-                self.connect(arrival:true)
-            }
-        }
-        connect()
+        input.start()
         library.boot()
         if !launchDocuments.isEmpty {
             application(NSApp,open:launchDocuments)
@@ -1203,8 +1251,8 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func wake(_ notification: Notification) {
-        guard !closing, !working, !screen.unsafeRetry else { return }
-        connect()
+        guard !closing, !input.working else { return }
+        input.connect()
     }
 
     @objc private func showViewfinder() { navigate(.live) }
@@ -1219,43 +1267,6 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         navigate(studio.page)
         return true
     }
-    func connect(manual: Bool = false, arrival: Bool = false) {
-        guard !closing, !screen.unsafeRetry else { return }
-        if working {
-            if (manual || arrival) && screen.hardware == nil {
-                retry.queueCheck(manual:manual)
-                if manual { screen.probe = .checking }
-            }
-            return
-        }
-        let token = retry.start()
-        working = true
-        if manual { screen.probe = .checking }
-        screen.reconnectHint = nil
-        screen.beginSession(rechecking:screen.interruption != nil)
-        let source = screen.connector
-        DispatchQueue.global(qos: .userInitiated).async { [screen] in
-            let code = run(input:source.driver, mode: "pal", duration: nil, display: screen)
-            DispatchQueue.main.async { [self] in
-                working = false
-                if closing { screen.setSound(false); quit.inputClosed(); return }
-                if screen.readyToReopen(code:code) { connect(); return }
-                let releasing = screen.releasingInput
-                let healthy = screen.inputClosed(code)
-                if let manual = retry.takeCheck(code:code,healthy:healthy && !releasing) {
-                    connect(manual:manual)
-                    return
-                }
-                guard let delay = retry.delay(code:code, healthy:healthy) else { return }
-                screen.reconnectHint = "Checking automatically every \(delay) seconds."
-                DispatchQueue.main.asyncAfter(deadline:.now()+Double(delay)) { [weak self] in
-                    guard let self, self.retry.token == token else { return }
-                    self.connect()
-                }
-            }
-        }
-    }
-
     private func showSaveFailure(_ reason: String, in panel: NSWindow) {
         panel.deminiaturize(nil)
         panel.makeKeyAndOrderFront(nil)
@@ -1298,13 +1309,12 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.updates.finishQuit(eligible:eligible)
             }
         }
-        return quit.request(library,inputActive:working) { [self] in
+        return quit.request(library,input:input) { [self] in
             updates.closing()
             preparation?.cancel()
             screen.air.stop(restoreSound:false)
             if screen.watchingReplay { screen.replay.leave(stopTV:true) }
             library.player.clear()
-            if working { stopRequest.signal() }
         }
     }
 }
