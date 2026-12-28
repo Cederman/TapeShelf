@@ -6,7 +6,9 @@ Press **⌘2**, open a tape and select a recording. The timeline always uses the
 
 During a transfer, open **End watch** in the [viewfinder](RECORDING.md#blank-sections-and-logs). Leave **Alert only** selected when the cassette is unfamiliar. A player can output a steady blue picture between scenes, at the end of recorded material or when its input is disconnected. A stationary image with quiet audio can still be a meaningful recording.
 
-After evidence of moving video and sound, a steady idle signal with low sound for 45 seconds prompts a check. A long quiet camera view can prompt a check after two minutes. Only the stricter idle pattern qualifies for the optional automatic finish. Choose 2, 5, 10 or 20 minutes. The final 30 seconds give you a chance to **Keep Recording**. The app cannot stop the tape player. A signal gap of any length can be followed by another recording.
+Once Tape Shelf sees moving video with sound, it prompts you to check playback after 45 seconds of idle video and low sound. A quiet camera view can prompt a check after two minutes.
+
+Both automatic timers wait for the adapter’s blue screen after playback. **Finish after … idle** also requires steady low sound. **No video** can stop the recording while sound continues. Your choice leaves Smart Trim’s rules for finding blanks unchanged. Choose 2, 5, 10 or 20 minutes. The final 30 seconds give you a chance to **Keep Recording**. Stop the player separately. More scenes can follow a long gap.
 
 ## Read the recording
 

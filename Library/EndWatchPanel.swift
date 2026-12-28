@@ -3,18 +3,20 @@ import SwiftUI
 import AppKit
 
 @MainActor extension Screen {
-    var canHold: Bool { endRemaining != nil || (choice.smartLimit != nil && watch.possibleEnd && (watch.timerMS > 0 || choice.shortCountdown == nil)) }
+    var canHold: Bool { endRemaining != nil || (choice.endPolicy.limit != nil && watch.possibleEnd && (watch.timerMS > 0 || !choice.endPolicy.short)) }
     var watchTitle: String {
         if watch.checkInput { return "Check input" }
         if watch.longPause { return "Check playback" }
         return "Possible end"
     }
     var watchSummary: String {
+        if watch.checkInput { return "Waiting for moving video with sound. Check the player and cable." }
         if watch.longPause {
             let subject = watch.quietKind == .dark ? "dark picture" : "still picture"
             return "Quiet \(subject) for \(ArchiveSession.time(watch.quietMS)). Still recording."
         }
-        let gap = ArchiveSession.time(watch.idleMS)
+        let gap = ArchiveSession.time(watch.gapMS)
+        if choice.endPolicy.videoOnly { return "No video for \(gap). Sound won’t reset the timer." }
         return "\(gap) of idle video and low sound. More scenes may follow."
     }
     func attention(_ show: Bool) {
@@ -38,59 +40,74 @@ import AppKit
         let sample = TapeSample(observation,startMS:0,endMS:observation.intervalMS)
         let saving = capture?.phase == .writing
         // Fast test timers also require the original, stricter no-VCR reading.
-        let eligible = saving && (choice.shortCountdown == nil || PlaybackEvidence(value) == .idle)
-        if !eligible { watch.restartTimer() }
+        let eligible = saving && (!choice.endPolicy.short || PlaybackEvidence(value) == .idle)
         let decision = watch.add(sample,second:value.elapsed,receivedMS:capture?.receivedMS ?? 0,
-                                  limit:eligible ? choice.smartLimit : nil)
+                                  policy:eligible ? choice.endPolicy : .alertOnly)
         if saving, was != watch.alert {
             current.control(watch.alert ? (watch.possibleEnd ? "possibleEnd" : "checkPlayback") : "inputCheckCleared")
             attention(watch.alert)
         }
         return decision
     }
-    func selectEndPolicy(_ value: Int) {
-        guard choice.countdown != value else { return }
-        watch.restartTimer()
-        if endRemaining != nil { activeWriter?.control("endCountdownCancelled"); endRemaining = nil; if !watch.alert { attention(false) } }
-        choice.countdown = value
-        activeWriter?.control(choice.smartLimit.map { "smartEndAfter\($0)s" } ?? "smartEndWatchOnly")
+    func selectEndPolicy(_ value: EndWatch.Policy) {
+        guard choice.endPolicy != value else { return }
+        let was = watch.alert || endRemaining != nil
+        if endRemaining != nil { activeWriter?.control("endCountdownCancelled"); endRemaining = nil }
+        watch.select(value)
+        if was != watch.alert { attention(watch.alert) }
+        choice.endPolicy = value
+        activeWriter?.control(value.logReason)
     }
 }
 
 struct EndPolicyPicker: View {
     @ObservedObject var screen: Screen
-    @State private var proposed: Int?
-    private func select(_ value: Int) {
-        guard screen.choice.countdown != value else { return }
-        if screen.watchingReplay && screen.hasCapture && value != 0 { proposed = value }
+    @State private var proposed: EndWatch.Policy?
+    private func select(_ value: EndWatch.Policy) {
+        guard screen.choice.endPolicy != value else { return }
+        if screen.watchingReplay && screen.hasCapture && value.limit != nil { proposed = value }
         else { screen.selectEndPolicy(value) }
     }
     var body: some View {
+        let policy = screen.choice.endPolicy
         VStack(alignment:.leading,spacing:6) {
-            Picker("After a gap",selection:Binding(get:{screen.choice.countdown},set:select)) {
-                Text("Alert only · keep recording").tag(0)
-                ForEach(EndWatch.limits,id:\.self) { s in Text("Finish after \(s/60) min idle").tag(s) }
+            Picker("After a gap",selection:Binding(get:{screen.choice.endPolicy},set:select)) {
+                Text("Alert only · keep recording").tag(EndWatch.Policy.alertOnly)
                 Divider()
-                ForEach(EndWatch.shortLimits,id:\.self) { s in Text("Short test · \(s) s idle").tag(s-20) }
+                ForEach(EndWatch.limits,id:\.self) { s in
+                    Text("Finish after \(s/60) min idle").tag(EndWatch.Policy.idle(s))
+                }
+                Divider()
+                ForEach(EndWatch.limits,id:\.self) { s in
+                    Text("No video for \(s/60) min · ignore sound").tag(EndWatch.Policy.videoLoss(s))
+                }
+                Divider()
+                ForEach(EndWatch.shortLimits,id:\.self) { s in
+                    Text("Short test · \(s) s idle").tag(EndWatch.Policy.shortTest(s))
+                }
             }
-            .alert("Change the recording’s idle limit?",isPresented:Binding(
+            .alert("Change End watch during Replay?",isPresented:Binding(
                 get:{ proposed != nil },set:{ if !$0 { proposed = nil } }),presenting:proposed) { value in
                 Button("Keep Current Setting",role:.cancel) {}.keyboardShortcut(.defaultAction)
-                Button("Set Idle Limit") {
+                Button("Set Timer") {
                     if screen.capture?.phase == .writing { screen.selectEndPolicy(value) }
                 }
             } message: { value in
-                let time = value < 120 ? "\(20+value) seconds" : "\(value/60) minutes"
-                Text("If the live input stays idle for \(time), Tape Shelf will finish recording even while you watch Replay.")
+                let time = Spoken.time((value.limit ?? 0)*1000)
+                Text(value.videoOnly
+                     ? "Tape Shelf will finish after \(time) without live video, even if sound continues. You could miss audio or later scenes."
+                     : "If the live input stays idle for \(time), Tape Shelf will finish recording even while you watch Replay.")
             }
-            if let limit = screen.choice.smartLimit {
-                let grace = screen.choice.shortCountdown ?? EndWatch.grace
+            if let limit = policy.limit, let grace = policy.countdown {
                 let unit = limit >= 120 ? "\(limit/60) min" : "\(limit) s"
-                let extra = limit >= 120 ? "" : " Requires no VCR flag and very low sound."
-                Text("After playback, Tape Shelf finishes recording after \(unit) of idle video and low sound.\(extra) Choose Keep Recording in the last \(grace) s if you expect more scenes. Stop the player separately.")
+                let condition = policy.videoOnly
+                    ? "If the adapter shows its blue screen for \(unit) after playback, recording stops even if sound continues. You could miss audio or later scenes."
+                    : "After playback, the timer needs \(unit) of blue video and steady low sound. Changes in sound can restart it."
+                let extra = policy.short ? " Requires no VCR flag and very low sound." : ""
+                Text(condition + extra + " Choose Keep Recording in the last \(grace) s to cancel. Stop the player separately.")
                     .foregroundStyle(Enamel.gold)
             } else {
-                Text("Tape Shelf shows a Check badge in the Dock and keeps recording through gaps until it reaches a time or disk limit.")
+                Text("Tape Shelf shows Check in the Dock and keeps recording through gaps. Time and disk limits still apply.")
                     .foregroundStyle(Enamel.muted)
             }
         }.fixedSize(horizontal:false,vertical:true)
@@ -126,10 +143,12 @@ struct EndWatchButton: View {
                 Image(systemName:"timer")
             }
         }
-        .buttonStyle(PaperKey(emphasized:screen.choice.smartLimit != nil))
+        .buttonStyle(PaperKey(emphasized:screen.choice.endPolicy.limit != nil))
         .accessibilityLabel("End watch")
-        .accessibilityValue(screen.choice.smartLimit.map { "Finish after \(Spoken.time($0*1000)) idle" } ?? "Alert only")
-        .help("Check the last scene and set an optional finish time for idle video")
+        .accessibilityValue(screen.choice.endPolicy.limit.map {
+            "Finish after " + Spoken.time($0*1000) + (screen.choice.endPolicy.videoOnly ? " without video, ignoring sound" : " idle")
+        } ?? "Alert only")
+        .help("Check the last scene and choose when to stop after video loss")
         .popover(isPresented:$shown,arrowEdge:.top) { EndPanel(screen:screen) }
     }
 }
@@ -143,10 +162,14 @@ struct EndPanel: View {
                 .font(style.title).tapeHeading()
             VStack(spacing:9) {
                 line("Last motion with sound",screen.watch.lastSceneMS)
-                line("Idle video and low sound",screen.watch.idleMS)
-                if let limit = screen.choice.smartLimit {
-                    line("Idle time left",screen.watch.dismissed || !screen.watch.witnessed ? nil :
-                         max(0,limit*1000-screen.watch.timerMS),empty:screen.watch.dismissed ? "On hold" : "Awaiting playback")
+                line("No video signal",screen.watch.videoLossMS)
+                if !screen.choice.endPolicy.videoOnly {
+                    line("No video and low sound",screen.watch.idleMS)
+                }
+                if let limit = screen.choice.endPolicy.limit {
+                    let remaining = max(0,limit-screen.watch.timerMS/1000)*1000
+                    line("Timer remaining",screen.watch.dismissed || !screen.watch.witnessed ? nil : remaining,
+                         empty:screen.watch.dismissed ? "On hold" : "Awaiting playback")
                 }
             }.padding(12).background(Enamel.raised,in:RoundedRectangle(cornerRadius:10))
             if screen.watch.dismissed {
@@ -154,8 +177,8 @@ struct EndPanel: View {
                     .foregroundStyle(Enamel.gold)
             }
             EndPolicyPicker(screen:screen)
-            if screen.choice.smartLimit != nil && !screen.watch.dismissed {
-                Text("Changing this setting restarts the idle timer.").font(style.note)
+            if screen.choice.endPolicy.limit != nil && !screen.watch.dismissed {
+                Text("Changing this setting restarts the timer.").font(style.note)
             }
             Text("Dark scenes and quiet shots stay in. A long pause, a loose video cable or a blank section can look alike.")
                 .font(style.note).foregroundStyle(Enamel.muted)

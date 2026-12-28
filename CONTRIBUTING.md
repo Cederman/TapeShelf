@@ -46,6 +46,7 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | Capture or reconnection | `make test-recorder test-reconnect test-capture-navigation` | Compare frame and audio counts. Check the log and what happens after a dropout. |
 | Plan and storage | `make test-recorder test-interface` | Compare an example with a measured estimate. Check a disk that fits the estimate but falls short of the budget. Verify the low-space stop and the sizes of the checked files. |
 | Lossless compression | `make test-compression test-recorder test-mkv` | Compare checked bytes and closing time for two one-minute runs. Check identical video and PCM hashes, then recovery and the exported MKV. |
+| End watch | `make test-recorder test-preview test-interface` | Send a sound peak during continuous decoder blue. Check both timers, picture return, Keep Recording, the finish reason and the next take. |
 | Capture logs | `make test-preview test-log-reader test-log-duration` | Check the generated recording log, frame references and three hours of simulated readings. |
 | Sound timing | `make test-airplay-audio` | Compare generated audio at 44.1 and 48 kHz and check five live delays and the sound across Archive AirPlay joins. |
 | Replay during recording | `make test-replay` | Check scrubs, marks, stills, pause and resume, TV handoff, a stalled TV encoder, reconnecting AirPlay, final file counts and playback yielding to recording. |
@@ -75,6 +76,7 @@ Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then
 | What to inspect | Set `TAPESHELF_SNAPSHOTS` to |
 | --- | --- |
 | File size, disk budget and measured totals | `ui-plan,ui-plan-short,ui-plan-history,ui-plan-extra,ui-plan-extra-large,ui-plan-details,ui-plan-details-large,ui-disk-details,ui-disk-details-large,ui-disk-checked` |
+| Sound during video loss | `ui-plan-video-normal,ui-plan-video,ui-watch-sound,ui-watch-sound-large,ui-watch-video,ui-watch-video-large,ui-stop-video,ui-video-finished` |
 | Video sources | `ui-inputs-missing,ui-inputs-missing-small,ui-camera-choose,ui-camera-choose-large,ui-camera-wait,ui-camera-wait-small,ui-camera-pal,ui-camera-pal-small,ui-camera-live,ui-camera-live-small,ui-camera-missing,ui-camera-denied,ui-camera-muted,ui-camera-unsupported,ui-camera-details` |
 | Frame rate and export limits in Archive | `ui-review-regular,ui-source-review,ui-review-large,ui-source-review-large,ui-source-trim,ui-source-trim-large,ui-chapter-dialog,ui-source-chapter-dialog,ui-source-chapter-dialog-large` |
 | Missing recording folders and the last known location | `ui-folders,ui-folders-Shelf,ui-folders-Sleeves,ui-folders-Catalog,ui-folder-detail,ui-folder-detail-large` |

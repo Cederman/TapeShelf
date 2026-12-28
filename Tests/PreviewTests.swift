@@ -159,11 +159,11 @@ enum PreviewTests {
         print("PASS manual recording state, unchanged controls, guarded close, explicit resume, interruption report and reopened capture.")
         screen.recordingSetup()
         wait { !screen.capacityPending }
-        precondition(!screen.choice.wait && screen.choice.seconds == 0 && screen.choice.countdown == 0)
+        precondition(!screen.choice.wait && screen.choice.seconds == 0 && screen.choice.endPolicy == .alertOnly)
         screen.choice.wait = true
         screen.choice.seconds = 12
         screen.choice.includeLeadIn = true
-        screen.choice.countdown = 15
+        screen.choice.endPolicy = .shortTest(35)
         screen.state = .stable(.pal)
         var index = 0
         func reading(_ audio: Bool, blue: Bool = false, at tick: Int) -> MonitorSnapshot {
@@ -222,7 +222,59 @@ enum PreviewTests {
         screen.returnToPreview()
         screen.recordingSetup()
         wait { !screen.capacityPending }
-        precondition(!screen.choice.wait && !screen.choice.includeLeadIn && screen.choice.seconds == 0 && screen.choice.countdown == 0)
+        precondition(!screen.choice.wait && !screen.choice.includeLeadIn && screen.choice.seconds == 0 && screen.choice.endPolicy == .alertOnly)
+        // Advance the observation clock independently of the short file.
+        // Sound continues on decoder blue. A real picture before the
+        // deadline must cancel the countdown, even if it is quiet.
+        screen.selectEndPolicy(.videoLoss(600))
+        screen.extraCompression = true
+        precondition(screen.choice.options.ffv1Coder == .range)
+        screen.startCapture(options:screen.choice.options)
+        wait { screen.capture?.phase == .writing }
+        screen.extraCompression = false
+        precondition(screen.extraCompression)
+        send(0..<10)
+        observe(true); observe(true)
+        for _ in 1...570 { observe(true,blue:true) }
+        precondition(screen.endRemaining == 30 && screen.watch.idleMS == 0 && screen.watch.videoLossMS == 570_000)
+        observe(false)
+        precondition(screen.endRemaining == nil && screen.watch.timerMS == 0)
+        for _ in 1...570 { observe(true,blue:true) }
+        screen.requestStop()
+        let stopping = screen.stopRequest!
+        screen.declineStop(stale)
+        precondition(screen.stopRequest == stopping && screen.endRemaining == 30)
+        screen.declineStop(stopping)
+        precondition(screen.stopRequest == nil && screen.endRemaining == nil && screen.watch.dismissed)
+        for _ in 1...40 { observe(true,blue:true) }
+        precondition(screen.activeWriter?.recording == true && screen.endRemaining == nil)
+        observe(true); observe(true)
+        for _ in 1...570 { observe(true,blue:true) }
+        screen.selectEndPolicy(.idle(600))
+        precondition(screen.endRemaining == nil && screen.watch.timerMS == 0 && !screen.watch.alert)
+        for _ in 1...31 { observe(true,blue:true) }
+        precondition(screen.watch.timerMS == 0 && screen.activeWriter?.recording == true)
+        screen.selectEndPolicy(.videoLoss(600))
+        for _ in 1...599 { observe(true,blue:true) }
+        precondition(screen.endRemaining == 1 && screen.activeWriter?.recording == true)
+        observe(true,blue:true)
+        wait { screen.capture?.done == true }
+        precondition(screen.automaticFinish && screen.archive?.finished == true &&
+                     screen.archive?.finishReason?.contains("video loss") == true)
+        precondition(screen.capture?.stoppedForVideoLoss == true && screen.finishReminder.contains("Video loss"))
+        precondition(CaptureSpeech.current(screen).change(from:CaptureSpeech(phase:.writing))?.contains("video loss") == true)
+        let videoRows = try logRows(screen.capture!.folder!)
+        let controls = videoRows.filter { $0.kind == "control" }.compactMap(\.reason)
+        precondition(videoRows.first?.format?.ffv1Coder == .range && screen.archive?.ffv1Coder == .range)
+        precondition(videoRows.first?.smartEndSeconds == 600 && videoRows.first?.endCountdownSeconds == 30)
+        precondition(controls.filter { $0 == "videoLossAfter600s" }.count == 2 && controls.contains("smartEndAfter600s"))
+        precondition(controls.contains("endCountdownReset") && controls.filter { $0 == "endCountdownCancelled" }.count == 2 &&
+                     controls.filter { $0 == "endCountdownFinished" }.count == 1)
+        screen.returnToPreview()
+        screen.recordingSetup()
+        wait { !screen.capacityPending }
+        precondition(screen.choice.endPolicy == .alertOnly && !screen.extraCompression)
+        print("PASS accelerated video loss with continuing sound, quiet picture return, policy change, verified finish and next-take reset.")
         screen.choice.wait = true
         screen.startCapture(options:screen.choice.options)
         wait { screen.capture?.phase == .armed }
@@ -312,14 +364,14 @@ enum PreviewTests {
         screen.captureTitle = "Old title"
         screen.choice.wait = true
         screen.choice.seconds = 60
-        screen.choice.countdown = 30
+        screen.choice.endPolicy = .videoLoss(600)
         let previous = UUID()
         screen.nextTape = previous
         screen.quickRecord()
         let initialWriter = screen.activeWriter
         screen.quickRecord()
         precondition(initialWriter != nil && screen.activeWriter === initialWriter && !screen.archiveWindow)
-        precondition(!screen.choice.wait && screen.choice.seconds == 0 && screen.choice.countdown == 0)
+        precondition(!screen.choice.wait && screen.choice.seconds == 0 && screen.choice.endPolicy == .alertOnly)
         screen.requestStop()
         let cancelled = screen.stopRequest!
         send(0..<4)

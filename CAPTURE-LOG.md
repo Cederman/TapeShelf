@@ -2,7 +2,7 @@
 
 **Find the file** in the Mac viewfinder with **Log** during capture or **Report → Show Log** afterward. In Archive, choose **Show Log** from a clip’s ••• menu. New recordings keep `CaptureLog.jsonl` inside `Capture/` with `Capture.json`, `Capture report.md` and every `Part-*.csv` and `Part-*.mkv`. Move the whole recording folder together. Older recordings may keep these files at the top level or have no signal log.
 
-**For a transfer you want to keep in full**, leave **Possible end → Keep recording** selected. A warning can help you find sections to review. It does not operate the Panasonic, cut frames, or prove what remains on the tape.
+**For a transfer you want to keep in full**, leave **After a gap → Alert only · keep recording** selected. A warning can help you find sections to review. It does not operate the Panasonic, cut frames, or prove what remains on the tape.
 
 ## Read the warning
 
@@ -13,7 +13,7 @@
 | Possible end of recording | The same pattern has continued for at least 45 seconds. The Mac keeps saving. Check later for more scenes. |
 | Saved · check playback | The files verified but the recording lacks evidence of tape playback. A stopped or empty Panasonic can send its lens view with quiet sound. |
 
-The capture device cannot read the cassette compartment or transport position. Ejection, a lost signal, a bad section and blank tape can look alike. A clear return cancels the alert. A dropout or an unreliable measurement also ends the streak. Separate optional finish timers have stricter checks. See [End watch](RECORDING.md#blank-sections-and-logs).
+The capture device cannot read the cassette compartment or transport position. Ejection, a lost signal, a bad section and blank tape can look alike. A clear return cancels the alert. A dropout or an unreliable measurement also ends the streak. [End watch](RECORDING.md#blank-sections-and-logs) has separate timers. The optional **No video** timer can continue through sound that clears a blank warning.
 
 ## Use the local reader
 
@@ -46,16 +46,22 @@ Every entry carries `schemaVersion` (1), `seq` (starts at 1), `kind`, `sessionID
 
 | Event | Important fields |
 |---|---|
-| `opened` | `appVersion`, `build` when bundled, `os`, `profile`, `format`, `segmentMS`, `requestedLimitMS`, `requestedLeadInMS`, `bufferedMS`, `startMode`, `endCountdownSeconds`, `smartEndSeconds` (total idle threshold including the countdown), `resumeOnPlayback`, `queueLimitBytes`, `diskReserveBytes`, `freeBytes` and `detectionRule`. Missing limit or countdown means disabled. |
+| `opened` | `appVersion`, `build` when bundled, `os`, `profile`, `format`, `segmentMS`, `requestedLimitMS`, `requestedLeadInMS`, `bufferedMS`, `startMode`, `endCountdownSeconds`, `smartEndSeconds` (total gap limit including the countdown), `resumeOnPlayback`, `queueLimitBytes`, `diskReserveBytes`, `freeBytes` and `detectionRule`. A missing limit or countdown means it was off at the start. |
 | `sample` | Approximately every second of connected input. `reading` holds the measurements below. `observationOverlapsStart` flags a window reaching before the start. `queueBytes`, `encodingParts`, `uncompressedThroughMS`, `verifiedMS`, `freeBytes`, `videoFrames`, `pcmFrames` and `clock` describe progress. `verifiedMS` is accumulated checked duration. |
 | `blankHint` | `reason` is `noPicture`, `likelyBlank` or `possibleEnd`. `atMS` refers back to the estimated start of the idle run. Two warning levels may describe the same section. `uncertain` is true. |
 | `blankCleared` | The first subsequent nonqualifying interval and its classification. The manifest’s `events` array merges successive warnings into review ranges. |
 | `mark` and `markFrame` | Match by `markID`. The first is estimated. A later exact reference can still have `uncertain` set for a stale preview or incomplete picture. An unresolved mark remains approximate. |
-| `control` | `reason` includes `endCountdownStarted`, `endCountdownReset`, `endCountdownCancelled` or `endCountdownFinished`. End watch logs `possibleEnd`, `checkPlayback`, `inputCheckCleared`, `smartEndWatchOnly` and `smartEndAfterNs` where N is the total idle seconds. |
+| `control` | `reason` includes `endCountdownStarted`, `endCountdownReset`, `endCountdownCancelled` or `endCountdownFinished`. End watch can also log `possibleEnd`, `checkPlayback`, `inputCheckCleared` and changes to the timer. |
 | `disconnected`, `resumeRefused`, `resumeRequested` and `usbGap` | Input interruption, settings check, request and measured gap once input returns. A resume request alone does not establish that playback returned. |
 | `timing` | Track timing evidence in `reason` and a time or range. `clock` on samples and close reports `audioOffsetMS`, `largestOffsetMS`, `videoOffsetMS`, `videoSteps`, `batchedAudio` and optional `firstStepMS`. The original packets stay intact. |
 | `partOpened`, `partClosed`, `partVerified` and `partFailed` | Part number, range, counts, `damagedFrames`, `indexSHA256` or `masterSHA256` as available. Check the part and recording manifests for error details. |
 | `writerError`, `finishing` and `closed` | See `reason`, final counters, verification duration and the largest sampled backlog in `queueBytes`. A closed log may accompany an incomplete recording. Always check `Capture.json` and the report. |
+
+### End watch
+
+Read `control` events in order. When **No video** is selected before recording, a `videoLossAfterNs` event follows `opened` at zero. For example, `videoLossAfter600s` sets a ten-minute timer that ignores sound levels. Otherwise an initial `smartEndSeconds` uses the quiet rule. During recording, `smartEndAfterNs` selects the quiet rule, `videoLossAfterNs` selects video loss alone and `smartEndWatchOnly` disables automatic finish. N includes the countdown.
+
+The timer starts over when the setting changes. Both rules require prior motion with sound, valid picture and audio delivery, and the adapter’s blue pattern with no PAL lock. Only the quiet rule requires low, steady audio. The `palIdleV1` warning and `reading.idleRunMS` are independent of these timers. Check `endCountdownFinished` and the saved recording’s `finishReason` to see why it ended.
 
 ### Pauses, source and space
 

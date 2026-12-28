@@ -28,7 +28,14 @@ struct StopRequest: Identifiable, Equatable {
     var finishReminder: String {
         if capture?.stoppedForSpace == true { return "Stopped to keep disk space free. Stop the player separately." }
         if capture?.stoppedForTime == true { return "Time limit reached. Stop the player separately." }
+        if capture?.stoppedForVideoLoss == true { return "Video loss timer reached. Stop the player separately." }
         return "Idle limit reached. Stop the player separately."
+    }
+
+    func declineStop(_ request: StopRequest) {
+        guard stopRequest == request else { return }
+        stopRequest = nil
+        if !request.disarm, capture?.phase == .writing, endRemaining != nil { cancelCountdown() }
     }
 
     // Let the display sleep. The recorder, its file checks and USB delivery
@@ -129,11 +136,11 @@ struct StopConfirmation: View {
                     .foregroundStyle(Enamel.gold)
             }
             if let remaining = screen.endRemaining {
-                Text("Idle timer · \(remaining) s left").font(style.label.monospacedDigit()).foregroundStyle(Enamel.gold)
+                Text("End watch · \(remaining) s left").font(style.label.monospacedDigit()).foregroundStyle(Enamel.gold)
             }
             HStack(spacing:10) {
                 Spacer()
-                Button(keepTitle) { screen.stopRequest = nil }
+                Button(keepTitle) { screen.declineStop(request) }
                     .buttonStyle(DeckButton(finish:.primary,compact:true))
                     .keyboardShortcut(.defaultAction)
                 Button(action,role:.destructive) {
@@ -143,6 +150,6 @@ struct StopConfirmation: View {
             }.fixedSize(horizontal:false,vertical:true)
         }.padding(22).frame(width:446).background(Enamel.face)
             .foregroundStyle(Enamel.type).environment(\.colorScheme,.dark)
-            .onExitCommand { if screen.stopRequest == request { screen.stopRequest = nil } }
+            .onExitCommand { screen.declineStop(request) }
     }
 }
