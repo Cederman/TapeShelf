@@ -78,6 +78,7 @@ Compare `.build/current-ui/ui-review-regular.png` across the two checkouts. Then
 | --- | --- |
 | File size, disk budget and measured totals | `ui-plan,ui-plan-short,ui-plan-history,ui-plan-extra,ui-plan-extra-large,ui-plan-details,ui-plan-details-large,ui-disk-details,ui-disk-details-large,ui-disk-checked` |
 | Sound during video loss | `ui-plan-video-normal,ui-plan-video,ui-watch-sound,ui-watch-sound-large,ui-watch-video,ui-watch-video-large,ui-stop-video,ui-video-finished` |
+| Record page in Guide | `ui-guide-Record,ui-guide-record-full,ui-guide-record-large` |
 | Recording finished | `ui-finished-manual,ui-finished-disconnected,ui-finished-small,ui-finished-full,ui-finished-guide,ui-finished-sidebar` |
 | Video sources | `ui-inputs-missing,ui-inputs-missing-small,ui-camera-choose,ui-camera-choose-large,ui-camera-wait,ui-camera-wait-small,ui-camera-pal,ui-camera-pal-small,ui-camera-live,ui-camera-live-small,ui-camera-missing,ui-camera-denied,ui-camera-muted,ui-camera-unsupported,ui-camera-details` |
 | Frame rate and export limits in Archive | `ui-review-regular,ui-source-review,ui-review-large,ui-source-review-large,ui-source-trim,ui-source-trim-large,ui-chapter-dialog,ui-source-chapter-dialog,ui-source-chapter-dialog-large` |
