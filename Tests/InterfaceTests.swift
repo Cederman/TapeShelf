@@ -756,6 +756,8 @@ import SwiftUI
             }
         }
         try render(TapeGuide(page:.protect),as:"write-protect",width:540,height:700)
+        try render(TapeGuide(page:.save),as:"guide-record",width:760,height:1180)
+        try render(TapeGuide(page:.save),as:"guide-record-large",width:760,height:1320,enhanced:true)
         print("PASS guide chapters and both device instructions at minimum and regular sizes.")
         let screen = fixture()
         for tab in InstrumentPage.allCases {
@@ -769,14 +771,41 @@ import SwiftUI
         screen.capture = CaptureProgress(phase:.writing,receivedMS:7_010_560,verifiedMS:6_999_120,video:175_200,audio:336_000_000,checked:465,moments:35,remainingSeconds:182,pendingMS:11440)
         for n in 1...62 {
             let frame = TapeSample(startMS:0,endMS:1000,kind:n > 2 ? .idle : .program)
-            _ = screen.watch.add(frame,second:n,receivedMS:7_010_560-1000*(62-n),limit:nil)
+            _ = screen.watch.add(frame,second:n,receivedMS:7_010_560-1000*(62-n),policy:.alertOnly)
         }
         try render(MonitorView(screen:screen),as:"end-alert",width:540,height:460,enhanced:true)
-        try render(EndPanel(screen:screen),as:"watch",width:370,height:320,enhanced:true)
-        screen.selectEndPolicy(120)
-        precondition(screen.choice.options.smartEndSeconds == 120 && screen.watch.timerMS == 0)
+        try render(EndPanel(screen:screen),as:"watch",width:370,height:356,enhanced:true)
+        screen.selectEndPolicy(.idle(120))
+        precondition(screen.choice.options.endPolicy.limit == 120 && screen.watch.timerMS == 0)
         try render(EndPanel(screen:screen),as:"watch-opt",width:370,height:390)
         try render(RecordingSetup(screen:screen),as:"watch-setup",width:508,height:690)
+        var spike = ConnectionTests.sample(true)
+        spike.check.peakDB = -14
+        spike.check.rightPeakDB = -70
+        let sound = TapeSample(CaptureReading(sample:spike,hint:screen.blankReading,at:0),startMS:0,endMS:1000)
+        for n in 63...122 {
+            let frame = n == 63 ? sound : TapeSample(startMS:0,endMS:1000,kind:.idle)
+            _ = screen.watch.add(frame,second:n,receivedMS:7_010_560,policy:screen.choice.endPolicy)
+        }
+        precondition(screen.watch.videoLossMS == 120_000 && screen.watch.timerMS == 59_000)
+        try render(EndPanel(screen:screen),as:"watch-sound",width:370,height:420)
+        try render(EndPanel(screen:screen),as:"watch-sound-large",width:370,height:480,enhanced:true)
+        screen.selectEndPolicy(.videoLoss(600))
+        precondition(screen.choice.options.endPolicy == .videoLoss(600) && screen.watch.timerMS == 0)
+        for n in 123...152 {
+            _ = screen.watch.add(sound,second:n,receivedMS:7_010_560,policy:screen.choice.endPolicy)
+        }
+        precondition(screen.watch.timerMS == 30_000 && screen.canHold && screen.watch.videoLossMS == 150_000)
+        try render(EndPanel(screen:screen),as:"watch-video",width:370,height:420)
+        try render(EndPanel(screen:screen),as:"watch-video-large",width:370,height:470,enhanced:true)
+        let starting = Screen()
+        starting.selectEndPolicy(.videoLoss(600))
+        for n in 1...60 {
+            _ = starting.watch.add(sound,second:n,receivedMS:n*1000,policy:starting.choice.endPolicy)
+        }
+        precondition(starting.watch.checkInput && !starting.canHold && starting.watch.timerMS == 0)
+        try render(EndPanel(screen:starting),as:"watch-start",width:370,height:460,enhanced:true)
+        screen.selectEndPolicy(.idle(120))
         screen.endRemaining = 30
         try render(MonitorView(screen:screen,expanded:true),as:"writing",width:540,height:460,enhanced:true)
         screen.capture?.phase = .interrupted

@@ -43,7 +43,7 @@ extension PreviewTests {
         precondition(untouched.isEmpty)
         screen.recordingSetup()
         wait { !screen.capacityPending }
-        screen.choice.countdown = 15
+        screen.choice.endPolicy = .shortTest(35)
         screen.startCapture(options:screen.choice.options)
         wait { screen.capture?.phase == .writing || screen.capture?.done == true }
         guard let writer = screen.activeWriter, let folder = screen.capture?.folder else {

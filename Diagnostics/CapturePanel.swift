@@ -41,16 +41,13 @@ struct RecordingChoice {
     var resumeOnPlayback = false
     var seconds = 0
     var planMinutes = 60
-    var countdown = 0
-    var smartLimit: Int? { shortCountdown.map { 20+$0 } ?? (EndWatch.limits.contains(countdown) ? countdown : nil) }
-    var shortCountdown: Int? { [15,30,60].contains(countdown) ? countdown : nil }
+    var endPolicy = EndWatch.Policy.alertOnly
     var options: WriteOptions {
         var result = WriteOptions()
         result.waitForPlayback = wait
         result.leadInMS = wait && includeLeadIn ? 3000 : 0
         result.maximumMS = seconds > 0 ? seconds*1000 : nil
-        result.endCountdownSeconds = shortCountdown ?? (smartLimit != nil ? EndWatch.grace : nil)
-        result.smartEndSeconds = smartLimit
+        result.endPolicy = endPolicy
         result.ffv1Coder = ffv1Coder
         result.resumeOnPlayback = resumeOnPlayback
         return result
@@ -398,7 +395,7 @@ extension Screen {
             else { resetEndWatch() }
         } else if current.recording {
             let action = updateWatch(s,current:current)
-            if choice.smartLimit != nil {
+            if choice.endPolicy.limit != nil {
                 switch action {
                 case .watch: result = .none
                 case .countdown(let left): result = .countdown(left)
@@ -421,7 +418,8 @@ extension Screen {
             resetEndWatch()
             automaticFinish = true
             attention(true)
-            current.finish(note:"Ended after sustained idle video and low sound. Check for later scenes and stop the player.")
+            current.finish(note:choice.endPolicy.videoOnly ? CaptureProgress.videoLossReason :
+                "Ended after sustained idle video and low sound. Check for later scenes and stop the player.")
         }
     }
     func cancelCountdown() {
@@ -604,7 +602,7 @@ struct RecordingSetup: View {
     @ObservedObject var screen: Screen
     @State private var reminder = true
     var body: some View {
-        let suggested: CGFloat = 677 + (screen.choice.wait ? 63 : 0) + (screen.choice.countdown > 0 ? 60 : 27)
+        let suggested: CGFloat = 677 + (screen.choice.wait ? 63 : 0) + (screen.choice.endPolicy.limit != nil ? 60 : 27)
         let height = max(275, min(suggested,(NSScreen.main?.visibleFrame.height ?? 800)-200))
         VStack(spacing:12) {
             ScrollView {

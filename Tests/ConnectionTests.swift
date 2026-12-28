@@ -723,6 +723,10 @@ import SwiftUI
         precondition(budget.requirement(seconds:s.plannedSeconds) > budget.free && !s.storageChanged)
         try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-history",width:508,height:792)
         try InterfaceTests.render(StoragePlanner(screen:s).details,as:"plan-details-large",width:366,height:430,enhanced:true)
+        s.selectEndPolicy(.videoLoss(600))
+        try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-video-normal",width:508,height:826)
+        try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-video",width:508,height:826,enhanced:true)
+        s.selectEndPolicy(.alertOnly)
         s.extraCompression = true
         precondition(s.choice.options.ffv1Coder == .range && s.choice.estimate.coder == .rice)
         precondition(s.recordingBudget == budget && !s.storageChanged)
@@ -780,7 +784,13 @@ import SwiftUI
         s.requestStop()
         s.confirmStop(ask)
         precondition(s.stopRequest != nil && s.stopRequest != ask)
-        s.stopRequest = nil
+        s.selectEndPolicy(.videoLoss(600))
+        s.endRemaining = 17
+        try InterfaceTests.render(StopConfirmation(screen:s,request:s.stopRequest!),as:"stop-video",width:446,height:256,enhanced:true)
+        s.declineStop(s.stopRequest!)
+        precondition(s.stopRequest == nil && s.endRemaining == nil && s.watch.dismissed)
+        s.resetEndWatch()
+        s.selectEndPolicy(.alertOnly)
         for (stage,name) in [(CaptureProgress.Phase.writing,"recording"),(.paused,"paused"),(.armed,"armed")] {
             s.capture?.phase = stage
             s.requestQuit()
@@ -877,6 +887,11 @@ import SwiftUI
         p.phase = .verified
         s.capture = p
         try InterfaceTests.render(SpaceReadout(progress:p).breakdown,as:"disk-checked",width:366,height:380,enhanced:true)
+        s.capture?.stopReason = CaptureProgress.videoLossReason
+        s.automaticFinish = true
+        try InterfaceTests.render(MonitorView(screen:s),as:"video-finished",width:540,height:460,enhanced:true)
+        s.acknowledgeFinish()
+        s.capture = p
         try InterfaceTests.render(MonitorView(screen:s),as:"verified",width:540,height:460,enhanced:true)
         try checkReceipts(s,p)
         let plan = Screen()

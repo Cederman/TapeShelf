@@ -65,6 +65,7 @@ struct CaptureSpeech: Equatable {
     var connectedModel: String?
     var stoppedForSpace = false
     var stoppedForTime = false
+    var stoppedForVideoLoss = false
 
     @MainActor static func current(_ screen: Screen) -> Self {
         let p = screen.capture
@@ -79,12 +80,14 @@ struct CaptureSpeech: Equatable {
                     storageHold:screen.storageHold,backgroundWork:screen.backgroundWork != nil,
                     export:screen.exportJob == nil ? screen.exportResult : .working,
                     connectedModel:screen.hardware?.name,
-                    stoppedForSpace:p?.stoppedForSpace == true,stoppedForTime:p?.stoppedForTime == true)
+                    stoppedForSpace:p?.stoppedForSpace == true,stoppedForTime:p?.stoppedForTime == true,
+                    stoppedForVideoLoss:p?.stoppedForVideoLoss == true)
     }
 
     func change(from prior: Self) -> String? {
         if stoppedForSpace && !prior.stoppedForSpace { return "Recording stopped to save disk space. Stop the player while the Mac checks the files." }
         if stoppedForTime && !prior.stoppedForTime { return "Time limit reached. Stop the player while the Mac checks the files." }
+        if stoppedForVideoLoss && !prior.stoppedForVideoLoss { return "Recording stopped after video loss. Stop the player separately." }
         if prior.phase != phase {
             switch phase {
             case .armed: return "Armed. Waiting for tape playback with sound."
@@ -109,8 +112,8 @@ struct CaptureSpeech: Equatable {
             if offersSources { return "Choose a video source in Viewfinder or connect your Elgato." }
             return "Connect \(CaptureHardware.testedAdapterName) to this Mac."
         }
-        if countdown && !prior.countdown { return "Quiet input. Countdown started. Choose Keep Recording to continue." }
-        if watchAlert && !prior.watchAlert { return "Check playback. The input has been quiet for a while, and more scenes may follow." }
+        if countdown && !prior.countdown { return "Recording will stop soon. Choose Keep Recording to continue." }
+        if watchAlert && !prior.watchAlert { return "Check playback. More scenes may follow." }
         if lowSpace && !prior.lowSpace { return "Disk space is low. Recording will stop automatically to keep free space." }
         if soundFailed && !prior.soundFailed { return "The Mac could not play the monitor audio. Check the sound." }
         if stale && !prior.stale && !offline { return "The picture has stopped updating." }

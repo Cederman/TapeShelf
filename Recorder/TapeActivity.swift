@@ -20,7 +20,7 @@ struct TapeSample: Equatable, Sendable {
     }
 
     fileprivate enum Picture: Equatable, Sendable {
-        case unverified, stable, moving, unstable, held
+        case unverified, stable, moving, unstable, held, decoderBlue
 
         var playbackCheck: TapePlaybackCheck.Kind? {
             switch self {
@@ -35,6 +35,7 @@ struct TapeSample: Equatable, Sendable {
     fileprivate(set) var endMS: Int
     fileprivate(set) var kind: Kind
     fileprivate var picture: Picture = .unverified
+    var videoLost: Bool { picture == .decoderBlue }
     let rmsDB: Double?
     let peakDB: Double?
     let motion: Double?
@@ -54,6 +55,7 @@ struct TapeSample: Equatable, Sendable {
         self.kind = kind
         if kind == .program || kind == .motion { picture = .moving }
         else if kind == .still { picture = .stable }
+        else if kind == .idle { picture = .decoderBlue }
         self.rmsDB = rmsDB
         self.peakDB = peakDB
         self.motion = motion
@@ -71,8 +73,8 @@ struct TapeSample: Equatable, Sendable {
         rightFloorDB = max(-62,reading.rightRMSDBFS ?? -62)
         let rms = rmsDB ?? -.infinity, peak = peakDB ?? -.infinity
         if Self.usable(reading,rms:rms) {
-            kind = Self.classify(reading,rms:rms,peak:peak)
             picture = Self.assessPicture(reading,rms:rms,peak:peak)
+            kind = Self.classify(reading,rms:rms,peak:peak,picture:picture)
         } else {
             kind = .unknown
         }
@@ -115,17 +117,13 @@ struct TapeSample: Equatable, Sendable {
         }
     }
 
-    private static func classify(_ m: CaptureReading, rms: Double, peak: Double) -> Kind {
+    private static func classify(_ m: CaptureReading, rms: Double, peak: Double, picture: Picture) -> Kind {
         let low = rms <= -48 && peak <= -32 && m.leftFullScale == 0 && m.rightFullScale == 0
-        // idleFrames are counted only on an exact match to the decoder's
-        // idle signature, Y min/max 35 and chroma excursion 84. A blue
-        // screen with PAL lock can be intentional recorded content.
+        // A soundtrack stays protected in Smart Trim even when the user
+        // explicitly chooses to finish on video loss alone.
         if m.entirelyIdle && m.stablePAL == 0 {
             guard low else { return .sound }
-            guard m.vcrPolls >= 3, m.vcr == 0 || m.vcr*4 >= m.vcrPolls*3,
-                  m.lumaP01.map({ $0 == 35 }) ?? true, m.lumaP99.map({ $0 == 35 }) ?? true
-            else { return .unknown }
-            return .idle
+            return picture == .decoderBlue ? .idle : .unknown
         }
         guard m.idleFrames == 0, m.stablePAL == m.polls else { return low ? .unknown : .sound }
         guard let motion = m.meanLumaChange, (0...255).contains(motion) else { return low ? .unknown : .sound }
@@ -142,9 +140,14 @@ struct TapeSample: Equatable, Sendable {
         return .still
     }
 
-    // Transport was healthy. Keep this review evidence distinct from the
-    // quiet-section and automatic end classifications.
+    // Transport was healthy. The decoder's exact idle signature has Y
+    // min/max 35 and chroma excursion 84. Locked blue can be recorded video.
     private static func assessPicture(_ m: CaptureReading, rms: Double, peak: Double) -> Picture {
+        if m.entirelyIdle, m.stablePAL == 0, m.vcrPolls >= 3,
+           m.vcr == 0 || m.vcr*4 >= m.vcrPolls*3,
+           m.lumaP01.map({ $0 == 35 }) ?? true, m.lumaP99.map({ $0 == 35 }) ?? true {
+            return .decoderBlue
+        }
         if m.polls-m.stablePAL >= 2 && m.idleFrames < m.videoFrames { return .unstable }
         guard m.stablePAL == m.polls, m.idleFrames == 0,
               let motion = m.meanLumaChange, (0...255).contains(motion),

@@ -63,7 +63,9 @@ struct CaptureProgress: Sendable {
     var stoppedForSpace = false
     var stopReason: String?
     static let timeLimitReason = "Selected time limit reached."
+    static let videoLossReason = "Ended after sustained video loss. The timer ignored sound. Check for later scenes and stop the player."
     var stoppedForTime: Bool { stopReason == Self.timeLimitReason }
+    var stoppedForVideoLoss: Bool { stopReason == Self.videoLossReason }
     var checkedBytes: Int64 = 0
     var checkedAudioBytes: Int64 = 0
     var checkedIndexBytes: Int64 = 0
@@ -114,8 +116,7 @@ struct WriteOptions {
     var waitForPlayback = false
     var leadInMS = 0
     var maximumMS: Int?
-    var endCountdownSeconds: Int?
-    var smartEndSeconds: Int?
+    var endPolicy = EndWatch.Policy.alertOnly
     var ffv1Coder = FFV1Coder.rice
     var resumeOnPlayback = false
     var segmentMS = 15_000
@@ -276,14 +277,17 @@ final class CaptureWriter: @unchecked Sendable {
             row.bufferedMS = session.bufferedMS
             row.requestedLimitMS = options.maximumMS
             row.startMode = session.startedBy
-            row.endCountdownSeconds = options.endCountdownSeconds
-            row.smartEndSeconds = options.smartEndSeconds
+            row.endCountdownSeconds = options.endPolicy.countdown
+            row.smartEndSeconds = options.endPolicy.limit
             row.resumeOnPlayback = options.resumeOnPlayback
             row.queueLimitBytes = options.memoryLimit
             row.diskReserveBytes = options.storageReserve
             row.requestedLeadInMS = options.leadInMS
             row.detectionRule = "palIdleV1"
             row.freeBytes = lastFreeBytes
+        }
+        if options.endPolicy.videoOnly {
+            log("control",at:0,checkpoint:true) { $0.reason = options.endPolicy.logReason }
         }
     }
 
@@ -315,7 +319,7 @@ final class CaptureWriter: @unchecked Sendable {
                         guard !source.videoID.isEmpty, !source.audioID.isEmpty, source.format == .interlaced480,
                               session.profile == .sourceTimed(source.format),
                               !options.waitForPlayback, options.leadInMS == 0, !options.resumeOnPlayback,
-                              options.endCountdownSeconds == nil, options.smartEndSeconds == nil, options.ffv1Coder == .rice else {
+                              options.endPolicy == .alertOnly, options.ffv1Coder == .rice else {
                             throw ArchiveError("Check the selected source, format and manual recording settings.")
                         }
                     } else if session.profile.negotiated != nil {

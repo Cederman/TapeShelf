@@ -102,7 +102,7 @@ Before a long transfer, plug the Mac into power and check that the battery perce
 | **Start → On playback** | Choose **Arm Recording** to wait for two consecutive qualifying one-second intervals. The app looks for the VCR signal, stable PAL, motion, detail and audio together. **Start Now** overrides the wait. **Disarm** cancels. Some quiet or damaged scenes will be missed. Use manual start to keep them. |
 | **Include up to 3 seconds** | Only while armed. The buffer stays in memory until a start. It counts toward the time limit and can include the camera's lens view. Disarming discards it. |
 | **Resume after USB loss when moving video and sound return** | Off by default. Applies only to this recording. The input and controls must match and two playback intervals must qualify. **Wait for Me** returns to manual resume. The report lists the interruption. A manual pause stays paused through a disconnect. Reopening the app never resumes recording. |
-| **After a gap** | **Alert only** keeps recording and shows a Check badge in the Dock. Choose an automatic finish after 2, 5, 10 or 20 idle minutes if you accept the risk of missing later material. You can also change this in **End watch** after pressing Record. |
+| **After a gap** | **Alert only** keeps recording and shows a Check badge in the Dock. To stop automatically, choose what counts as a gap and a length of 2, 5, 10 or 20 minutes. You can also change this in **End watch** after pressing Record. |
 
 ## Blank sections and logs
 
@@ -110,7 +110,14 @@ Before a long transfer, plug the Mac into power and check that the battery perce
 
 **Alert only** is the default. Dismiss Gap silences that check until moving picture and sound resume. Ejection, a pause and a disconnected cable can look like blank tape. Later recordings can follow a long gap.
 
-**Automatic finish** requires moving video with sound, followed by uninterrupted idle video, valid data and stable low sound on both inputs. A new setting starts the idle timer from zero. The final 30 seconds give you a choice. **Keep Recording** (⇧⌘K) holds off the timer for the rest of that gap. **Finish Now** closes the Mac capture. If picture or sound returns the countdown resets. Short tests of 35, 50 and 80 seconds also require a very quiet input and no VCR flag, and give 15, 30 and 60 seconds respectively to cancel. A separate time limit or low disk space still ends a recording.
+**Automatic finish** waits for moving video with sound first. Both timers then require the adapter’s continuous blue pattern without PAL lock. A new picture, an unreliable reading or a break in delivery resets the timer. A black scene, a still shot or a blue picture with PAL lock won’t trigger a stop.
+
+- **Finish after … idle** also requires steady low sound on both channels. A brief audio peak can restart this timer even if video never returns. Compare **No video signal** with **No video and low sound** in End watch.
+- **No video for … · ignore sound** counts the gap even if sound continues. For example, choose **No video for 10 min · ignore sound** to finish after ten continuous minutes without video. You could lose audio or later scenes. This choice leaves both audio channels in the recording and doesn’t change Smart Trim.
+
+Changing the setting starts a fresh timer. **Timer remaining** shows how long until the Mac finishes. The final 30 seconds are included in the limit. **Keep Recording** (⇧⌘K) cancels the timer for this gap. It can start again after moving video with sound returns. A separate time limit or low disk space can still end the recording.
+
+**Short test** limits of 35, 50 and 80 seconds also require a very quiet input and no VCR flag. They give you 15, 30 and 60 seconds respectively to cancel.
 
 **Stop the player separately.** Tape Shelf cannot read the cassette position, see whether a second scene lies ahead or stop the motor.
 
@@ -128,7 +135,7 @@ Operating the player alone does not pause the Mac. It may keep saving a frozen s
 
 ## Quit safely
 
-During recording, **⌘Q** asks before stopping. Return or Escape dismisses the prompt and leaves your recording settings in effect. A manual pause stays paused. An armed or interrupted recording can still start or resume if you chose automatic playback detection. **Finish and Quit** saves and checks the recording, then saves the shelf before closing. **Disarm and Quit** discards the buffered lead-in. Stop the tape deck separately.
+During recording, **⌘Q** asks before stopping. Return or Escape dismisses the prompt. If the End watch countdown is visible, this also cancels it for the current gap. A manual pause stays paused. An armed or interrupted recording can still start or resume if you chose automatic playback detection. **Finish and Quit** saves and checks the recording, then saves the shelf before closing. **Disarm and Quit** discards the buffered lead-in. Stop the tape deck separately.
 
 Finish any open dialog first. If a save fails, Tape Shelf stays open so you can correct the problem and try again. Wait for checks, recovery, stills and exports to finish before quitting.
 
@@ -136,7 +143,7 @@ Finish any open dialog first. If a save fails, Tape Shelf stays open so you can 
 
 1. **On the Mac**, click **Stop…** (**Stop Recording…** during Replay) or press ⇧⌘Return. Choose **Finish Recording** to end it. The Mac keeps recording while you decide if it was already running. Timers, a chosen gap limit and low disk space can still end the recording. **On the Panasonic**, press the long **STOP** below PLAY. If the mechanism strains, stop the player immediately.
 
-   Escape dismisses the prompt. A manual pause stays in effect. After a USB interruption, **Cancel** leaves automatic resume on if you chose it. Select **Wait for Me** to resume manually. Disarming requires confirmation too.
+   **Keep Recording** or Escape dismisses the prompt and cancels any active End watch countdown for this gap. A manual pause stays in effect. After a USB interruption, **Cancel** leaves automatic resume on if you chose it. Select **Wait for Me** to resume manually. Disarming requires confirmation too.
 
 2. Keep the Mac awake and the disk connected through **Checking files**. The mint segments show how much has been checked. **Files verified** confirms the files passed their checks. Play the recording to judge the picture and sound. **Report** shows the checks, timing notes and bookmarks. **Show Files** reveals the whole recording folder. Keep its parts, indexes and report together.
 3. Click **Name…** once the checks finish or edit the tape later in **Archive** (⌘2). This updates its shelf label. Its master filenames, original recording timestamp and logs stay intact.

@@ -276,10 +276,10 @@ enum TapeActivityTests {
 
     private static func watchChecks() {
         var clock = 0, watch = EndWatch()
-        var limit: Int? = 120
+        var policy = EndWatch.Policy.idle(120)
         @discardableResult func read(_ m: CaptureReading,skip: Int = 0) -> EndWatch.Decision {
             clock += 1+skip
-            return watch.add(TapeSample(m,startMS:0,endMS:m.intervalMS),second:clock,receivedMS:clock*1000,limit:limit)
+            return watch.add(TapeSample(m,startMS:0,endMS:m.intervalMS),second:clock,receivedMS:clock*1000,policy:policy)
         }
         let idle = reading(idle:true), play = reading(idle:false)
         func scene() {
@@ -290,14 +290,14 @@ enum TapeActivityTests {
         for _ in 1...400 { precondition(read(idle) == .watch) }
         precondition(watch.checkInput && !watch.possibleEnd)
         scene()
-        limit = nil
+        policy = .alertOnly
         for n in 1...7200 {
             precondition(read(idle) == .watch)
             precondition(watch.possibleEnd == (n >= 45))
         }
         precondition(watch.timerMS == 0)
         for seconds in EndWatch.limits + EndWatch.shortLimits {
-            limit = seconds
+            policy = EndWatch.shortLimits.contains(seconds) ? .shortTest(seconds) : .idle(seconds)
             let grace = EndWatch.shortLimits.contains(seconds) ? seconds-20 : EndWatch.grace
             scene()
             for n in 1..<seconds {
@@ -305,7 +305,7 @@ enum TapeActivityTests {
             }
             precondition(read(idle) == .finish)
         }
-        limit = 120
+        policy = .idle(120)
         scene()
         for _ in 1...110 { read(idle) }
         watch.keep()
@@ -320,7 +320,7 @@ enum TapeActivityTests {
         for _ in 1...119 { read(idle) }
         precondition(read(play) == .watch && watch.timerMS == 0)
         for _ in 1...118 { read(idle) }
-        watch.restartTimer()
+        watch.select(.alertOnly)
         precondition(read(idle) == .watch && watch.timerMS == 1_000)
         precondition(read(idle,skip:1) == .watch && !watch.witnessed)
         for _ in 1...180 { precondition(read(idle) == .watch) }
@@ -342,12 +342,77 @@ enum TapeActivityTests {
             scene()
             for _ in 1...300 {
                 clock += 1
-                let event = watch.add(TapeSample(startMS:0,endMS:1_000,kind:kind),second:clock,receivedMS:clock*1000,limit:120)
+                let event = watch.add(TapeSample(startMS:0,endMS:1_000,kind:kind),second:clock,receivedMS:clock*1000,policy:.idle(120))
                 precondition(event == .watch)
             }
             precondition(watch.longPause == [.still,.dark,.camera].contains(kind))
         }
-        print("PASS end watch, 2 h alert-only hold, 7 opt-in limits, restart, pause, countdown return, drift, right-only audio and missing signals.")
+        print("PASS end watch, 2 h alert-only hold, idle and short limits, restart, pause, countdown return, drift, right-only audio and missing signals.")
+
+        // Same uninterrupted decoder blue, with a single audio peak.
+        // The picture clock must agree across modes. Only the opt-in rule
+        // can finish before another ten uninterrupted quiet minutes.
+        var spike = idle
+        spike.leftPeakDBFS = -14
+        let sample = TapeSample(spike,startMS:0,endMS:1000)
+        precondition(sample.kind == .sound && sample.videoLost && sample.material)
+        for rule in [EndWatch.Policy.idle(600),.videoLoss(600)] {
+            policy = rule
+            scene()
+            for n in 1...600 {
+                let decision = read(n == 208 ? spike : idle)
+                let expected: EndWatch.Decision = !rule.videoOnly || n < 570 ? .watch :
+                    n == 600 ? .finish : .countdown(600-n)
+                precondition(decision == expected)
+            }
+            precondition(watch.videoLossMS == 600_000 && watch.idleMS == 392_000)
+        }
+        for seconds in EndWatch.limits {
+            policy = .videoLoss(seconds)
+            watch.reset()
+            for _ in 1...seconds { precondition(read(sound) == .watch) }
+            precondition(watch.checkInput && watch.timerMS == 0)
+            scene()
+            for n in 1..<seconds {
+                precondition(read(n%2 == 0 ? idle : fluctuating) == (n < seconds-30 ? .watch : .countdown(seconds-n)))
+            }
+            precondition(read(sound) == .finish)
+        }
+        policy = .videoLoss(120)
+        for change: (inout CaptureReading) -> Void in [
+            { $0.stablePAL = 4 }, { $0.stablePAL = 1 }, { $0.idleFrames = 24 },
+            { $0.vcr = 2 }, { $0.lumaP99 = 60 }, { $0.failedReads = 1 },
+            { $0.pcmFrames = 0 }, { $0.incompleteFrames = 1 }, { $0.videoUSBErrors = 1 },
+            { $0.audioUSBErrors = 1 }, { $0.longestFrameMS = nil }, { $0.leftPeakDBFS = nil }
+        ] {
+            scene()
+            for _ in 1...119 { read(sound) }
+            var invalid = sound
+            change(&invalid)
+            precondition(read(invalid) == .watch && watch.timerMS == 0 && watch.videoLossMS == 0)
+        }
+        scene()
+        for _ in 1...119 { read(sound) }
+        watch.keep()
+        for _ in 1...130 { precondition(read(sound) == .watch && !watch.alert) }
+        scene()
+        for _ in 1...119 { read(idle) }
+        policy = .idle(120)
+        precondition(read(idle) == .watch && watch.timerMS == 1_000)
+        policy = .videoLoss(120)
+        precondition(read(sound) == .watch && watch.timerMS == 1_000)
+        precondition(read(sound,skip:1) == .watch && !watch.witnessed && watch.timerMS == 0)
+        precondition(EndWatch.Policy.videoLoss(35).limit == nil)
+        // A short polling interval must not count as a full second.
+        // Some players lower the VCR flag when the picture disappears.
+        scene()
+        var short = sound
+        short.intervalMS = 999
+        short.vcr = 0
+        for _ in 1...119 { read(short) }
+        precondition(read(short) == .countdown(1) && watch.timerMS == 119_880)
+        precondition(read(short) == .finish)
+        print("PASS video loss ignores sound only by request. Four limits, playback gate, new picture, signal faults, Keep Recording and timer changes checked.")
     }
 
     static func run() throws {
