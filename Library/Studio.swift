@@ -74,14 +74,14 @@ enum StudioPage: String, CaseIterable {
     var priorTape: UUID?
     // Installed by the single active host. Keep a weak view reference so
     // leaving full screen and recreating the host cannot retain the old one.
-    fileprivate var preparePage: ((StudioPage) -> Void)?
+    fileprivate weak var deck: StudioDeck.Holder?
     func prepareWhenIdle(_ destination: StudioPage) {
         guard page == .live, destination != .live, !fullScreen, !screen.hasCapture,
               !screen.archiveWindow, !library.fileBusy, !library.inReview,
               !screen.listening, !screen.airPreparing, !screen.airExternal,
               !screen.routing, !screen.switching, screen.scan == nil,
               screen.presentation.waiting else { return }
-        preparePage?(destination)
+        deck?.prepare(destination)
     }
     let library: ShelfModel
     var screen: Screen { library.screen }
@@ -113,6 +113,7 @@ enum StudioPage: String, CaseIterable {
         guard !screen.archiveWindow, screen.stopRequest == nil else { return false }
         if page == .live && screen.air.phase == .choose { screen.air.stop() }
         let leavingArchive = page == .archive
+        if leavingArchive && library.inReview { deck?.releaseFocus() }
         page = destination
         if leavingArchive {
             library.leaveArchive()
@@ -212,6 +213,13 @@ private struct StudioDeck: NSViewRepresentable {
         var hosts = [StudioPage:NSHostingView<StudioPageRoot>]()
         var current: StudioPage?
         var savedChapter: TapeGuide.Page?
+        // Release SwiftUI button focus before removing the review host.
+        // Leave text editors and the navigation bar in control of their own focus.
+        func releaseFocus() {
+            guard let current, let host = hosts[current], let window,
+                  window.firstResponder === host else { return }
+            window.makeFirstResponder(nil)
+        }
         func prepare(_ destination: StudioPage) {
             guard destination != .live, current == .live, hosts[destination] == nil,
                   let active = hosts[.live]?.rootView, !bounds.isEmpty else { return }
@@ -242,7 +250,7 @@ private struct StudioDeck: NSViewRepresentable {
     func makeNSView(context: Context) -> Holder {
         let view = Holder()
         view.setAccessibilityElement(false)
-        state.preparePage = { [weak view] in view?.prepare($0) }
+        state.deck = view
         return view
     }
     func updateNSView(_ view: Holder, context: Context) {
