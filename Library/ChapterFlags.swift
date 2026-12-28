@@ -114,7 +114,12 @@ struct ChapterFlags: View {
     }
 
     private func button(_ flag: ChapterFlag) -> some View {
-        Button { choose(flag) } label: {
+        Button {
+            choose(flag)
+            // An accessibility press can leave keyboard focus in the sidebar.
+            // Keep Space on playback after jumping to a confirmed start.
+            if flag.confirmed { focused = flag.id }
+        } label: {
             Image(systemName:flag.icon).font(.system(size:13,weight:.semibold))
                 .foregroundStyle(Enamel.mint)
                 .frame(width:24,height:24).contentShape(Rectangle())
