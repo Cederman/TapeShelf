@@ -19,7 +19,7 @@ During capture, leave **Alert only** selected for an unfamiliar tape. More scene
 
 Click the timeline to seek. **Z** changes the scale. **⌥⌘←** and **⌥⌘→** visit the previous and next item in the selected tool. Use **←** and **→** to step one frame. The back and forward five-second buttons move the playhead independently of the selected item.
 
-Stars mark moments. Hover over a flag or use the keyboard to focus it. You can read its time and action without moving the playhead. Click a solid flag or press **Return** to jump to that chapter. A hollow flag opens a possible start for review. A number on a group of flags opens a list of the starts. Choose **Sampled pictures** for the timeline key.
+Stars mark moments. Hover over a flag or use the keyboard to focus it. You can read its time and action without moving the playhead. Click a solid flag or press **Return** to jump to that chapter. Press **Space** to play from there. A hollow flag opens a possible start for review. A number on a group of flags opens a list of the starts. Choose **Sampled pictures** for the timeline key.
 
 ## Review a cut
 
@@ -44,7 +44,9 @@ Open **Chapters** (⌥⌘3). Choose **Find Scenes** or **Scan Again** to check t
 
 ### Check a transition
 
-**Preview** plays up to 2.4 seconds on each side of the start, then returns to the time on the card. To go straight to the saved start, click its solid flag.
+**Preview transition** plays up to 2.4 seconds on either side of the chapter start, then returns to the time on the card. **Preview opening** plays the first few seconds of Chapter 1.
+
+Choose **Play chapter** on the cover to watch from the start and keep playing into the next chapter. You can also click a solid flag and press **Space**.
 
 | What you see | What to do |
 | --- | --- |

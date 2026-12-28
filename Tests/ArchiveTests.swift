@@ -68,6 +68,39 @@ import SwiftUI
 
     }
 
+    private static func scanCovers(_ model: ShelfModel, _ clip: TakeLink) throws {
+        let desk = model.reviewDraft.desk
+        let film = desk.film
+        desk.film = []
+        desk.findingScenes = true
+        defer { desk.findingScenes = false; desk.film = film }
+        let cards = ChapterReview(desk:desk,model:model,player:model.player,clip:clip,compact:false,narrow:false)
+            .tapeAppearance(ReadingStyle(large:false,strong:false))
+            .frame(width:640,height:300,alignment:.top)
+        let host = NSHostingView(rootView:cards)
+        let frame = NSRect(x:0,y:0,width:640,height:300)
+        let window = NSWindow(contentRect:frame,styleMask:.borderless,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x:-30000,y:-30000))
+        window.orderBack(nil)
+        // The generated take is grey. Sample away from the loading text and controls.
+        PreviewTests.wait {
+            host.layoutSubtreeIfNeeded()
+            guard let image = host.bitmapImageRepForCachingDisplay(in:frame) else { return false }
+            host.cacheDisplay(in:frame,to:image)
+            let scale = image.pixelsWide / 640
+            return [120,445].allSatisfy { x in
+                (image.colorAt(x:x*scale,y:42*scale)?.usingColorSpace(.sRGB)?.redComponent ?? 0) > 0.3
+            }
+        }
+        if let image = host.bitmapImageRepForCachingDisplay(in:frame) {
+            host.cacheDisplay(in:frame,to:image)
+            try ScreenProof.check(image,named:"archive-scan-covers")
+        }
+    }
+
     // Two copies have the same ID and master hashes. A draft belongs
     // to the document we edited and must never leak to its sibling.
     static func resumeCopy(_ take: TakeLink, root: URL) throws {
@@ -252,6 +285,17 @@ import SwiftUI
         try render(model,"watch-minimum",706,522)
         try render(model,"watch-large",706,522,enhanced:true)
         PreviewTests.wait { !model.player.pendingSeek }
+        let row = ChapterChoice(approval:ApprovedChapter(atMS:480,title:"Start"))
+        for action in [ReviewDesk.ChapterAction.seek, .play] {
+            model.player.seek(0)
+            model.reviewDraft.desk.select(row,in:model,action:action)
+            precondition(model.player.point == 480 && model.reviewDraft.desk.focus == nil)
+            precondition(model.player.running == (action == .play))
+            if action == .seek { model.player.toggle() }
+            precondition(model.player.running && !model.player.auditioning)
+            PreviewTests.wait { model.player.point > 620 }
+            model.player.pause()
+        }
         model.player.previewChapter(atMS:480)
         PreviewTests.wait { !model.player.auditioning && !model.player.pendingSeek }
         precondition(model.player.point == 480 && model.player.master?.current?.stamp == 480)
@@ -328,6 +372,7 @@ import SwiftUI
         desk.zoomed = true
         desk.page = .chapters
         try render(model,"watch-chapters",980,725,enhanced:true)
+        try scanCovers(model,selected)
         model.makeMovie([request],options:ReviewOptions(destination:root))
         PreviewTests.wait { !model.busy }
         guard let derivative = model.latest, derivative != viewing else {

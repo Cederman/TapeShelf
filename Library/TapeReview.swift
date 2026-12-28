@@ -273,7 +273,7 @@ struct TapeReview: View {
                 guard !draft.changing, desk.saveName(model) else { return }
                 desk.page = .chapters
                 switch flag {
-                case .start(let row): desk.select(row,in:model,editTitle:false)
+                case .start(let row): desk.select(row,in:model,action:.seek)
                 case .possible(let item): desk.check(item,in:model)
                 }
             }

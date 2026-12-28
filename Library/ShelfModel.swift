@@ -649,7 +649,7 @@ import Combine
             reviewDraft.selectedNote = id
         case .chapter(let row):
             reviewDraft.desk.page = .chapters
-            reviewDraft.desk.select(row,in:self,editTitle:false)
+            reviewDraft.desk.select(row,in:self,action:.seek)
         }
     }
 

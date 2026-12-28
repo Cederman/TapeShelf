@@ -111,7 +111,6 @@ struct ChapterFlags: View {
             }
         }
         .frame(width:scale.width,height:24,alignment:.topLeading)
-        .focusedValue(\.chapterTools,true)
     }
 
     private func button(_ flag: ChapterFlag) -> some View {
@@ -122,6 +121,7 @@ struct ChapterFlags: View {
         }
         .buttonStyle(.plain)
         .focusable(true).focused($focused,equals:flag.id).tapeFocus(focused == flag.id,radius:5)
+        .focusedValue(\.chapterTools,!flag.confirmed)
         .onKeyPress(.return) { choose(flag); return .handled }
         .accessibilityLabel(flag.spoken)
         .accessibilityHint(flag.action)
@@ -145,5 +145,6 @@ struct ChapterFlags: View {
             .contentShape(Rectangle())
         }
         .focused($focused,equals:group.id)
+        .focusedValue(\.chapterTools,true)
     }
 }

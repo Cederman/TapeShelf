@@ -236,14 +236,20 @@ struct SavedReviewEdit: Identifiable, Equatable {
         }
     }
 
-    func select(_ row: ChapterChoice, in model: ShelfModel, editTitle: Bool = true) {
+    enum ChapterAction { case editTitle, seek, play }
+
+    func select(_ row: ChapterChoice, in model: ShelfModel, action: ChapterAction = .editTitle) {
         guard saveName(model) else { return }
+        if action != .editTitle, let field = titleField, field.currentEditor() != nil {
+            field.window?.makeFirstResponder(nil)
+        }
         model.player.pause()
         checkingStart = nil
         model.player.seek(row.atMS)
         centerMS = row.atMS
-        if editTitle { focusChapter(row.id) }
+        if action == .editTitle { focusChapter(row.id) }
         else { chapterID = row.id; focus = nil; flagRequest = UUID() }
+        if action == .play { model.player.play() }
     }
 
     func check(_ item: TapeEdits.Possible, in model: ShelfModel) {
