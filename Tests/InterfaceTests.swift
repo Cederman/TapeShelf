@@ -756,7 +756,7 @@ import SwiftUI
             }
         }
         try render(TapeGuide(page:.protect),as:"write-protect",width:540,height:700)
-        try render(TapeGuide(page:.save),as:"guide-record",width:760,height:1180)
+        try render(TapeGuide(page:.save),as:"guide-record-full",width:760,height:1180)
         try render(TapeGuide(page:.save),as:"guide-record-large",width:760,height:1320,enhanced:true)
         print("PASS guide chapters and both device instructions at minimum and regular sizes.")
         let screen = fixture()
