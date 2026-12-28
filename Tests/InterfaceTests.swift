@@ -685,6 +685,8 @@ import SwiftUI
             timed.events[0].reason = "Gap in capture session timestamps"
             model.entries[clip.id]?.session = timed
             precondition(!model.canEditRange && model.ready?.session?.media.playbackLimit != nil)
+            precondition(model.chapterPoint(1_752,in:clip) == 1_752)
+            precondition(model.chapterPoint(clip.duration,in:clip) == clip.duration-1)
             let stream = ArchiveStream(origin:.archive(root,timed),ranges:[0..<clip.duration],start:0,audio:.stereo,wide:false)
             precondition(stream.resource("index.m3u8") == nil && stream.problem == timed.media.playbackLimit)
             try render(ArchiveView(model:model),as:"source-review",width:1060,height:784)
