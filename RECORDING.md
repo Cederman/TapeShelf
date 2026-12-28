@@ -145,9 +145,12 @@ Finish any open dialog first. If a save fails, Tape Shelf stays open so you can 
 
    **Keep Recording** or Escape dismisses the prompt and cancels any active End watch countdown for this gap. A manual pause stays in effect. After a USB interruption, **Cancel** leaves automatic resume on if you chose it. Select **Wait for Me** to resume manually. Disarming requires confirmation too.
 
-2. Keep the Mac awake and the disk connected through **Checking files**. The mint segments show how much has been checked. **Files verified** confirms the files passed their checks. Play the recording to judge the picture and sound. **Report** shows the checks, timing notes and bookmarks. **Show Files** reveals the whole recording folder. Keep its parts, indexes and report together.
-3. Click **Name…** once the checks finish or edit the tape later in **Archive** (⌘2). This updates its shelf label. Its master filenames, original recording timestamp and logs stay intact.
-4. Choose **Review in Archive** to open this recording, then press **Space** to play. For a **Recovered copy**, check the ending and any gaps. Keep the original folder. For a separate movie, see [Export a movie](ARCHIVE.md#export-a-movie).
+2. Keep the Mac awake and the recording drive connected through **Checking files**. Once all parts pass, **Recording finished** shows the title, finish time, duration, size and number of verified parts. Check any input warnings. A file can pass verification even if the adapter sent an incomplete picture.
+3. Choose **Review in Archive** to open this take and press **Space** to play it. If you want to name it or read the report first, choose **Back to Viewfinder**. Just after a transfer, **Name…**, **Report** and **Show Files** are available under the live picture. You can also edit the label later in **Archive** (⌘2).
+
+You can unplug the capture adapter once the recording finishes. Leave the recording drive connected. The summary stays in Viewfinder (⌘1) until you review the take, dismiss the summary or start another recording. During Replay it waits until you return to live view. After a restart, Tape Shelf looks for the same recording when it checks Archive. If the drive was offline, [reconnect it and refresh Archive](ARCHIVE.md#find-a-tape).
+
+Keep the parts, indexes and report together. For a **Recovered copy**, check the ending and any gaps. Keep the original folder. For a separate movie, see [Export a movie](ARCHIVE.md#export-a-movie).
 
 Every attempt gets a separate folder. Inside `Capture/`, Tape Shelf normally closes a part about every 15 seconds. It can check each part while the next one records. After an interruption, recovery can use the completed parts and check what survived in the last one. Keep the numbered FFV1/PCM files with their indexes.
 

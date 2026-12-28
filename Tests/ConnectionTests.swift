@@ -695,7 +695,101 @@ import SwiftUI
         print("PASS review after checks, recovered source preserved in report and first signal warning at 30 s.")
     }
 
+    private static func checkFinishedView() throws {
+        let s = Screen()
+        s.showGuide = {}
+        var opened: URL?
+        s.showShelf = { opened = $0 }
+        let folder = URL(fileURLWithPath:"/Volumes/Tapes/Weekend/Capture",isDirectory:true)
+        var item = ArchiveSession(profile:s.profile)
+        item.title = "Weekend on the lake"
+        item.closed = Date(timeIntervalSince1970:1_730_551_200)
+        item.incomingMS = 90_000
+        item.finishReason = CaptureProgress.manualReason
+        for n in 0..<6 {
+            var part = SegmentInfo(id:n+1,startMS:n*15_000,endMS:(n+1)*15_000)
+            part.verified = true
+            item.segments.append(part)
+        }
+        var p = CaptureProgress(phase:.verified,folder:folder,receivedMS:90_000,verifiedMS:90_000,
+                                checked:6,checkedBytes:638_000_000)
+        func finish() {
+            p.completedSession = item
+            s.capture = p
+            s.archive = item
+            s.showRecordingSummary(p)
+        }
+        showVideo(s)
+        finish()
+        let checking = CaptureSpeech(phase:.finishing)
+        precondition(CaptureSpeech.current(s).change(from:checking)?.contains("Recording finished") == true)
+        try InterfaceTests.render(MonitorView(screen:s),as:"finished-manual",width:880,height:670)
+        item.segments[2].damaged = 3
+        p.phase = .review
+        finish()
+        let speech = CaptureSpeech.current(s)
+        precondition(speech.change(from:checking)?.contains("warning") == true)
+        s.handleDisconnect(2)
+        precondition(CaptureSpeech.current(s).change(from:speech) == nil)
+        try InterfaceTests.render(MonitorView(screen:s),as:"finished-disconnected",width:880,height:670)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let shelf = ShelfModel(screen:s,store:CatalogStore(directory:root),movies:root)
+        let studio = StudioState(library:shelf)
+        precondition(studio.select(.guide))
+        try InterfaceTests.render(TapeStudio(state:studio),as:"finished-guide",width:706,height:580,enhanced:true)
+        try InterfaceTests.render(TapeStudio(state:studio),as:"finished-sidebar",width:1140,height:805)
+        precondition(studio.select(.live))
+        shelf.live = { [weak studio] in precondition(studio?.select(.live) == true) }
+        precondition(studio.select(.archive))
+        s.destination = FileManager.default.temporaryDirectory
+        shelf.capture(again:false)
+        precondition(studio.page == .live && s.archiveWindow && s.visibleSummary == nil)
+        s.cancelSetup()
+        precondition(s.visibleSummary?.id == item.id)
+        s.stopSheetVisible = true
+        precondition(s.visibleSummary == nil)
+        s.stopSheetVisible = false
+        precondition(s.visibleSummary?.id == item.id)
+        item.finishReason = CaptureProgress.videoLossReason
+        item.title = "The summer we rented a boat and spent a week in the islands"
+        p.stopReason = item.finishReason
+        s.automaticFinish = true
+        finish()
+        try InterfaceTests.render(MonitorView(screen:s),as:"finished-small",width:540,height:460,enhanced:true)
+        s.fullScreen = true
+        try InterfaceTests.render(MonitorView(screen:s),as:"finished-full",width:1160,height:740)
+        precondition(s.visibleSummary?.id == item.id && s.visibleSummary?.parts == 6)
+        precondition(s.visibleSummary?.warning?.contains("3 incomplete pictures") == true)
+        precondition(s.visibleSummary?.reason.contains("Video loss") == true)
+        s.reviewSummary(UUID())
+        precondition(opened == nil)
+        s.reviewSummary(item.id)
+        precondition(opened == folder)
+        s.dismissSummary(UUID())
+        precondition(s.visibleSummary != nil && s.automaticFinish)
+        s.watchingReplay = true
+        precondition(s.visibleSummary == nil)
+        s.watchingReplay = false
+        s.dismissSummary(item.id)
+        precondition(s.visibleSummary == nil && !s.automaticFinish && s.capture?.done == true)
+        for phase in [CaptureProgress.Phase.finishing,.failed,.disarmed,.paused,.interrupted,.writing] {
+            p.phase = phase
+            finish()
+            precondition(s.recordingSummary == nil)
+        }
+        p.phase = .review
+        item.segments[2].verified = false
+        finish()
+        precondition(s.recordingSummary == nil)
+        item.segments[2].verified = true
+        item.failure = "Could not save the project."
+        finish()
+        precondition(s.recordingSummary == nil)
+        print("PASS recording summary after USB loss, spoken warnings, Plan and Stop sheets, Replay, stale actions and incomplete files.")
+    }
+
     static func recordingStates() throws {
+        try checkFinishedView()
         checkSelectionLocks()
         let s = Screen()
         s.capacity = 108_000_000_000

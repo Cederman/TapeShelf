@@ -279,6 +279,7 @@ extension Screen {
         }) == true else { return }
         if watchingReplay { replay.leave(stopTV:true) }
         beforeRecording?()
+        recordingSummary = nil
         stopRequest = nil
         quitAfterCapture = false
         acknowledgeFinish()
@@ -345,6 +346,7 @@ extension Screen {
             }
             if let folder = value.folder {
                 archive = value.completedSession
+                showRecordingSummary(value)
                 if value.warning == nil { notice = archive?.evidence?.warning }
                 shelfUpdate?(folder,nil)
             }
@@ -418,8 +420,7 @@ extension Screen {
             resetEndWatch()
             automaticFinish = true
             attention(true)
-            current.finish(note:choice.endPolicy.videoOnly ? CaptureProgress.videoLossReason :
-                "Ended after sustained idle video and low sound. Check for later scenes and stop the player.")
+            current.finish(note:choice.endPolicy.videoOnly ? CaptureProgress.videoLossReason : CaptureProgress.idleReason)
         }
     }
     func cancelCountdown() {
@@ -494,6 +495,7 @@ extension Screen {
         do {
             let folder = RecordingFolder.capture(in:selection)
             var item = try ArchiveSession.read(folder)
+            recordingSummary = nil
             if watchingReplay { replay.leave(stopTV:true) }
             // Reuse renamed files already matched by digest in Archive.
             // Avoid hashing an entire recording on the main thread.
@@ -534,6 +536,7 @@ extension Screen {
         acknowledgeFinish()
         guard !hasCapture, backgroundWork == nil else { return }
         if watchingReplay { replay.leave(stopTV:true) }
+        recordingSummary = nil
         capture = nil
         notice = nil
         captureTitle = ""

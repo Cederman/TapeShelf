@@ -66,6 +66,8 @@ struct CaptureSpeech: Equatable {
     var stoppedForSpace = false
     var stoppedForTime = false
     var stoppedForVideoLoss = false
+    var finishedRecording = false
+    var reviewInput = false
 
     @MainActor static func current(_ screen: Screen) -> Self {
         let p = screen.capture
@@ -81,13 +83,18 @@ struct CaptureSpeech: Equatable {
                     export:screen.exportJob == nil ? screen.exportResult : .working,
                     connectedModel:screen.hardware?.name,
                     stoppedForSpace:p?.stoppedForSpace == true,stoppedForTime:p?.stoppedForTime == true,
-                    stoppedForVideoLoss:p?.stoppedForVideoLoss == true)
+                    stoppedForVideoLoss:p?.stoppedForVideoLoss == true,
+                    finishedRecording:screen.visibleSummary != nil,reviewInput:screen.visibleSummary?.warning != nil)
     }
 
     func change(from prior: Self) -> String? {
         if stoppedForSpace && !prior.stoppedForSpace { return "Recording stopped to save disk space. Stop the player while the Mac checks the files." }
         if stoppedForTime && !prior.stoppedForTime { return "Time limit reached. Stop the player while the Mac checks the files." }
         if stoppedForVideoLoss && !prior.stoppedForVideoLoss { return "Recording stopped after video loss. Stop the player separately." }
+        if finishedRecording && !prior.finishedRecording {
+            return reviewInput ? "Recording finished with a warning. Stop the player separately and review the recording in Archive." :
+                "Recording finished. Stop the player separately. Choose Review in Archive to watch."
+        }
         if prior.phase != phase {
             switch phase {
             case .armed: return "Armed. Waiting for tape playback with sound."
@@ -106,6 +113,7 @@ struct CaptureSpeech: Equatable {
         if let storageHold, prior.storageHold == nil { return storageHold }
         if let resumeMismatch, resumeMismatch != prior.resumeMismatch { return resumeMismatch.detail }
         if let export, export != prior.export { return export.rawValue }
+        if finishedRecording { return nil }
         if offline && !prior.offline && phase != .interrupted {
             if phase == .finishing { return "Still checking files. Keep the recording drive connected." }
             if phase == .paused { return "Recording paused. Stop the player and reconnect the adapter." }
@@ -157,7 +165,7 @@ struct CaptureAnnouncements: View {
     }
     private func announce(_ previous: CaptureSpeech,_ current: CaptureSpeech) {
         if current.offline || current.awaitingVideo { waitingForLock = true }
-        let arrived = current.locked && !previous.locked && waitingForLock && current.phase != .interrupted
+        let arrived = current.locked && !previous.locked && waitingForLock && current.phase != .interrupted && !current.finishedRecording
         if current.locked { waitingForLock = false }
         guard voiceOver, NSApp.isActive,
               let message = current.change(from:previous) ?? (arrived ? "PAL video connected." : nil) else { return }

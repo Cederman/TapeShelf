@@ -24,7 +24,7 @@ enum PreviewTests {
         precondition(condition(),"Timeout waiting for the test recorder.")
     }
 
-    static func recordingChecks(_ screen: Screen) throws {
+    static func recordingChecks(_ screen: Screen, preferences: UserDefaults) throws {
         var retry = ReconnectPolicy()
         let first = retry.start()
         precondition(retry.start() != first)
@@ -140,6 +140,73 @@ enum PreviewTests {
         let folder = screen.capture!.folder!
         let saved = try ArchiveSession.read(folder)
         precondition(saved.finished && saved.profile == screen.profile && saved.moments.count == 1)
+        precondition(screen.visibleSummary?.id == saved.id && screen.pendingRecordingID == saved.id)
+        precondition(screen.visibleSummary?.duration == saved.lengthMS && screen.visibleSummary?.bytes == screen.capture?.checkedBytes)
+        do {
+            let offline = Screen(monitorDefaults:preferences)
+            let store = CatalogStore(directory:root.appendingPathComponent("OfflineIndex"))
+            let shelf = ShelfModel(screen:offline,store:store,movies:root.appendingPathComponent("Offline"))
+            shelf.boot()
+            wait { !shelf.busy }
+            precondition(offline.visibleSummary == nil && offline.pendingRecordingID == saved.id)
+            shelf.refresh(specific:[folder])
+            wait { !shelf.busy }
+            precondition(offline.visibleSummary?.id == saved.id && shelf.player.link == nil)
+        }
+        do {
+            // A new Viewfinder with no input should recover the result without
+            // starting a writer, reading a picture or playing audio.
+            let restored = Screen(monitorDefaults:preferences)
+            let store = CatalogStore(directory:root.appendingPathComponent("ResultIndex"))
+            let shelf = ShelfModel(screen:restored,store:store,movies:root)
+            restored.handleDisconnect(1)
+            shelf.boot()
+            wait { !shelf.busy }
+            precondition(restored.capture == nil && restored.visibleSummary?.id == saved.id)
+            precondition(restored.visibleSummary?.bytes != nil && shelf.player.link == nil)
+            restored.beginSession(rechecking:true)
+            restored.handleDisconnect(2)
+            precondition(restored.visibleSummary?.id == saved.id && restored.activeWriter == nil)
+            let studio = StudioState(library:shelf)
+            let card = shelf.index.tapes.first!
+            let prior = card.takes.first!
+            shelf.select(card,show:false)
+            shelf.index.review = ReviewLocation(clip:prior.id,key:prior.key!,path:prior.document?.path ?? prior.path,
+                time:400,page:ReviewPage.notes.rawValue,zoomed:false,center:0,chapter:nil,gap:nil,
+                note:nil,notesExpanded:false,included:[],trimDraft:nil,muted:true,stereo:false)
+            restored.showShelf = { folder in
+                precondition(studio.select(.archive,resumeReview:folder == nil))
+                if let folder { shelf.receive(folder,open:true) }
+            }
+            // Even the same name and folder are insufficient if the ID changed.
+            let expected = restored.recordingSummary
+            var other = saved
+            other.id = UUID()
+            restored.recordingSummary = RecordingSummary(other,folder:folder,bytes:nil)
+            restored.reviewSummary(other.id)
+            wait { !shelf.busy }
+            precondition(!shelf.inReview && shelf.player.link == nil && restored.pendingRecordingID == other.id)
+            precondition(shelf.notice?.contains("missing") == true && shelf.archiveSaved)
+            precondition(studio.select(.live))
+            shelf.refresh()
+            restored.reviewSummary(other.id)
+            restored.dismissSummary(other.id)
+            wait { !shelf.busy }
+            precondition(!shelf.inReview && shelf.player.link == nil && shelf.notice?.contains("missing") == true)
+            precondition(studio.select(.live))
+            restored.recordingSummary = expected
+            shelf.search = "No matching title"
+            restored.reviewSummary(saved.id)
+            wait { !shelf.busy }
+            precondition(shelf.inReview && shelf.player.link == saved.id && !shelf.player.running && shelf.search.isEmpty)
+            precondition(restored.visibleSummary == nil && restored.pendingRecordingID == nil)
+            restored.showShelf = nil
+            shelf.back()
+            restored.showRecordingSummary(screen.capture!)
+            restored.dismissSummary(saved.id)
+            precondition(Screen(monitorDefaults:preferences).pendingRecordingID == nil)
+            print("PASS restored the finished take after a fresh launch and USB loss. Review opened it paused and cleared the reminder.")
+        }
         func logRows(_ dir: URL) throws -> [CaptureLogEntry] {
             try Data(contentsOf:dir.appendingPathComponent(CaptureLogInfo.filename)).split(separator:10)
                 .map { try JSONDecoder().decode(CaptureLogEntry.self,from:$0) }
@@ -152,6 +219,7 @@ enum PreviewTests {
         screen.returnToPreview()
         screen.openCapture(folder)
         precondition(screen.archive?.id == saved.id && screen.capture?.phase == .review && !screen.hasCapture)
+        precondition(screen.visibleSummary == nil && screen.pendingRecordingID == nil)
         try render(MonitorView(screen:screen,expanded:false).frame(width:540,height:460),as:"review")
         try render(ReviewSetup(screen:screen,folder:folder,item:saved),as:"export")
         try ArchiveTests.exercise(screen,saved,folder,root)
@@ -262,6 +330,7 @@ enum PreviewTests {
         precondition(screen.automaticFinish && screen.archive?.finished == true &&
                      screen.archive?.finishReason?.contains("video loss") == true)
         precondition(screen.capture?.stoppedForVideoLoss == true && screen.finishReminder.contains("Video loss"))
+        precondition(screen.visibleSummary?.reason.contains("Video loss") == true)
         precondition(CaptureSpeech.current(screen).change(from:CaptureSpeech(phase:.writing))?.contains("video loss") == true)
         let videoRows = try logRows(screen.capture!.folder!)
         let controls = videoRows.filter { $0.kind == "control" }.compactMap(\.reason)
@@ -466,6 +535,7 @@ enum PreviewTests {
         precondition(screen.stopRequest != nil)
         wait { screen.capture?.done == true }
         precondition(screen.archive?.finished == true && screen.capture?.stoppedForTime == true)
+        precondition(screen.visibleSummary?.reason == "Time limit reached.")
         precondition(screen.stopRequest == nil && screen.automaticFinish && screen.finishReminder.contains("Time limit"))
         precondition(screen.capture?.folder?.deletingLastPathComponent().deletingLastPathComponent().path == other.path)
         precondition(screen.destination == other && screen.storageReserveGB == 5)
@@ -881,7 +951,10 @@ enum PreviewTests {
             try render(TapeGuide(page:page).frame(width:530,height:624),as:"guide-"+page.rawValue)
         }
         inputChecks()
-        let screen = Screen()
+        let suite = "TapeShelf.RecordingSummary." + UUID().uuidString
+        let preferences = UserDefaults(suiteName:suite)!
+        defer { preferences.removePersistentDomain(forName:suite) }
+        let screen = Screen(monitorDefaults:preferences)
         let history = DeliveryHistory((1...60).map { t in
             var pic = PictureEvidence(), check = IntervalCheck()
             for _ in 0..<25 { pic.add(minY:35,maxY:185,chroma:84) }
@@ -954,7 +1027,7 @@ enum PreviewTests {
         precondition(screen.recent.count == 60 && screen.recent.first?.elapsed == 3641)
         try logChecks()
         try joinChecks()
-        try recordingChecks(screen)
+        try recordingChecks(screen,preferences:preferences)
         let frame = [UInt8](repeating:128,count:PALTransport.videoSize)
         frame.withUnsafeBufferPointer { screen.submit($0.baseAddress!,width:720,height:576) }
         wait { screen.picture != nil }
