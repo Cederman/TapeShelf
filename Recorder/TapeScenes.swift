@@ -37,8 +37,8 @@ struct ChapterEvidence: Codable, Equatable, Sendable {
     }
 }
 
-// Capture can spare one picture a second. A scan of the finished recording
-// checks both fields of each frame. Neither pass makes a trim decision.
+// The PAL fallback samples one picture a second. The background scan and
+// Find Scenes check both fields of every frame. Neither selects any cuts.
 enum TapeScenes {
     static let samplesPerSide = 10
     private static let spacingMS = 20_000
@@ -137,7 +137,7 @@ enum TapeScenes {
             }
         }
 
-        func results(activity: TapeActivity?, limit: Int = .max) -> [TapeChapter] {
+        func results(activity: TapeActivity?) -> [TapeChapter] {
             var found = [TapeChapter]()
             let measured = activity.map { returns($0.samples,clock:clock) } ?? []
             var index = 0
@@ -168,27 +168,36 @@ enum TapeScenes {
                 if let activity, span.upperBound >= activity.durationMS { continue }
                 found.append(chapter)
             }
-            return strongest(found,limit:limit)
+            return strongest(found)
         }
     }
 
-    private static func strongest(_ found: [TapeChapter], limit: Int) -> [TapeChapter] {
+    private static func preferred(_ a: TapeChapter, _ b: TapeChapter) -> Bool {
+        if a.possible != b.possible { return !a.possible }
+        if a.kind != b.kind { return a.kind == .resume }
+        if a.strength != b.strength { return a.strength > b.strength }
+        return a.atMS < b.atMS
+    }
+
+    // Leave room for the opening in a reviewed MP4. Preserve the exact
+    // starts from either detector, including closely spaced Vision results.
+    static func recordingStarts(_ found: [TapeChapter]) -> [TapeChapter] {
+        let limit = ApprovedChapter.maximumCount-1
+        guard found.count > limit else { return found }
+        return found.sorted(by:preferred).prefix(limit).sorted { $0.atMS < $1.atMS }
+    }
+
+    private static func strongest(_ found: [TapeChapter]) -> [TapeChapter] {
         // Give returns priority over nearby changes and retain the strongest
         // change in a burst of edits. Adjacent buckets suffice at any length.
         var kept = [Int: TapeChapter]()
-        for candidate in found.sorted(by: {
-            if $0.possible != $1.possible { return !$0.possible }
-            if $0.kind != $1.kind { return $0.kind == .resume }
-            if $0.strength != $1.strength { return $0.strength > $1.strength }
-            return $0.atMS < $1.atMS
-        }) {
+        for candidate in found.sorted(by:preferred) {
             let bin = candidate.atMS / spacingMS
             let nearby = (bin-1...bin+1).contains { i in
                 guard let other = kept[i] else { return false }
                 return abs(candidate.atMS-other.atMS) < spacingMS
             }
             if !nearby { kept[bin] = candidate }
-            if kept.count >= limit { break }
         }
         return kept.values.sorted { $0.atMS < $1.atMS }
     }

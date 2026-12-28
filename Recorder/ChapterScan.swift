@@ -3,9 +3,9 @@ import Accelerate
 import Foundation
 import Vision
 
-// Finished recordings only. Keep the two fields separate until we know
-// whether the frame straddles a break. Retain one description per second,
-// never the decoded tape. Nothing in this pass reads or edits Smart Trim.
+// Capture and Find Scenes feed verified parts in order. Keep the fields
+// separate to catch frames that straddle a break. Only a description of
+// each sampled second survives the analysis.
 final class ChapterScan {
     private let media: RecordingFormat
     private var pending: (tile:TapeThumbnail,complete:Bool)?
@@ -19,20 +19,40 @@ final class ChapterScan {
     private var sampler = TapeScenes.Sampler<TapeThumbnail>()
     private var context = [Observation]()
 
-    private let sound: [(ms:Int,db:Double)]
+    private var sound = [(ms:Int,db:Double)]()
+    private var joins = [Int]()
+    private var section: Int { joins.count }
+    private(set) var featurePrints = 0
+    var sampleCount: Int { context.count }
 
-    init(media: RecordingFormat, readings: [TapeSample] = []) {
+    init(media: RecordingFormat) {
         self.media = media
-        sound = readings.compactMap { sample in
-            guard sample.kind != .unknown, let db = sample.rmsDB, db.isFinite else { return nil }
-            return (sample.startMS,db)
-        }
+    }
+
+    private func flush() {
+        if let prior = pending { process(prior.tile,complete:prior.complete); pending = nil }
+        if let last = sampler.finish() { takeSample(last) }
+    }
+
+    // Ordinary file boundaries are continuous. Never compare the end of
+    // one take with the first picture after a pause or a disconnected input.
+    func breakContinuity(at ms: Int) {
+        flush()
+        joins.append(time(ms))
+        lastField = nil
+        lastGood = nil
+        interruption = nil
+        candidate = nil
+        run = 0
     }
 
     // A lasting shift in level can support a change of setting. A pop, a
     // quiet gap or an absent log cannot establish a chapter on its own.
     private func soundChanged(_ edge: Edge) -> Bool {
         func median(from t: Int, for seconds: Int) -> Double? {
+            // A change across a pause belongs to two separate takes.
+            if edge.section > 0 && t < joins[edge.section-1] { return nil }
+            if edge.section < joins.count && t+seconds*1_000 > joins[edge.section] { return nil }
             var low = 0, high = sound.count
             while low < high {
                 let i = (low+high)/2
@@ -129,6 +149,7 @@ final class ChapterScan {
     }
 
     private struct Edge {
+        let section: Int
         let atMS: Int
         let beforeMS: Int
         let loss: Loss
@@ -174,7 +195,7 @@ final class ChapterScan {
             var loss = interruption ?? Loss()
             if t-prior > 60 && !loss.dark && loss.jump == 0 { loss.damaged = true }
             if interruption != nil || loss.damaged || (jump > 22 && jump > 1.65*inside) {
-                candidate = Edge(atMS:t,beforeMS:prior,loss:loss,jump:max(jump,loss.jump))
+                candidate = Edge(section:section,atMS:t,beforeMS:prior,loss:loss,jump:max(jump,loss.jump))
                 run = 0
             }
         }
@@ -185,7 +206,7 @@ final class ChapterScan {
         if let edge = candidate {
             let required = edge.loss.blue && edge.gap >= 400 ? 5 : 3
             guard run >= required else { return }
-            if let prior = edges.last, edge.atMS-prior.atMS < 800 {
+            if let prior = edges.last, prior.section == section, edge.atMS-prior.atMS < 800 {
                 // A short hole in the new scene must not displace its first
                 // intact frame. A second blue burst can end a false return.
                 if edge.loss.blue || (!prior.loss.blue && prior.jump < 22 && edge.jump > 34) {
@@ -198,6 +219,7 @@ final class ChapterScan {
     }
 
     private struct Observation {
+        let section: Int
         let ms: Int
         let appearance: TapeScenes.Appearance
         let features: [Float]
@@ -208,7 +230,8 @@ final class ChapterScan {
         let frame = SceneFrame(atMS:tile.atMS,rgb:TapeScanner.reduced(tile.rgb))
         guard let appearance = TapeScenes.Appearance(frame) else { return }
         let (features,categories) = autoreleasepool { Self.features(tile) }
-        context.append(Observation(ms:time(tile.atMS),appearance:appearance,features:features,categories:categories))
+        if !features.isEmpty { featurePrints += 1 }
+        context.append(Observation(section:section,ms:time(tile.atMS),appearance:appearance,features:features,categories:categories))
     }
 
     // Vision compares pictures locally. Never name or identify subjects.
@@ -391,24 +414,32 @@ final class ChapterScan {
             detail:kind.reason,possible:!confirmed || cutaway,beforeMS:edge.beforeMS)
     }
 
-    func results(check: () throws -> Void) throws -> [TapeChapter] {
-        if let prior = pending { process(prior.tile,complete:prior.complete); pending = nil }
-        if let last = sampler.finish() { takeSample(last) }
-        var found = [(chapter:TapeChapter,blue:Bool)]()
+    func results(readings: [TapeSample] = [], check: () throws -> Void) throws -> [TapeChapter] {
+        try check()
+        flush()
+        // The signal log is sealed only after the last part is verified.
+        sound = readings.compactMap { sample in
+            guard sample.kind != .unknown, let db = sample.rmsDB, db.isFinite else { return nil }
+            return (sample.startMS,db)
+        }
+        var found = [(chapter:TapeChapter,blue:Bool,section:Int)]()
         var cursor = 0
         for edge in edges {
             try check()
             while cursor < context.count && context[cursor].ms < edge.atMS { cursor += 1 }
             let left = context[..<cursor].reversed()
-                .drop(while:{ $0.ms > edge.beforeMS }).prefix(100).prefix(while:{ $0.ms >= edge.beforeMS-110_000 })
-            let right = context[cursor...].prefix(100).prefix(while:{ $0.ms <= edge.atMS+110_000 })
+                .drop(while:{ $0.ms > edge.beforeMS }).prefix(100)
+                .prefix(while:{ $0.section == edge.section && $0.ms >= edge.beforeMS-110_000 })
+            let right = context[cursor...].prefix(100)
+                .prefix(while:{ $0.section == edge.section && $0.ms <= edge.atMS+110_000 })
             let contrast = Contrast(left:Array(left),right:Array(right))
-            if let item = evaluate(edge,contrast) { found.append((item,edge.loss.blue)) }
+            if let item = evaluate(edge,contrast) { found.append((item,edge.loss.blue,edge.section)) }
         }
         try check()
         var chosen = [TapeChapter]()
-        for (item,blue) in found {
-            if let prior = chosen.last {
+        var lastSection: Int?
+        for (item,blue,section) in found {
+            if let prior = chosen.last, lastSection == section {
                 let gap = item.atMS-prior.atMS
                 let separate = !item.possible && !prior.possible && min(item.strength,prior.strength) > 0.55
                 // Repeated fades and cuts within an establishing sequence
@@ -425,6 +456,7 @@ final class ChapterScan {
                 }
             }
             chosen.append(item)
+            lastSection = section
         }
         return try reviewInteriors(chosen,check:check)
     }
@@ -440,12 +472,14 @@ final class ChapterScan {
             next = max(next,index+1)
             while next < starts.count && starts[next].possible { next += 1 }
             while cursor < context.count && context[cursor].ms < start.atMS { cursor += 1 }
+            guard cursor < context.count else { continue }
+            let section = context[cursor].section
             let before = start.beforeMS ?? start.atMS
             let low = max(before-250_000,result.last(where:{ !$0.possible })?.atMS ?? 0)
             let high = min(start.atMS+250_000,next < starts.count ? starts[next].atMS : Int.max)
             let left = context[..<cursor].reversed().drop(while:{ $0.ms > before })
-                .prefix(240).prefix(while:{ $0.ms >= low })
-            let right = context[cursor...].prefix(240).prefix(while:{ $0.ms < high })
+                .prefix(240).prefix(while:{ $0.section == section && $0.ms >= low })
+            let right = context[cursor...].prefix(240).prefix(while:{ $0.section == section && $0.ms < high })
             if let item = Contrast(left:Array(left),right:Array(right)).review(start) { result.append(item) }
         }
         return result

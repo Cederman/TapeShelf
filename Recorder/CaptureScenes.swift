@@ -33,9 +33,8 @@ final class CaptureScenes: @unchecked Sendable {
 
     func chapters(activity: TapeActivity) -> [TapeChapter] {
         // Called only at Stop, after the last part has passed verification.
-        // Leave room for Chapter 1 at the start of a reviewed MP4.
         if let last = sampler.finish() { submit(last) }
-        return queue.sync { detector.results(activity:activity,limit:ApprovedChapter.maximumCount-1) }
+        return queue.sync { detector.results(activity:activity) }
     }
 
     // One 15 × 16 area average per pixel. Each UYVY pair shares chroma.

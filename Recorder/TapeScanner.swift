@@ -2,6 +2,14 @@
 import Foundation
 import CoreGraphics
 
+extension ArchiveSession {
+    func resumes(at part: SegmentInfo) -> Bool {
+        guard part.id > 1 else { return false }
+        return manualJoinsMS?.contains(part.startMS) == true ||
+            events.contains { $0.track == "Both" && $0.throughMS == part.startMS }
+    }
+}
+
 struct TapeThumbnail: Sendable {
     let atMS: Int
     let rgb: [UInt8]   // 160 × 120 RGB24 in display proportions
@@ -32,7 +40,7 @@ enum TapeScanner {
     }
 
     // Bound the worst case for out-of-order parts by actual picture count.
-    private static let maxSamples = (256 << 20) / (48 * 36 * 3)
+    static let maxSamples = (256 << 20) / (48 * 36 * 3)
 
     struct Result {
         let thumbnails: [TapeThumbnail]
@@ -51,10 +59,10 @@ enum TapeScanner {
         }
         if let interruption { throw interruption }
         try check()
-        let review = ChapterScan(media:session.media,readings:readings ?? [])
+        let review = ChapterScan(media:session.media)
         let film = try scan(folder:folder,session:session,check:check,review:review,receive:{ _ in },
                             progress:{ progress(0.95 * $0) })
-        let found = try review.results(check:check)
+        let found = try review.results(readings:readings ?? [],check:check)
         try check()
         progress(1)
         return Result(thumbnails:film,chapters:found)
@@ -112,8 +120,8 @@ enum TapeScanner {
                 }
                 if let review {
                     let selected = Set(samples.map(\.ms))
-                    try inspect(tools,folder:folder,part:part,check:check) { packet,tile in
-                        review.observe(tile,complete:packet.complete)
+                    try inspect(tools,folder:folder,part:part,review:review,
+                                afterPause:source.resumes(at:part),check:check) { tile in
                         if selected.contains(tile.atMS) { sample(tile) }
                     }
                 } else {
@@ -267,22 +275,28 @@ enum TapeScanner {
     // Scale even and odd lines separately. The second field can show an
     // entirely different scene. Only journal timestamps identify frames.
     // Reset the pipe clock so rounding never merges two adjacent packets.
-    private static func inspect(_ tools: MediaTools, folder: URL, part: SegmentInfo, check: () throws -> Void,
-                                receive: (PacketInfo,TapeThumbnail) -> Void) throws {
+    static func inspect(_ tools: MediaTools, folder: URL, part: SegmentInfo, review: ChapterScan,
+                        afterPause: Bool, recording: Bool = false, check: () throws -> Void,
+                        receive: (TapeThumbnail) -> Void = { _ in }) throws {
+        try check()
+        guard part.verified else { throw ArchiveError("Wait for this part to finish verification.") }
+        if afterPause { review.breakContinuity(at:part.startMS) }
         let paths = SegmentPaths(folder,part)
         let input = try MasterInput(paths.master,part:part,check:check)
         if part.videoFrames > 0 {
             let rows = try PacketInfo.checkedRows(paths.journal,part:part)
             let media = part.media
             let filter = "setpts=N*\(media.frameRateDenominator)/(\(media.frameRate)*TB),scale=160:120:flags=area:interl=1,format=rgb24"
-            let args = MediaTools.base + ["-filter_threads","1","-threads:v","4","-c:v","ffv1",
+            let args = MediaTools.base + ["-filter_threads","1","-threads:v",recording ? "1" : "4","-c:v","ffv1",
                 "-max_pixels",String(media.width*media.height),"-protocol_whitelist","fd","-f","matroska","-i","fd:",
                 "-map","0:v:0","-vf",filter,"-fps_mode:v","passthrough","-threads:v","1","-c:v","rawvideo",
                 "-pix_fmt","rgb24","-f","rawvideo","pipe:1"]
             let decoder = try MasterDecoder(tools.ffmpeg,arguments:args,source:input.source,part:part,background:true)
             for packet in rows where packet.video {
                 let pixels = try decoder.read(160*120*3,check:check)
-                receive(packet,TapeThumbnail(atMS:packet.sessionMS,rgb:Array(pixels)))
+                let tile = TapeThumbnail(atMS:packet.sessionMS,rgb:Array(pixels))
+                review.observe(tile,complete:packet.complete)
+                receive(tile)
             }
             try decoder.finish(check:check)
         }

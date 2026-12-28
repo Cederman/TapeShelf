@@ -78,6 +78,7 @@ struct CaptureProgress: Sendable {
     var backlogBytes = 0
     var logEntries = 0
     var logWarning: String?
+    var sceneScan: LiveChapterScan.Progress?
     // Read back and validate on the writer's I/O queue. The final UI
     // receipt does not synchronously reopen a possibly removable drive.
     var completedSession: ArchiveSession?
@@ -216,15 +217,17 @@ final class CaptureWriter: @unchecked Sendable {
     private var leadReadings = [CaptureReading]()
     private var lastFlag = [String:Int]()
     private let priority = RecordingPriority()
-    private let scenes = CaptureScenes()
+    private let quickScenes = CaptureScenes()
+    private let sceneScan: LiveChapterScan?
     private var recentFrames = [FrameLocation]()
     private var waitingMarks = [UInt64:[Int]]()
 
     init(destination: URL, profile: CaptureProfile, title: String = "", options: WriteOptions = WriteOptions(),
-         source: RecordingSource? = nil, generation: UInt64 = 0,
+         source: RecordingSource? = nil, generation: UInt64 = 0, sceneScan: LiveChapterScan? = LiveChapterScan(),
          update: @escaping @Sendable (CaptureProgress) -> Void) {
         root = destination
         self.source = source
+        self.sceneScan = sceneScan
         sourceGeneration = generation
         session = ArchiveSession(format:source == nil ? 1 : 2,profile:profile)
         if options.ffv1Coder == .range { session.ffv1Coder = .range }
@@ -737,7 +740,7 @@ final class CaptureWriter: @unchecked Sendable {
             do {
                 try drain()
                 try seal()
-                scenes.pause()
+                quickScenes.pause()
                 if manual {
                     cancelLimit()
                     progress.phase = .paused
@@ -866,6 +869,9 @@ final class CaptureWriter: @unchecked Sendable {
             progress.recorded = RecordedMedia(id:session.id,folder:folder,sealed:session.segments,
                 current:current?.written,priority:priority,growing:progress.phase == .writing,
                 final:progress.done || progress.phase == .finishing,lastVideoMS:recentFrames.last?.time)
+        }
+        if !progress.done, progress.folder != nil {
+            progress.sceneScan = sceneScan?.progress(priority)
         }
         progress.moments = session.moments.count
         progress.uncertainMark = session.moments.last?.uncertain == true
@@ -1008,7 +1014,7 @@ final class CaptureWriter: @unchecked Sendable {
         }
         try current?.write(block)
         if block.source.video, let part = current?.part {
-            if source == nil { scenes.observe(block,available:priority.available) }
+            if source == nil { quickScenes.observe(block,available:priority.available) }
             progress.video += 1
             let frame = FrameLocation(host:block.source.hostNS,part:part.id,frame:part.videoFrames,time:block.ms,damaged:!block.source.intact)
             recentFrames.append(frame)
@@ -1050,7 +1056,7 @@ final class CaptureWriter: @unchecked Sendable {
                 finalizing -= 1
                 pendingEncodingBytes -= Int64(part.bytes)
                 session.segments[part.id-1] = finished
-                if let fault = finished.error { mediaFailure = fault }
+                if let fault = finished.error { mediaFailure = fault; sceneScan?.cancel() }
                 log(finished.verified ? "partVerified" : "partFailed",at:part.startMS,through:part.endMS,checkpoint:true) { row in
                     row.part = part.id
                     row.masterSHA256 = finished.masterSHA256
@@ -1080,6 +1086,8 @@ final class CaptureWriter: @unchecked Sendable {
                         if hasMeasuredAll && checkedLengthMS > 0 {
                             progress.checkedBytesPerMinute = Int64(Double(progress.checkedBytes) * 60_000 / Double(checkedLengthMS))
                         } else { progress.checkedBytesPerMinute = nil }
+                        sceneScan?.offer(finished,afterPause:session.resumes(at:finished),folder:folder,
+                                         tools:tools,priority:priority)
                     }
                 } catch { abort(error); return }
                 if ending { settle() } else { send() }
@@ -1103,6 +1111,8 @@ final class CaptureWriter: @unchecked Sendable {
         stopSpacePoll()
         progress.stopReason = session.finishReason
         ending = true
+        if failedIO || reason != nil { sceneScan?.cancel() }
+        else { sceneScan?.endInput() }
         progress.phase = .finishing
         session.state = "Finishing"
         if let reason {
@@ -1158,14 +1168,36 @@ final class CaptureWriter: @unchecked Sendable {
             progress.phase = .review
             session.state = progress.phase.rawValue
         }
+        guard let folder = paths, session.finished, session.failure == nil else {
+            sceneScan?.cancel()
+            saveRecording(chapters:[])
+            return
+        }
+        let readings = (try? RecordingSignals.read(folder:folder,session:session,check:{})) ?? []
+        let phase = progress.phase
+        progress.phase = .finishing
+        send()
+        let finish: @Sendable ([TapeChapter]?) -> Void = { [self] found in
+            progress.phase = phase
+            progress.sceneScan = sceneScan?.progress(priority)
+            if let found {
+                progress.sceneScan?.phase = .complete
+                saveRecording(chapters:found)
+            } else {
+                let activity = TapeActivity(durationMS:session.lengthMS,samples:readings)
+                saveRecording(chapters:quickScenes.chapters(activity:activity))
+            }
+        }
+        if let sceneScan { sceneScan.finish(readings:readings,on:io,completion:finish) }
+        else { finish(nil) }
+    }
+
+    private func saveRecording(chapters: [TapeChapter]) {
         if let folder = paths {
             do {
-                var chapters = [TapeChapter]()
-                if session.finished, session.failure == nil, (session.captureLog?.measurements ?? 0) > 0,
-                   let activity = try? TapeActivity.read(folder:folder,session:session) {
-                    chapters = scenes.chapters(activity:activity)
-                }
-                try session.finishRecording(in:folder,chapters:chapters)
+                let edits = try session.finishRecording(in:folder,chapters:chapters)
+                progress.sceneScan?.chapters = edits.chapterList(origin:session.segments.first?.startMS ?? 0).count
+                progress.sceneScan?.possible = edits.pending.count
             } catch {
                 session.failure = "Couldn’t finish saving the recording folder. Check the index, report and project. " + error.localizedDescription
                 progress.phase = .failed

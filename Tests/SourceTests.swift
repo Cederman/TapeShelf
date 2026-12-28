@@ -227,6 +227,10 @@ private final class SourceProgress: @unchecked Sendable {
         try check(session.clockEvidence == nil && session.captureLog == nil && session.originNS == nil &&
                   end.video == frames && end.audio == audioIndex(frames) && session.segments.count == (long ? 480 : 4),
                   "Wrong part, clock or A/V totals.")
+        if !long {
+            try check(end.sceneScan?.phase == .complete && end.sceneScan?.throughMS == session.segments.last?.endMS,
+                      "The scene scan missed checked source-timed parts without a signal log.")
+        }
         let gaps = session.segments.flatMap(\.events)
         try check(gaps.count == (long ? 0 : 2) && gaps.allSatisfy { $0.throughMS == $0.atMS+250 },
                   "Gap moved or was corrected.")
@@ -483,6 +487,8 @@ private final class SourceProgress: @unchecked Sendable {
         }
         try check(session.manualJoinsMS == [534] && done.video == 36 && done.audio == audioIndex(16)+audioIndex(20),
                   "The manual join lost a packet.")
+        try check(session.segments.map { session.resumes(at:$0) } == [false,true,true],
+                  "A pause or reconnection failed to break scene comparisons.")
         var starts = [Int64]()
         for part in session.segments {
             let rows = try PacketInfo.checkedRows(SegmentPaths(folder,part).journal,part:part)
