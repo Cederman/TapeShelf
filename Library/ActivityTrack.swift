@@ -31,6 +31,36 @@ struct LevelTrace {
     }
 }
 
+// A cell describes one sample, never a duration of blue, black or lost video.
+private struct FilmCell {
+    let area: CGRect
+    let time: Int
+    let image: CGImage
+
+    static func strip(_ tiles: [(time:Int,image:CGImage)], scale: TrackScale, band: CGFloat) -> [Self] {
+        let span = scale.span
+        let count = min(14,max(1,Int(scale.width/(band*1.12))))
+        let cell = scale.width/CGFloat(count)
+        var tilesByCell = [Self]()
+        var cursor = 0
+        for i in 0..<count {
+            let start = span.lowerBound+i*span.count/count
+            let end = span.lowerBound+(i+1)*span.count/count
+            let mid = start+(end-start)/2
+            var best: Int?
+            while cursor < tiles.count && tiles[cursor].time < end {
+                let t = tiles[cursor].time
+                if t >= start && (best == nil || abs(t-mid) < abs(tiles[best!].time-mid)) { best = cursor }
+                cursor += 1
+            }
+            guard let best else { continue }
+            let area = CGRect(x:cell*CGFloat(i),y:24,width:cell,height:band)
+            tilesByCell.append(Self(area:area,time:tiles[best].time,image:tiles[best].image))
+        }
+        return tilesByCell
+    }
+}
+
 struct ActivityTrack: View {
     @ObservedObject var desk: ReviewDesk
     @ObservedObject var player: FamilyPlayer
@@ -39,7 +69,9 @@ struct ActivityTrack: View {
     let trim: ClipRange
     let compact: Bool
     var canSwitchTools = true
-    @State private var hovering: Int?
+    var chooseFlag: ((ChapterFlag) -> Void)?
+    @State private var hovering: CGPoint?
+    @State private var legend = false
     @FocusState private var focused: Bool
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -52,30 +84,42 @@ struct ActivityTrack: View {
     }
     private var band: CGFloat { compact ? 29 : 50 }
     private var chart: CGFloat { desk.showsSignals ? (compact ? 30 : 42) : 0 }
-    private var height: CGFloat { 16+band+chart+19 }
-    private var gutter: CGFloat { style.large ? 58 : 52 }
+    private var height: CGFloat { 24+band+chart+19 }
+    private var gutter: CGFloat { style.large ? 78 : 68 }
     private var selection: Range<Int>? {
         if desk.page == .gaps, let row = desk.selectedGap(desk.gaps(plan)), row.start < row.end { return row.start..<row.end }
+        if desk.page == .chapters, let time = desk.checkingStart { return time..<(time+1) }
         if desk.page == .chapters, let row = desk.selectedChapter(desk.chapters(plan)) { return row.atMS..<(row.atMS+1) }
         return nil
     }
-    private func time(_ x: CGFloat,width: CGFloat) -> Int {
-        let fraction = max(0,min(1,(x-gutter)/max(1,width-gutter-4)))
-        return min(player.length,span.lowerBound + Int(fraction*Double(span.count)))
+    private var flags: [ChapterFlag] {
+        let starts = desk.chapters(plan).map(ChapterFlag.start)
+        let possible = plan.pending.map(ChapterFlag.possible)
+        return (starts+possible).sorted { $0.id < $1.id }
     }
+
+    private func scale(_ width: CGFloat) -> TrackScale {
+        TrackScale(span:span,width:max(1,width-gutter-4))
+    }
+
     var body: some View {
         let domain = span
         let h = height
-        let stripeY: CGFloat = 16
+        let stripeY: CGFloat = 24
         let soundY = stripeY + band
         GeometryReader { geo in
-            let w = max(1,geo.size.width-gutter-4)
+            let axis = scale(geo.size.width)
+            let w = axis.width
+            let tiles = desk.zoomed && !desk.focusTiles.isEmpty ? desk.focusTiles : desk.tiles
+            let cells = FilmCell.strip(tiles,scale:axis,band:band)
             ZStack(alignment:.topLeading) {
-                TrackInk(desk:desk,span:domain,band:band,chart:chart,trim:trim,
+                TrackInk(desk:desk,span:domain,band:band,chart:chart,trim:trim,cells:cells,flags:flags,
                          plan:plan,notes:notes,selection:selection,style:style)
                     .frame(width:w,height:h)
                     .offset(x:gutter)
                     .accessibilityHidden(true)
+                Text("Chapters").font(style.note.weight(.medium)).foregroundStyle(Enamel.muted)
+                    .frame(height:stripeY).accessibilityHidden(true)
                 Group {
                     if chart > 0 {
                         Text("Motion").frame(height:chart/2).offset(y:soundY)
@@ -84,47 +128,51 @@ struct ActivityTrack: View {
                 }.font(style.note.weight(.medium)).foregroundStyle(Enamel.muted).accessibilityHidden(true)
                 AtPlayhead(position:player.position) { ms in
                     if domain.lowerBound <= ms && ms <= domain.upperBound {
-                        let pos = gutter+CGFloat(ms-domain.lowerBound)/CGFloat(domain.count)*w
+                        let pos = gutter+axis.x(ms)
+                        if let frame = player.position.frame {
+                            PlayheadFrame(sample:frame,wide:player.wide,band:band,x:axis.x(ms),width:w)
+                                .id(ObjectIdentifier(frame.picture)).id(player.wide)
+                                .offset(x:gutter,y:stripeY)
+                        }
                         ZStack(alignment:.topLeading) {
                             Capsule().fill(Enamel.type).frame(width:2,height:band+chart+8)
                                 .overlay(Capsule().strokeBorder(Enamel.night.opacity(0.35),lineWidth:0.5))
-                                .shadow(color:.black,radius:1).offset(x:pos-1,y:10)
+                                .shadow(color:.black,radius:1).offset(x:pos-1,y:stripeY-6)
                             Image(systemName:"arrowtriangle.down.fill").font(.system(size:10,weight:.bold))
-                                .foregroundStyle(Enamel.type).offset(x:pos-5,y:2)
+                                .foregroundStyle(Enamel.type).offset(x:pos-5,y:stripeY-6)
                         }.accessibilityHidden(true).allowsHitTesting(false)
                     }
                 }
-                if let hover = hovering, domain.contains(hover) {
-                    let x = gutter+CGFloat(hover-domain.lowerBound)*w/CGFloat(domain.count)
-                    Rectangle().fill(Enamel.type.opacity(0.7)).frame(width:1,height:band+chart).offset(x:x,y:stripeY)
-                    Text(Paper.time(hover)).font(style.code).padding(.horizontal,6).padding(.vertical,3)
+                if let hover = hovering {
+                    let time = axis.time(hover.x-gutter)
+                    let sample = cells.first { $0.area.contains(CGPoint(x:hover.x-gutter,y:hover.y)) }
+                    let message = "Pointer " + Paper.time(time) + (sample.map { "  ·  Sample " + Paper.time($0.time) } ?? "")
+                    Rectangle().fill(Enamel.type.opacity(0.7)).frame(width:1,height:band+chart)
+                        .offset(x:gutter+axis.x(time),y:stripeY)
+                    Text(message).font(style.code).padding(.horizontal,7).padding(.vertical,4)
                         .background(Enamel.night,in:Capsule()).foregroundStyle(Enamel.type)
-                        .offset(x:min(geo.size.width-114,max(0,x-54)),y:-3).accessibilityHidden(true)
+                        .frame(width:min(400,w)).offset(x:max(gutter,min(geo.size.width-min(400,w),hover.x-min(400,w)/2)),y:stripeY+2)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .frame(width:geo.size.width,height:h,alignment:.leading)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0).onChanged {
-                guard $0.startLocation.x >= gutter-5 else { return }
+                guard $0.startLocation.x >= gutter-5, $0.startLocation.y >= stripeY else { return }
                 if player.running || player.auditioning { player.pause() }
-                player.seek(time($0.location.x,width:geo.size.width))
+                player.seek(axis.time($0.location.x-gutter))
             }.onEnded { drag in
                 guard canSwitchTools, drag.startLocation.x >= gutter-5,
                       abs(drag.translation.width) < 4, abs(drag.translation.height) < 4 else { return }
-                let requested = time(drag.location.x,width:geo.size.width)
-                let hit = max(40,Int(8*Double(domain.count)/Double(w)))
-                if drag.location.y < stripeY,
-                   let flag = desk.chapters(plan).min(by:{ abs($0.atMS-requested) < abs($1.atMS-requested) }),
-                   abs(flag.atMS-requested) <= hit {
-                    desk.page = .chapters; desk.chapterID = flag.id
-                    player.seek(flag.atMS)
-                } else if drag.location.y >= soundY-(chart == 0 ? 5 : 0) || desk.page == .gaps,
+                guard drag.startLocation.y >= stripeY else { return }
+                let requested = axis.time(drag.location.x-gutter)
+                if drag.location.y >= soundY-(chart == 0 ? 5 : 0) || desk.page == .gaps,
                           let row = desk.gaps(plan).first(where:{ $0.start <= requested && requested < $0.end }) {
                     desk.page = .gaps; desk.gapID = row.id
                 }
             })
             .onContinuousHover { phase in
-                if case let .active(point) = phase, point.x >= gutter { hovering = time(point.x,width:geo.size.width) }
+                if case let .active(point) = phase, point.x >= gutter, point.y >= stripeY { hovering = point }
                 else { hovering = nil }
             }
         }.frame(height:h)
@@ -147,20 +195,38 @@ struct ActivityTrack: View {
         }
         .help("Drag to seek. Stars show moments and flags show chapters. Gold marks gaps to check, coral stripes show cuts and grey stripes show missing readings.")
         .overlay(alignment:.topLeading) {
-            Button(action:desk.toggleSignals) {
-                VStack(spacing:2) {
-                    if !compact { Image(systemName:"waveform") }
-                    Text("Signals").font(style.note.weight(.medium)).lineLimit(1)
+            Button { legend.toggle() } label: {
+                VStack(spacing:0) {
+                    if !compact { Image(systemName:"info.circle") }
+                    Text("Sampled").lineLimit(1)
+                    Text("pictures").lineLimit(1)
                 }
-                .foregroundStyle(desk.showsSignals ? Enamel.mint : Enamel.muted)
-                .frame(width:gutter-5,height:band-2)
+                .font(style.note.weight(.medium)).foregroundStyle(Enamel.muted)
+                .frame(width:gutter-8,height:band-1)
                 .background(Enamel.light,in:RoundedRectangle(cornerRadius:5))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Motion and audio signals")
-            .accessibilityValue(desk.showsSignals ? "Shown" : "Hidden")
-            .help(desk.showsSignals ? "Hide the motion and audio graphs" : "Show motion and peak audio from the signal log")
-            .padding(.top,stripeY+1)
+            .accessibilityLabel("How to read the timeline")
+            .help("Sampled pictures show an overview. Click for the timeline key.")
+            .popover(isPresented:$legend) {
+                VStack(alignment:.leading,spacing:8) {
+                    Text("Reading the timeline").font(style.title).tapeHeading()
+                    Text("Each tile shows one sample. Pause or drag to see the picture at the playhead in a white border.")
+                    Label("Jump to a chapter",systemImage:"flag.fill").foregroundStyle(Enamel.mint)
+                    Label("Check a possible chapter",systemImage:"flag").foregroundStyle(Enamel.mint)
+                    Label("Saved moment",systemImage:"star.fill").foregroundStyle(Enamel.gold)
+                    Text("Gold marks sections to review. Grey stripes mean missing or unreliable readings. Coral stripes show cuts you chose.")
+                }.font(style.label).fixedSize(horizontal:false,vertical:true).padding(15).frame(width:290)
+            }
+            .padding(.top,stripeY)
+        }
+        .overlay(alignment:.topLeading) {
+            GeometryReader { geo in
+                if let chooseFlag {
+                    ChapterFlags(flags:flags,scale:scale(geo.size.width),choose:chooseFlag)
+                        .disabled(!canSwitchTools).offset(x:gutter)
+                }
+            }.frame(height:stripeY)
         }
         .animation(reduced ? nil : TapeMotion.settle,value:desk.zoomed)
     }
@@ -173,18 +239,19 @@ private struct TrackInk: View {
     let span: Range<Int>
     let band, chart: CGFloat
     let trim: ClipRange
+    let cells: [FilmCell]
+    let flags: [ChapterFlag]
     let plan: TapeEdits
     let notes: [RibbonNote]
     let selection: Range<Int>?
     let style: ReadingStyle
     var body: some View {
         let samples = chart > 0 ? desk.trace(for:span).bins : []
-        let tiles = desk.zoomed && !desk.focusTiles.isEmpty ? desk.focusTiles : desk.tiles
-        let findings = desk.chapters(plan)
         let cutIDs = Set(plan.removals.compactMap(\.candidateMS))
         Canvas { g,bounds in
-            let width = bounds.width, top: CGFloat = 16, bottom = top+band+chart
-            func x(_ ms: Int) -> CGFloat { min(1,max(0,CGFloat(ms-span.lowerBound)/CGFloat(span.count)))*width }
+            let width = bounds.width, top: CGFloat = 24, bottom = top+band+chart
+            let axis = TrackScale(span:span,width:width)
+            func x(_ ms: Int) -> CGFloat { axis.x(ms) }
             func bar(_ x: CGFloat,_ y: CGFloat,_ w: CGFloat,_ h: CGFloat,_ color: Color) {
                 guard w > 0, h > 0 else { return }
                 g.fill(Path(CGRect(x:x,y:y,width:w,height:h)),with:.color(color))
@@ -206,7 +273,7 @@ private struct TrackInk: View {
                 g.draw(t,at:center,anchor:.center)
             }
             func tag(_ title: String, _ left: CGFloat, _ length: CGFloat, _ color: Color) {
-                guard length >= 58, !tiles.isEmpty else { return }
+                guard length >= 58, !cells.isEmpty else { return }
                 let string = g.resolve(Text(title).font(style.note.weight(.semibold)).foregroundColor(color))
                 let size = string.measure(in:CGSize(width:400,height:24))
                 guard size.width+12 < length else { return }
@@ -218,26 +285,18 @@ private struct TrackInk: View {
             func symbol(_ name: String,_ position: CGFloat,_ tint: Color) {
                 var image = g.resolve(Image(systemName:name))
                 image.shading = .color(tint)
-                g.draw(image,in:CGRect(x:min(width-10,max(0,position-5)),y:2,width:11,height:11))
+                let left = min(width-14,max(0,position-7))
+                bar(left,top,14,14,Enamel.night.opacity(0.82))
+                g.draw(image,in:CGRect(x:left+1,y:top+1,width:12,height:12))
             }
             let theater = CGRect(x:0,y:top,width:width,height:band)
             bar(0,top,width,band,Enamel.light)
-            if !tiles.isEmpty {
-                // A tile stays at its real time. If an interval is missing,
-                // leave a visible hole rather than repeating an earlier image.
-                let cells = min(14,max(1,Int(width/(band*1.12))))
-                let cell = width/CGFloat(cells)
-                for i in 0..<cells {
-                    let start = span.lowerBound+i*span.count/cells
-                    let end = span.lowerBound+(i+1)*span.count/cells
-                    let mid = start+(end-start)/2
-                    guard let tile = tiles.filter({ $0.time >= start && $0.time < end }).min(by:{ abs($0.time-mid)<abs($1.time-mid) }) else { continue }
-                    let area = CGRect(x:cell*CGFloat(i),y:top,width:cell-1,height:band)
-                    var crop = g
-                    crop.clip(to:Path(area))
-                    let drawW = max(area.width,area.height*4/3), drawH = drawW*0.75
-                    crop.draw(Image(decorative:tile.image,scale:1),in:CGRect(x:area.midX-drawW/2,y:area.midY-drawH/2,width:drawW,height:drawH))
-                }
+            for tile in cells {
+                let area = tile.area.insetBy(dx:0.5,dy:0)
+                var crop = g
+                crop.clip(to:Path(area))
+                let drawW = max(area.width,area.height*4/3), drawH = drawW*0.75
+                crop.draw(Image(decorative:tile.image,scale:1),in:CGRect(x:area.midX-drawW/2,y:area.midY-drawH/2,width:drawW,height:drawH))
             }
             let mid = top+band
             bar(0,mid,width,chart,Enamel.night)
@@ -274,20 +333,17 @@ private struct TrackInk: View {
                 else if n.kind == .flagged { bar(x(n.time),bottom-2,max(2,x(n.through ?? n.time)-x(n.time)),2,Enamel.gold) }
                 else { bar(x(n.time),bottom-6,1,6,Enamel.type) }
             }
-            // Closely spaced flags merge into a solid band over the pictures.
-            // Keep the selected flag and use short ticks until the user zooms.
-            let visible = findings.filter { span.contains($0.atMS) }
-            var lastTick: CGFloat = -4
-            for (i,ch) in visible.enumerated() {
-                let pos = x(ch.atMS)
-                let close = (i > 0 && pos-x(visible[i-1].atMS) < 14) ||
-                    (i+1 < visible.count && x(visible[i+1].atMS)-pos < 14)
-                if !close || (desk.page == .chapters && selection?.lowerBound == ch.atMS) {
-                    symbol("flag.fill",pos,Enamel.mint)
-                    bar(pos,top,1,band,Enamel.mint)
-                } else if pos-lastTick >= 4 {
-                    bar(pos,top-6,1,5,Enamel.mint)
-                    lastTick = pos
+            for group in FlagGroup.visible(flags,scale:axis) {
+                if group.items.count == 1 {
+                    bar(x(group.id),top,1,group.first.confirmed ? band : 5,Enamel.mint)
+                } else {
+                    // A dense group needs a few short ticks. Drawing every
+                    // line through the picture obscures the filmstrip.
+                    var lastTick: CGFloat = -4
+                    for flag in group.items where x(flag.id)-lastTick >= 4 {
+                        lastTick = x(flag.id)
+                        bar(lastTick,top,1,5,Enamel.mint)
+                    }
                 }
             }
             for cut in plan.removals where cut.cut.startMS < span.upperBound && cut.cut.endMS > span.lowerBound {
@@ -304,7 +360,7 @@ private struct TrackInk: View {
                 bar(start,top,2,band+chart,Enamel.mint)
                 bar(end-1,top,2,band+chart,Enamel.mint)
             }
-            if tiles.isEmpty {
+            if cells.isEmpty {
                 label(desk.loadingFilm ? "Loading pictures…" : "Picture samples unavailable",CGPoint(x:width/2,y:theater.midY))
             }
             if chart > 0 && samples.isEmpty {

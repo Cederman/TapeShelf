@@ -58,6 +58,9 @@ enum TapeScenesTests {
         let hint = hints(good)
         precondition(good.suggestedMS == 0 && hint.count == 1)
         precondition(hint[0].atMS == 26_040 && hint[0].kind == .resume && hint[0].detail.contains("15 seconds"))
+        precondition(hint[0].beforeMS == 10_040)
+        let unmarked = activity([(11_036,.program),(15_000,.idle),(1_000,.sound),(9_000,.program)])
+        precondition(unmarked.suggestedMS == 15_000 && hints(unmarked) == hint)
         // A trip through a player menu, missing evidence or a long dark
         // passage cannot establish that the recording stopped and resumed.
         for kind in [TapeSample.Kind.dark, .camera, .still, .unknown, .sound, .motion] {
@@ -181,9 +184,105 @@ enum TapeScenesTests {
         precondition(result.map(\.atMS) == (1..<hours).map { $0*3_600_000+120 })
     }
 
+    // Both PAL fields, including a cut in the second field, an unreliable
+    // packet just after a clean return, and a long blue tail. No log needed.
+    private static func fields() throws {
+        func expand(_ image: [UInt8]) -> [UInt8] {
+            var rgb = [UInt8]()
+            for y in 0..<120 {
+                for x in 0..<160 {
+                    let i = (y*36/120*48+x*48/160)*3
+                    rgb.append(contentsOf:image[i..<(i+3)])
+                }
+            }
+            return rgb
+        }
+        let a = expand(coast(0)), b = expand(room)
+        let blue = expand(image { _,_ in (0,0,180) })
+        var mixed = b
+        for y in stride(from:24,to:90,by:2) {
+            let row = y*480..<(y+1)*480
+            mixed.replaceSubrange(row,with:blue[row])
+        }
+        let scan = ChapterScan(media:.elgatoPAL)
+        for t in stride(from:0,to:115_000,by:40) {
+            if t == 62_160 { continue }
+            let rgb: [UInt8]
+            switch t {
+            case 19_960: rgb = mixed
+            case 20_000..<40_000, 42_000..<60_000: rgb = b
+            case 40_000..<42_000, 60_000..<62_000, 100_000...: rgb = blue
+            default: rgb = a
+            }
+            scan.observe(TapeThumbnail(atMS:t+4,rgb:rgb),complete:t != 61_960)
+        }
+        let found = try scan.results(check:{})
+        precondition(found.map(\.atMS) == [20_000,62_000], "Wrong field starts \(found.map(\.atMS))")
+        precondition(found.allSatisfy { $0.kind == .resume && !$0.possible })
+        precondition(found.map(\.beforeMS) == [19_920,59_960])
+        print("PASS one blue field, same event returning, damage, a later missing tick and a blue tail.")
+
+        // A brief false lock and alternating fields can follow a blue
+        // burst. The first fully settled frame belongs to the new scene.
+        var rolling = a
+        for y in stride(from:0,to:120,by:2) {
+            let row = y*480..<(y+1)*480
+            rolling.replaceSubrange(row,with:b[row])
+        }
+        let noisy = ChapterScan(media:.elgatoPAL)
+        for t in stride(from:0,to:43_000,by:40) {
+            let rgb: [UInt8]
+            switch t {
+            case 0..<20_000: rgb = a
+            case 20_000..<20_800: rgb = blue
+            case 20_800..<20_920: rgb = b
+            case 20_920..<21_600: rgb = rolling
+            default: rgb = b
+            }
+            noisy.observe(TapeThumbnail(atMS:t,rgb:rgb),complete:true)
+        }
+        let returns = try noisy.results(check:{})
+        precondition(returns.map(\.atMS) == [21_600] && returns.first?.beforeMS == 19_960)
+
+        // The middle of a second can show a different view from its
+        // beginning. Relinking the same pictures at a nonzero source
+        // origin must not change which views provide the context.
+        func atOrigin(_ origin: Int) throws -> [Int] {
+            let scan = ChapterScan(media:.elgatoPAL)
+            for t in stride(from:0,to:48_000,by:40) {
+                let picture = t < 20_000 || t%1_000 < 320 ? a : b
+                scan.observe(TapeThumbnail(atMS:origin+t,rgb:picture),complete:true)
+            }
+            return try scan.results(check:{}).map { $0.atMS-origin }
+        }
+        let zero = try atOrigin(0), shifted = try atOrigin(12_360)
+        precondition(!zero.isEmpty && zero == shifted,"The source origin changed chapter context.")
+
+        let timed = ChapterScan(media:.interlaced480)
+        for i in 0..<1_200 {
+            let ms = (i*1_001+15)/30
+            let rgb = i < 599 ? a : i == 599 ? mixed : b
+            timed.observe(TapeThumbnail(atMS:ms,rgb:rgb),complete:true)
+        }
+        let sourceTimes = try timed.results(check:{})
+        precondition(sourceTimes.map(\.atMS) == [20_020])
+        print("PASS rolling fields, false lock and bottom-field-first source clock.")
+
+        let inserts = ChapterScan(media:.elgatoPAL)
+        for t in stride(from:0,to:112_000,by:40) {
+            let rgb = (18_000..<18_240).contains(t) || (50_000..<61_000).contains(t) ? b : a
+            inserts.observe(TapeThumbnail(atMS:t,rgb:rgb),complete:true)
+        }
+        let cutaways = try inserts.results(check:{})
+        precondition(cutaways.allSatisfy(\.possible) && cutaways.count <= 1,
+                     "A flash or brief cutaway split the same scene: \(cutaways.map(\.atMS))")
+        print("PASS a flash and an insert returning to the same shot do not split the event.")
+    }
+
     static func run() throws {
         returns()
         visual()
+        try fields()
         longSession()
     }
 }

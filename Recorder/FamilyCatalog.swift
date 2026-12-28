@@ -295,7 +295,7 @@ struct TapeCard: Codable, Identifiable, Equatable {
     func searchText(includeTimes: Bool) -> String {
         let fields = [label.name,label.filmed,label.about,label.notes,label.format.rawValue,code]
         let clips = takes.flatMap { [$0.title,String($0.id.uuidString.prefix(8))] + (includeTimes ? $0.moments.map(\.name) : []) }
-        let chapters = includeTimes ? takes.flatMap { $0.edits.chapters.map(\.title) } : []
+        let chapters = includeTimes ? takes.flatMap { $0.edits.chapterList(origin:$0.project?.originMS ?? 0).map(\.title) } : []
         let notes = takes.compactMap { $0.project?.notes }
         return (fields+clips+chapters+notes).joined(separator:" ")
     }

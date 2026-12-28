@@ -84,6 +84,18 @@ enum TapeScannerTests {
         let late = try TapeScanner.preview(folder: dir, session: source, atMS: [22_539, 21_515, 22_540], check: {})
         precondition(late.map(\.atMS) == [21_500, 22_500])
         for tile in boundary + late { checkPicture(tile.rgb, tile.atMS, 160 * 120 * 3) }
+        // A raw packet can begin a few milliseconds after its PAL tick.
+        // Never show the previous picture or fill a damaged or absent tick.
+        let grid = try TapeScanner.preview(folder:dir,session:source,atMS:[40,400,1_480,1_520,2_480,4_480,4_520,4_560,7_000],
+                                           playbackClock:true,check:{})
+        precondition(grid.map(\.atMS) == [40,1_480,1_520,4_560])
+        for (frame,ms) in zip(grid,[41,1_480,1_503,4_542]) { checkPicture(frame.rgb,ms,160*120*3) }
+        let pair = try TapeScanner.preview(folder:dir,session:source,atMS:[1_519,1_520,1_553,1_560],
+                                           playbackClock:true,check:{})
+        precondition(pair.map(\.atMS) == [1_519,1_520,1_553])
+        for (frame,ms) in zip(pair,[1_480,1_503,1_503]) { checkPicture(frame.rgb,ms,160*120*3) }
+        precondition(!ChapterFrames.usable(TapeThumbnail(atMS:0,rgb:[UInt8](repeating:0,count:160*120*3))))
+        precondition(ChapterFrames.usable(boundary[0]))
 
         // A missing frame at +480 ms, a part boundary, a short chapter
         // with no intact frame and a long dropout before the next picture.
@@ -93,12 +105,26 @@ enum TapeScannerTests {
         }
         print("PASS chapter pictures across part boundaries, short intervals and missing frames.")
 
+        var checks = 0
+        do {
+            _ = try TapeScanner.chapters(folder:dir,session:source,check:{
+                checks += 1
+                if checks == 2 { throw Cancelled() }
+            },progress:{ _ in preconditionFailure("Started decoding after cancelling the log read.") })
+            preconditionFailure("The optional log read swallowed cancellation.")
+        } catch is Cancelled {}
         // Cancel after the first actual picture has crossed the pipe.
         var cancel = false
         do {
             _ = try TapeScanner.scan(folder: dir, session: source, check: { if cancel { throw Cancelled() } },
                                      receive: { _ in cancel = true }, progress: { _ in })
             preconditionFailure("The scan ignored cancellation.")
+        } catch is Cancelled {}
+        cancel = false
+        do {
+            _ = try TapeScanner.chapters(folder:dir,session:source,check:{ if cancel { throw Cancelled() } },
+                                         progress:{ if $0 > 0.1 { cancel = true } })
+            preconditionFailure("The field scan ignored cancellation.")
         } catch is Cancelled {}
         let after = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
         precondition(before == after)

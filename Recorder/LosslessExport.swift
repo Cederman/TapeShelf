@@ -15,7 +15,7 @@ struct MKVMarker: Codable, Equatable, Sendable {
         }
         var result = [Self]()
         var ids = Set<UUID>()
-        for chapter in chapters.sorted(by:{ $0.atMS < $1.atMS }) {
+        for chapter in ApprovedChapter.numbered(chapters,origin:origin) {
             guard (origin..<end).contains(chapter.atMS) else {
                 throw ArchiveError("Move “\(chapter.title)” inside the recorded picture or sound.")
             }
@@ -25,7 +25,9 @@ struct MKVMarker: Codable, Equatable, Sendable {
             }
             result.append(Self(startMS:start,title:try ApprovedChapter.normalizedTitle(chapter.title)))
         }
-        if let first = result.first, first.startMS > 0 { result.insert(Self(startMS:0,title:"Opening"),at:0) }
+        if let first = result.first, first.startMS > 0 {
+            result.insert(Self(startMS:0,title:ApprovedChapter.openingTitle),at:0)
+        }
         return result
     }
 }

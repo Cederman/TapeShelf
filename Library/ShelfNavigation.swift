@@ -25,7 +25,8 @@ struct SearchPosition {
                 guard result == nil else { return nil }
                 result = Self(clip:take.id,name:mark.name,time:mark.atMS,target:.moment(mark.ribbonID))
             }
-            for chapter in take.edits.chapters where chapter.title.localizedStandardContains(query) {
+            let origin = entries[take.id]?.session?.segments.first?.startMS ?? take.project?.originMS ?? 0
+            for chapter in take.edits.chapterList(origin:origin) where chapter.title.localizedStandardContains(query) {
                 guard result == nil else { return nil }
                 result = Self(clip:take.id,name:chapter.title,time:chapter.atMS,target:.chapter(ChapterChoice(approval:chapter)))
             }

@@ -31,7 +31,6 @@ struct ChapterExport: View {
         let origin = model.ready?.session?.segments.first?.startMS ?? clip.project?.originMS ?? 0
         let markers = try? MKVMarker.snapshot(clip.edits.chapters,origin:origin,end:clip.duration)
         let count = markers?.count ?? clip.edits.chapters.count
-        let opening = count > clip.edits.chapters.count
         let title = count == 0 ? "Export MKV" : "Export MKV with " + Spoken.count(count,"chapter")
         let current = clip.lastExport?.chapters == markers
         VStack(alignment:.leading,spacing:6) {
@@ -61,7 +60,7 @@ struct ChapterExport: View {
                         }.buttonStyle(.plain).accessibilityLabel("Show exported MKV in Finder").help("Show in Finder")
                     }
                 } else {
-                    Text("Full recording · " + Paper.clock(clip.duration-origin) + (opening ? " · Includes Opening" : ""))
+                    Text("Full recording · " + Paper.clock(clip.duration-origin))
                         .foregroundStyle(Enamel.muted)
                 }
             }.font(style.note).fixedSize(horizontal:false,vertical:true)

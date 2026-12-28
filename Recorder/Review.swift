@@ -79,6 +79,25 @@ struct ApprovedChapter: Identifiable, Codable, Equatable, Sendable {
     // Only chapters we know are untouched belong to the removable batch.
     var automatic: Bool? = nil
     var isAutomatic: Bool { automatic == true && suggestedMS == atMS }
+    var numbered: Bool? = nil
+    var evidence: ChapterEvidence? = nil
+
+    // Older automatic entries used generated names. Without that explicit
+    // provenance even a title like “Chapter 2” belongs to the viewer.
+    var generated: Bool {
+        if let numbered { return numbered }
+        return isAutomatic && title.hasPrefix("Chapter ") && Int(title.dropFirst(8)) != nil
+    }
+
+    static let openingTitle = "Chapter 1"
+    static func numbered(_ saved: [Self], origin: Int) -> [Self] {
+        var sorted = saved.sorted { $0.atMS < $1.atMS }
+        let first = sorted.first?.atMS == origin ? 1 : 2
+        for i in sorted.indices where sorted[i].generated {
+            sorted[i].title = "Chapter \(i+first)"
+        }
+        return sorted
+    }
 
     // Keep both the QuickTime chapter track and MP4's compact chpl table
     // representable. The latter has byte-sized counts and title lengths.
@@ -166,7 +185,7 @@ struct MovieChapter: Codable, Equatable, Sendable {
 struct ChapterTrack {
     let entries: [MovieChapter]
     let duration: Int
-    var opening: String? { entries.first?.movieMS == 0 ? nil : "Opening" }
+    var opening: String? { entries.first?.movieMS == 0 || entries.isEmpty ? nil : ApprovedChapter.openingTitle }
     var sections: [(start: Int, end: Int, title: String)] {
         var items = entries.map { ($0.movieMS, $0.source.title) }
         if let opening { items.insert((0,opening), at: 0) }
@@ -254,7 +273,9 @@ struct ReviewLog: Codable {
             let range = ClipRange(start: originMS, end: min(end,duration))
             guard let plan = try? MovieChapter.mapped(chapters.map(\.source), duration: duration,
                                                       range: range, cuts: reviewedCuts ?? []),
-                  plan == chapters, openingChapterTitle == ChapterTrack(entries: plan, duration: frames*20).opening,
+                  plan == chapters,
+                  openingChapterTitle == ChapterTrack(entries: plan, duration: frames*20).opening ||
+                    (openingChapterTitle == "Opening" && plan.first?.movieMS != 0),
                   let length = try? ReviewedCut.retainedMS(reviewedCuts ?? [], duration: duration, range: range),
                   length == frames*20 else { return false }
             var index = 0

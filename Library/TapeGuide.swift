@@ -119,9 +119,9 @@ struct TapeGuide: View {
         case .review:
             step(1,"Archive · ⌘2","Use ⌘F to find a tape, moment or chapter. Press Return to select a match and again to open it. Capture Again in the ••• menu adds another pass to this tape. Use New Tape for a different cassette.")
             step(2,"Tape · ⌥⌘1","Drag the playhead to scrub the original recording. Space plays or pauses. J and L skip five seconds. Press ← or → to step one frame. ⇧⌘M adds a moment.")
-            step(3,"Read the timeline","Drag to seek. Stars mark moments and flags mark chapters. Choose Signals to see motion and audio. Press Z to see one minute in detail.")
+            step(3,"Read the timeline","Drag to seek. The strip shows samples. Pause for the picture at the playhead. Stars mark moments. Point to a flag for its time, then click to jump or check a possible start. Press Z for detail.")
             step(4,"Smart Trim · ⌥⌘2","Gold marks sections to check. Compare both sides and choose Keep or Remove. Coral stripes show cuts in the reviewed MP4. Select Likely Blanks can choose several cuts at once. Check each one before exporting.")
-            step(5,"Chapters · ⌥⌘3","Try Find Scenes on older recordings. Name a break and press Tab for the next title or Return for its controls. Use ⌘Z to undo an edit. Open the detected count to remove untouched chapters.")
+            step(5,"Chapters · ⌥⌘3","Chapter 1 starts at the beginning. Try Find Scenes or Scan Again for missed changes. Check hollow flags before adding chapters. Use the information button to compare both sides. Chapters never cut footage. Press ⌘Z to undo.")
             step(6,"Export the recording","In Chapters, Export MKV saves the full recording. For an MP4 with your cuts and chapters, press ⌘E in Smart Trim. A separate range uses only the In and Out points.")
             step(7,"Keep a backup","Choose ••• → Show Recording Folder. Back up the entire folder and Shelf.json from Add → Show Shelf Index. Double-click the .tapeshelf file after a move. Use Locate Recording to switch to a copy.")
         }

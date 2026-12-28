@@ -2,7 +2,9 @@
 
 # Tape Shelf
 
-Tape Shelf records VHS and 8 mm tapes on your Mac. Drag back to replay a scene while the tape keeps recording, or watch on your TV with AirPlay. Play the original in Archive whenever you like. Export a lossless MKV with chapters or trim gaps for a smaller MP4.
+Tape Shelf records VHS and 8 mm tapes on your Mac. Drag back to replay a scene while the tape keeps recording, or watch on your TV with AirPlay. Find and name chapters in Archive, then save the full recording as a lossless MKV or share a smaller MP4. Both can carry your chapters.
+
+[Watch the 28-second demo](https://cederman.github.io/tapeshelf-site/#demo) · [På svenska](https://cederman.github.io/tapeshelf-site/sv/)
 
 [Install a release](#install-on-a-mac) · [Build from source](#build-from-source) · [Hardware](#what-to-plug-in) · [First recording](#your-first-recording) · [Updates](#automatic-updates) · [Contribute](#how-to-contribute)
 
@@ -10,13 +12,11 @@ Tape Shelf records VHS and 8 mm tapes on your Mac. Drag back to replay a scene w
 
 You need an **Apple silicon Mac running macOS 26 or later**. You can install a release or [build the app yourself](#build-from-source). Both include the capture driver and video tools. Neither requires an Apple developer account.
 
-Already have Tape Shelf? Wait until recording, file checks, recovery and exports are complete, then quit the app before replacing it.
+Already have Tape Shelf? Wait until recording, file checks, recovery and exports are complete, then quit the app before replacing it. If you have a 0.x version, install the disk image once to switch to public updates.
 
 ### Install a release
 
-Open [GitHub Releases](https://github.com/Cederman/TapeShelf/releases). If there’s no release yet, [build from source](#build-from-source).
-
-Under **Assets** on the latest release, download [TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg) and `SHA256SUMS.txt`. In Terminal, check the disk image.
+Download [TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg) and [SHA256SUMS.txt](https://github.com/Cederman/TapeShelf/releases/latest/download/SHA256SUMS.txt) from the [latest release](https://github.com/Cederman/TapeShelf/releases/latest). In Terminal, check the disk image.
 
 ```sh
 shasum -a 256 ~/Downloads/TapeShelf.dmg
@@ -96,9 +96,15 @@ If Viewfinder or AirPlay says **Playback looks paused**, check the player. A qui
 
 For a full pass, cue the player and start recording on the Mac before you press Play. You can [drag back to replay](RECORDING.md#watch-while-recording) while recording continues. To [watch on TV](ARCHIVE.md#watch-on-an-airplay-tv), click **AirPlay** in Viewfinder once you see a picture and choose your TV. **⌘3** opens the illustrated player guide.
 
-In **Archive** (⌘2), open **Chapters** to name the breaks Tape Shelf found while recording. Try **Find Scenes** on an older tape. Choose **Export MKV** for the full recording or use **Smart Trim** to preview cuts for an MP4.
+## Find a scene again
 
-The little TV in the illustration lights up during setup and shows export progress. To hear it switch on and off, choose **Tape Shelf → CRT Sound Effects**. The sounds are off by default and stay out of recordings and exports.
+Open **Archive** (⌘2) and choose **Chapters**. Name the scenes Tape Shelf found during recording. For a closer look, choose **Find Scenes** or **Scan Again**. The full scan uses Apple’s Vision framework on your Mac to compare footage on both sides of a break. A swim at the dock and supper indoors can become separate chapters even if the blue screen between them lasts only a moment.
+
+Choose **Preview** to watch the transition. A solid flag jumps to a chapter. A hollow flag marks a possible start for you to check. When you have chapters, Chapter 1 covers the opening of the recording.
+
+Adding a chapter keeps all the footage. Choose **Export MKV** for the full recording. To shorten an MP4, review cuts separately in **Smart Trim**. Tape Shelf adjusts the chapter times to match the footage you keep.
+
+The little TV in the illustration shows export progress. To hear it switch on and off, choose **Tape Shelf → CRT Sound Effects**. The sounds are off by default and stay out of recordings and exports.
 
 [Player controls](PLAYBACK.md) · [Recording and storage](RECORDING.md) · [Archive and AirPlay](ARCHIVE.md) · [Smart Trim and Chapters](SMART-TRIM.md)
 

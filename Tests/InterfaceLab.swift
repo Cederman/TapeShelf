@@ -39,13 +39,19 @@ import SwiftUI
         screen.showGuide = { [weak self] in self?.guide() }
         model.live = { [weak self] in self?.monitor() }
         model.blocked = true
-        Self.populate(model,root:root)
+        Self.populate(model,root:root,possibleChapter:true)
         addWindows()
     }
 
-    static func populate(_ model: ShelfModel, root: URL) {
+    static func populate(_ model: ShelfModel, root: URL, possibleChapter: Bool = false) {
         FixtureShelf.populate(model,root:root)
-        model.rehearsalSeed = ReviewDeskTests.seed
+        model.rehearsalSeed = { desk,clip in
+            ReviewDeskTests.seed(desk,clip)
+            if possibleChapter && desk.fixture {
+                desk.suggestions.append(TapeChapter(atMS:76_000,kind:.resume,strength:0.4,
+                    detail:"Check the picture after a signal break.",possible:true,beforeMS:68_960))
+            }
+        }
     }
 
     private func addWindows() {

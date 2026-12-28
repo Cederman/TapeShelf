@@ -51,9 +51,24 @@ struct ReviewSlice: Identifiable {
 
 struct ChapterChoice: Identifiable {
     let approval: ApprovedChapter
+    var number = 0
+    var derived = false
     var id: String { approval.suggestedMS.map { "hint-\($0)" } ?? approval.id.uuidString }
     var atMS: Int { approval.atMS }
     var title: String { approval.title }
+    var label: String {
+        let name = "Chapter \(number)"
+        return title == name ? name : name + " · " + title
+    }
+
+    static func current(_ rows: [Self], at ms: Int) -> Self? {
+        var low = 0, high = rows.count
+        while low < high {
+            let i = (low+high)/2
+            if rows[i].atMS <= ms { low = i+1 } else { high = i }
+        }
+        return low == 0 ? nil : rows[low-1]
+    }
 }
 
 struct DeskSource: Hashable {
@@ -70,7 +85,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
     let title: String
     let announcement: String
 
-    init(previous: TapeEdits, saved: TapeEdits, duration: Int, undo: Bool) {
+    init(previous: TapeEdits, saved: TapeEdits, duration: Int, undo: Bool, origin: Int = 0) {
         let trim = previous.removals != saved.removals || previous.kept != saved.kept
         page = trim ? .gaps : .chapters
         if undo {
@@ -84,7 +99,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
             let omitted = Self.omitted(by:saved,duration:duration)
             announcement = title + ". " + Spoken.count(saved.removals.count,"cut") + ", " + Spoken.time(omitted,precise:true) + " omitted from the reviewed MP4."
         } else {
-            announcement = title + ". " + Spoken.count(saved.chapters.count,"chapter") + " saved."
+            announcement = title + ". " + Spoken.count(saved.chapterList(origin:origin).count,"chapter") + " saved."
         }
     }
 
@@ -105,6 +120,10 @@ struct SavedReviewEdit: Identifiable, Equatable {
     }
     @Published var gapID: String?
     @Published var chapterID: String?
+    @Published private(set) var originMS = 0
+    @Published var checkingStart: Int?
+    // Choosing the same flag again should reveal a card scrolled out of view.
+    @Published private(set) var flagRequest = UUID()
     struct ChapterFocus: Equatable {
         let id: String
         let request = UUID()
@@ -123,11 +142,15 @@ struct SavedReviewEdit: Identifiable, Equatable {
     func saveName(_ model: ShelfModel) -> Bool {
         guard let draft = pendingName else { return true }
         guard self === model.reviewDraft.desk, let clip = model.take,
-              let index = clip.edits.chapters.firstIndex(where:{ $0.id == draft.id }) else { return false }
-        var chapter = clip.edits.chapters[index]
+              let row = chapters(clip.edits).first(where:{ $0.approval.id == draft.id }) else { return false }
+        var chapter = row.approval
         let text = draft.text.trimmingCharacters(in:.whitespacesAndNewlines)
-        chapter.title = text.isEmpty ? "Chapter \(index+1)" : text
-        guard edit(model,{ try $0.approve(chapter) }) else { return false }
+        chapter.title = text.isEmpty ? "Chapter \(row.number)" : text
+        if chapter.title == row.title { pendingName = nil; return true }
+        chapter.numbered = text.isEmpty ? true : nil
+        if row.derived { chapter.id = UUID() }
+        guard edit(model,{ try $0.approve(chapter,origin:originMS,resetName:text.isEmpty) }) else { return false }
+        if row.derived { chapterID = chapter.id.uuidString }
         pendingName = nil
         return true
     }
@@ -207,16 +230,49 @@ struct SavedReviewEdit: Identifiable, Equatable {
     }
 
     func chapters(_ plan: TapeEdits) -> [ChapterChoice] {
-        plan.chapters.map(ChapterChoice.init).sorted { $0.atMS < $1.atMS }
+        let list = plan.chapterList(origin:originMS)
+        return list.enumerated().map { index,chapter in
+            ChapterChoice(approval:chapter,number:index+1,derived:index == 0 && list.count > plan.chapters.count)
+        }
     }
 
     func select(_ row: ChapterChoice, in model: ShelfModel, editTitle: Bool = true) {
         guard saveName(model) else { return }
         model.player.pause()
+        checkingStart = nil
         model.player.seek(row.atMS)
         centerMS = row.atMS
         if editTitle { focusChapter(row.id) }
-        else { chapterID = row.id; focus = nil }
+        else { chapterID = row.id; focus = nil; flagRequest = UUID() }
+    }
+
+    func check(_ item: TapeEdits.Possible, in model: ShelfModel) {
+        guard saveName(model) else { return }
+        model.player.pause()
+        if let clip = model.take { chapterID = ChapterChoice.current(chapters(clip.edits),at:item.atMS)?.id }
+        checkingStart = item.atMS
+        flagRequest = UUID()
+        centerMS = item.atMS
+        model.player.seek(item.atMS)
+    }
+
+    func decide(_ item: TapeEdits.Possible, at time: Int?, in model: ShelfModel) {
+        guard saveName(model), let clip = model.take, clip.edits.pending.contains(item) else { return }
+        if let time, !(originMS..<clip.duration).contains(time) { issue = "Choose a frame in this recording."; return }
+        let saved = edit(model) { plan in
+            if let time {
+                let entry = ApprovedChapter(atMS:time,title:ApprovedChapter.openingTitle,suggestedMS:item.atMS,
+                    numbered:true,evidence:item.evidence)
+                try plan.approve(entry,origin:originMS)
+            } else { plan.dismiss(item) }
+        }
+        guard saved else { return }
+        checkingStart = nil
+        if let time {
+            focusChapter("hint-\(item.atMS)")
+            model.player.pause()
+            model.player.seek(time)
+        } else { chapterID = ChapterChoice.current(chapters(clip.edits),at:item.atMS)?.id }
     }
 
     func select(_ gap: ReviewSlice, in model: ShelfModel) {
@@ -245,13 +301,11 @@ struct SavedReviewEdit: Identifiable, Equatable {
     }
 
     func removeChapter(_ row: ChapterChoice, model: ShelfModel) {
-        guard saveName(model) else { return }
+        guard !row.derived, saveName(model) else { return }
         model.player.pause()
         chapterID = row.id
-        guard edit(model,{ plan in
-            plan.chapters.removeAll { $0.id == row.approval.id }
-            if let time = row.approval.suggestedMS { plan.dismissed.insert(time) }
-        }), let clip = model.take else { return }
+        guard edit(model,{ $0.removeChapter(row.approval.id,origin:originMS) }), let clip = model.take else { return }
+        checkingStart = nil
         let rest = chapters(clip.edits)
         if let next = rest.first(where:{ $0.atMS > row.atMS }) ?? rest.last {
             focusChapter(next.id)
@@ -262,7 +316,8 @@ struct SavedReviewEdit: Identifiable, Equatable {
     func removeDetected(_ model: ShelfModel) {
         guard saveName(model) else { return }
         model.player.pause()
-        if edit(model,{ $0.removeAutomaticChapters() }), let clip = model.take {
+        if edit(model,{ $0.removeAutomaticChapters(origin:originMS) }), let clip = model.take {
+            checkingStart = nil
             chapterID = selectedChapter(chapters(clip.edits))?.id
         }
     }
@@ -271,22 +326,32 @@ struct SavedReviewEdit: Identifiable, Equatable {
         // A rescan can finish while the user is typing. Leave the field
         // editor and its Undo history alone.
         guard self === model.reviewDraft.desk else { return }
-        let origin = model.ready?.session?.segments.first?.startMS ?? 0
-        guard edit(model,detected:true,{ $0.addScenes(found,origin:origin) }) else { return }
+        guard edit(model,detected:true,{
+            $0.addScenes(found,origin:originMS,replacing:true,editing:pendingName?.id)
+        }) else { return }
         suggestions = found
+        checkingStart = nil
         analyzed = true
         if let clip = model.take { chapterID = selectedChapter(chapters(clip.edits))?.id }
     }
 
     func placeChapter(_ row: ChapterChoice?, at time: Int, model: ShelfModel) {
         guard saveName(model), let clip = model.take else { return }
-        let origin = model.ready?.session?.segments.first?.startMS ?? 0
-        guard time >= origin, time < clip.duration else { issue = "Choose a point inside the recording."; return }
+        guard time >= originMS, time < clip.duration else { issue = "Choose a point inside the recording."; return }
+        if row == nil, let existing = chapters(clip.edits).first(where:{ $0.atMS == time }) {
+            select(existing,in:model)
+            return
+        }
+        if row == nil, let item = clip.edits.pending.first(where:{ $0.atMS == time }) {
+            decide(item,at:time,in:model)
+            return
+        }
         model.player.pause()
         var chapter = row.flatMap { entry in clip.edits.chapters.first { $0.id == entry.approval.id } }
-            ?? ApprovedChapter(atMS:time,title:clip.edits.nextTitle)
+            ?? ApprovedChapter(atMS:time,title:ApprovedChapter.openingTitle,numbered:true)
         chapter.atMS = time
-        if edit(model,{ try $0.approve(chapter) }) {
+        if edit(model,{ try $0.approve(chapter,origin:originMS) }) {
+            checkingStart = nil
             focusChapter(ChapterChoice(approval:chapter).id)
             model.player.seek(time)
         }
@@ -313,24 +378,26 @@ struct SavedReviewEdit: Identifiable, Equatable {
         var next = previous
         do {
             try change(&next)
+            if next.chapters != previous.chapters { next.renumber(origin:originMS) }
             guard next != previous else { issue = nil; return true }
             let marks = (model.ready?.session?.moments.map(\.atMS) ?? []) + clip.moments.map(\.atMS)
             try next.checked(duration:clip.duration,marks:marks)
             guard apply(next,model:model,clip:clip) else { return false }
             if next.chapters != previous.chapters && model.latest == clip.mkv { model.latest = nil }
-            if detected {
+            if detected && !previous.chapters.contains(where:\.isAutomatic) && previous.possible == nil {
                 let existing = Set(previous.chapters.map(\.id))
                 let added = next.chapters.filter { $0.isAutomatic && !existing.contains($0.id) }
                 changes = changes.map { old in
                     var plan = old.edits
-                    plan.mergeDetected(added)
+                    plan.mergeDetected(added,origin:originMS)
+                    plan.possible = next.possible
                     return (plan,old.selection)
                 }
             } else {
                 changes = Array(changes.suffix(19)) + [(previous,chapterID)]
             }
             issue = nil
-            savedEdit = SavedReviewEdit(previous:previous,saved:next,duration:clip.duration,undo:false)
+            savedEdit = SavedReviewEdit(previous:previous,saved:next,duration:clip.duration,undo:false,origin:originMS)
             return true
         } catch { issue = error.localizedDescription; return false }
     }
@@ -346,6 +413,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
             }
             if apply(prior,model:model,clip:clip) {
                 changes.removeLast()
+                checkingStart = nil
                 if page == .chapters {
                     let rows = chapters(prior)
                     if let row = rows.first(where:{ $0.id == selection }) ?? selectedChapter(rows) {
@@ -355,7 +423,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
                     } else { chapterID = nil }
                 }
                 issue = nil
-                savedEdit = SavedReviewEdit(previous:clip.edits,saved:prior,duration:clip.duration,undo:true)
+                savedEdit = SavedReviewEdit(previous:clip.edits,saved:prior,duration:clip.duration,undo:true,origin:originMS)
             }
         } catch { issue = error.localizedDescription }
     }
@@ -382,6 +450,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
 
     func load(_ source: DeskSource, clip: TakeLink, session: ArchiveSession?) async {
         guard !fixture else { return }
+        originMS = session?.segments.first?.startMS ?? clip.project?.originMS ?? 0
         guard source.ready, let session, session.finished, clip.matches(session) else {
             if !source.ready { stopScan() }
             return
@@ -395,7 +464,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
             }
             stopScan()
             resetScan()
-            activity = nil; loadIssue = nil; film = []; pair = []
+            activity = nil; loadIssue = nil; film = []; pair = []; checkingStart = nil
         }
         let same = current == source
         current = source
@@ -455,16 +524,14 @@ struct SavedReviewEdit: Identifiable, Equatable {
     func scan(clip: TakeLink, session: ArchiveSession, model: ShelfModel) {
         guard !findingScenes, !readingLog, !loadingFilm, !fixture else { return }
         stopScan()
-        let id = scanID, report = activity
+        let id = scanID
         scanProgress = 0
         findingScenes = true
         scanIssue = nil
         scanner = Task.detached(priority:.utility) { [weak self,weak model] in
             do {
                 var last = -1
-                var detector = TapeScenes.Detector(clock:session.media.clock)
-                let tiles = try TapeScanner.scan(folder:clip.folder,session:session,check:{ try Task.checkCancellation() },
-                                                 receive:{ detector.observe($0) }) { value in
+                let result = try TapeScanner.chapters(folder:clip.folder,session:session,check:{ try Task.checkCancellation() }) { value in
                     let percent = Int(99*value)
                     guard percent > last else { return }
                     last = percent
@@ -474,9 +541,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
                     }
                 }
                 try Task.checkCancellation()
-                let found = detector.results(activity:report)
-                try Task.checkCancellation()
-                await self?.finish(id,clip:clip,found:found,film:tiles,error:nil,model:model)
+                await self?.finish(id,clip:clip,found:result.chapters,film:result.thumbnails,error:nil,model:model)
             } catch {
                 await self?.finish(id,clip:clip,found:nil,film:[],error:error.localizedDescription,model:model)
             }
@@ -496,7 +561,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
 
     func comparisonFrame(at ms: Int) -> TapeThumbnail? {
         if fixture { return film.min { abs($0.atMS-ms) < abs($1.atMS-ms) } }
-        return pair.last { $0.atMS <= ms && ms-$0.atMS < 40 }
+        return pair.first { $0.atMS == ms }
     }
     func loadPair(at times: [Int], clip: TakeLink, session: ArchiveSession?) async {
         guard !fixture, !times.allSatisfy({ comparisonFrame(at:$0) != nil }) else { return }
@@ -505,7 +570,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
         do {
             try await Task.sleep(for:.milliseconds(170))
             let job = Task.detached(priority:.utility) {
-                try TapeScanner.preview(folder:clip.folder,session:session,atMS:times,check:{ try Task.checkCancellation() })
+                try TapeScanner.preview(folder:clip.folder,session:session,atMS:times,playbackClock:true,check:{ try Task.checkCancellation() })
             }
             let result = try await withTaskCancellationHandler(operation:{ try await job.value },onCancel:{ job.cancel() })
             if !Task.isCancelled { pair = result }

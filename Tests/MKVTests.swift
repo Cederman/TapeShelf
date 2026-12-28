@@ -69,7 +69,7 @@ enum MKVTests {
         var original = chapters
         let export = try plan(original.reversed())
         original[0].title = "Changed after export began"
-        precondition(export.markers.map(\.startMS) == [0,2_040,5_016,6_520] && export.markers.map(\.title) == ["Opening"]+names)
+        precondition(export.markers.map(\.startMS) == [0,2_040,5_016,6_520] && export.markers.map(\.title) == ["Chapter 1"]+names)
         let explicit = try plan([ApprovedChapter(atMS:0,title:"Start")])
         precondition(explicit.markers.count == 1)
         let shifted = try MKVMarker.snapshot([ApprovedChapter(atMS:2_040,title:"Recovered")],origin:2_016,end:7_016)

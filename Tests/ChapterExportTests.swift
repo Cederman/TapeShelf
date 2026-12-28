@@ -142,9 +142,9 @@ enum ChapterExportTests {
         precondition(before == ["Fixture"])
 
         let movie = try ReviewJob().export(selections:[selection],options:options)
-        try inspect(movie,tools:tools,starts:[0]+targets,names:["Opening"]+titles,length:1_000)
+        try inspect(movie,tools:tools,starts:[0]+targets,names:["Chapter 1"]+titles,length:1_000)
         let log: ReviewLog = try LocalStore.load(movie.deletingPathExtension().appendingPathExtension("json"))
-        precondition(log.validMap && log.openingChapterTitle == "Opening" && log.chapters?.map(\.movieMS) == targets)
+        precondition(log.validMap && log.openingChapterTitle == "Chapter 1" && log.chapters?.map(\.movieMS) == targets)
         precondition(log.chapters?.map(\.source.id) == approvals.map(\.id))
         precondition(log.chapters?.map(\.source.suggestedMS) == approvals.map(\.suggestedMS))
         precondition(log.blackFrames >= 4 && CatalogStore.playbackLog(movie,for:session) == nil)

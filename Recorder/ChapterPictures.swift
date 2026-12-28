@@ -39,6 +39,49 @@ struct ChapterFrames {
     // The contact sheet and the export aim for the same intact frame.
     static func target(_ start: Int) -> Int { start + 480 }
 
+    static func usable(_ tile: TapeThumbnail) -> Bool {
+        guard tile.rgb.count == 160*120*3 else { return false }
+        var lit = 0, blue = 0
+        for i in stride(from:0,to:tile.rgb.count,by:15) {
+            let r = Int(tile.rgb[i]), g = Int(tile.rgb[i+1]), b = Int(tile.rgb[i+2])
+            if 3*r+6*g+b > 235 { lit += 1 }
+            if r < 50 && g < 55 && b > 130 { blue += 1 }
+        }
+        return lit > 380 && blue < 480
+    }
+
+    // A black leader is part of the opening. Look farther into that
+    // chapter for its cover without moving the start or borrowing a picture
+    // from the next chapter. Bound both the batch and the total requests.
+    private static func opening(in span: Range<Int>, folder: URL, source: ArchiveSession,
+                                tools: MediaTools, check: () throws -> Void) throws -> TapeThumbnail? {
+        var next = span.lowerBound, count = 0
+        for part in source.segments where part.videoFrames > 0 && part.endMS > next {
+            try check()
+            if part.startMS >= span.upperBound || count >= 128 { break }
+            let rows = try PacketInfo.checkedRows(SegmentPaths(folder,part).journal,part:part)
+            var batch = [PacketInfo]()
+            for packet in rows where packet.video && packet.complete && span.contains(packet.sessionMS) {
+                guard packet.sessionMS >= next else { continue }
+                batch.append(packet)
+                count += 1
+                let stride = count <= 64 ? 480 : max(1_000,(span.count-30_000)/64)
+                next = max(next+stride,packet.sessionMS+stride-40)
+                if batch.count == 64 {
+                    let frames = try TapeScanner.pictures(batch,in:part,folder:folder,tools:tools,check:check)
+                    if let cover = frames.first(where:usable) { return cover }
+                    batch.removeAll(keepingCapacity:true)
+                }
+                if count == 128 { break }
+            }
+            if !batch.isEmpty {
+                let frames = try TapeScanner.pictures(batch,in:part,folder:folder,tools:tools,check:check)
+                if let cover = frames.first(where:usable) { return cover }
+            }
+        }
+        return nil
+    }
+
     // Consume the same checked video packets used for preflight. Stay inside
     // this chapter even for adjacent markers, dropouts and part boundaries.
     mutating func consider(_ packet: PacketInfo, part: Int) {
@@ -69,7 +112,12 @@ struct ChapterFrames {
         }
         guard let best = selection.picks[0], let part = source.segments.first(where:{ $0.id == best.part }) else { return nil }
         try check()
-        return try TapeScanner.pictures([best.packet],in:part,folder:folder,tools:MediaTools.locate(),check:check).first
+        let tools = try MediaTools.locate()
+        let picture = try TapeScanner.pictures([best.packet],in:part,folder:folder,tools:tools,check:check).first
+        if span.lowerBound == source.segments.first?.startMS, let picture, !usable(picture) {
+            return try opening(in:span,folder:folder,source:source,tools:tools,check:check)
+        }
+        return picture
     }
 
     func write(_ source: ArchiveSession, folder: URL, stage: URL, tools: MediaTools,
@@ -85,7 +133,14 @@ struct ChapterFrames {
                 guard frames.count == batch.count else { throw ArchiveError("Check chapter pictures in " + part.stem + ".") }
                 for (pick,picture) in zip(batch,frames) {
                     try check()
-                    pictures.append(try MKVPicture(picture,index:pick.key,stage:stage))
+                    var cover = picture
+                    if pick.key == 0, !Self.usable(picture) {
+                        let end = starts.count > 1 ? starts[1] : source.lengthMS
+                        guard let frame = try Self.opening(in:starts[0]..<end,folder:folder,source:source,
+                                                           tools:tools,check:check) else { continue }
+                        cover = frame
+                    }
+                    pictures.append(try MKVPicture(cover,index:pick.key,stage:stage))
                     progress(pictures.count)
                 }
             }

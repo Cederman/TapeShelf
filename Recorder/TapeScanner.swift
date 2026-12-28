@@ -16,8 +16,8 @@ extension TapeThumbnail {
     }
 }
 
-/// Read only checked local originals. No proxy, generated gap frames, sound, or
-/// temporary media participate in scene detection.
+/// Read only checked local originals. A verified log can corroborate a
+/// picture change. Missing readings never imply silence or veto a scene.
 enum TapeScanner {
     private struct Sample {
         let partID: Int
@@ -35,7 +35,33 @@ enum TapeScanner {
     // Bound the worst case for out-of-order parts by actual picture count.
     private static let maxSamples = (256 << 20) / (48 * 36 * 3)
 
-    static func scan(folder: URL, session: ArchiveSession, check: () throws -> Void,
+    struct Result {
+        let thumbnails: [TapeThumbnail]
+        let chapters: [TapeChapter]
+    }
+
+    static func chapters(folder: URL, session: ArchiveSession, check: () throws -> Void,
+                         progress: (Double) -> Void) throws -> Result {
+        try check()
+        // A missing log only removes corroborating evidence. Never
+        // swallow a cancellation reported during the optional read.
+        var interruption: Error?
+        let readings = try? RecordingSignals.read(folder:folder,session:session) {
+            do { try check() }
+            catch { interruption = error; throw error }
+        }
+        if let interruption { throw interruption }
+        try check()
+        let review = ChapterScan(media:session.media,readings:readings ?? [])
+        let film = try scan(folder:folder,session:session,check:check,review:review,receive:{ _ in },
+                            progress:{ progress(0.95 * $0) })
+        let found = try review.results(check:check)
+        try check()
+        progress(1)
+        return Result(thumbnails:film,chapters:found)
+    }
+
+    static func scan(folder: URL, session: ArchiveSession, check: () throws -> Void, review: ChapterScan? = nil,
                      receive: (SceneFrame) -> Void,
                      progress: (Double) -> Void) throws -> [TapeThumbnail] {
         try check()
@@ -75,7 +101,7 @@ enum TapeScanner {
             let samples = picks[part.id] ?? []
             let base = 0.05 + 0.94 * Double(part.id - 1) / count
             try autoreleasepool {
-                try decode(tools, folder: folder, part: part, samples: samples, seek: false, check: check) { tile in
+                func sample(_ tile: TapeThumbnail) {
                     pending[tile.atMS] = SceneFrame(atMS:tile.atMS,rgb:reduced(tile.rgb))
                     while let next = remaining.first, let frame = pending.removeValue(forKey:next.ms) {
                         receive(frame)
@@ -84,6 +110,15 @@ enum TapeScanner {
                     if tiles.contains(tile.atMS) { thumbnails.append(tile) }
                     let fraction = Double(tile.atMS - part.startMS) / Double(max(1, part.duration))
                     progress(base + 0.94 * fraction / count)
+                }
+                if let review {
+                    let selected = Set(samples.map(\.ms))
+                    try inspect(tools,folder:folder,part:part,check:check) { packet,tile in
+                        review.observe(tile,complete:packet.complete)
+                        if selected.contains(tile.atMS) { sample(tile) }
+                    }
+                } else {
+                    try decode(tools,folder:folder,part:part,samples:samples,seek:false,check:check,receive:sample)
                 }
             }
             progress(0.05 + 0.94 * Double(part.id) / count)
@@ -97,8 +132,10 @@ enum TapeScanner {
 
     /// Return the original picture covering each requested instant. Missing,
     /// damaged and out-of-range pictures have no substitute. Results are
-    /// unique, in source order, and carry actual packet times.
+    /// unique and in source order. The comparison view uses the player's
+    /// grid (including its single-tick clock correction) instead of raw PTS.
     static func preview(folder: URL, session: ArchiveSession, atMS: [Int],
+                        playbackClock: Bool = false,
                         check: () throws -> Void) throws -> [TapeThumbnail] {
         try check()
         guard atMS.count <= 64 else { throw ArchiveError("Choose fewer pictures to preview at once.") }
@@ -108,8 +145,24 @@ enum TapeScanner {
         if times.isEmpty { return [] }
         let tools = try MediaTools.locate()
         var choices = [Int:Sample]()
+        let grid = playbackClock && source.media.clock != .sessionPTS
+        let ticks = Set(times.map { $0/40*40 })
+        var previous: (row:PacketInfo,part:SegmentInfo)?
         for part in source.segments where part.videoFrames > 0 {
             try check()
+            if grid {
+                guard ticks.contains(where:{ (part.startMS-80..<part.endMS+80).contains($0) }) else { continue }
+                let rows = try autoreleasepool { try PacketInfo.checkedRows(SegmentPaths(folder, part).journal, part: part) }
+                for row in rows where row.video {
+                    let t = TapeScenes.snap(row.sessionMS)
+                    if ticks.contains(t-40), let prior = previous, ReviewGrid.holds(prior.row,until:row) {
+                        choices[t-40] = Sample(prior.row,in:prior.part)
+                    }
+                    if ticks.contains(t) { choices[t] = row.complete ? Sample(row,in:part) : nil }
+                    previous = (row,part)
+                }
+                continue
+            }
             let requested = times.filter { (part.startMS..<part.endMS).contains($0) }
             guard !requested.isEmpty else { continue }
             let rows = try autoreleasepool { try PacketInfo.checkedRows(SegmentPaths(folder, part).journal, part: part) }
@@ -136,6 +189,15 @@ enum TapeScanner {
             }
         }
         try check()
+        if playbackClock {
+            let decoded = Dictionary(uniqueKeysWithValues:images.map { ($0.atMS,$0.rgb) })
+            // Associate comparisons with the exact request. Two points
+            // 33 ms apart can be different frames or a hole on a 480i tape.
+            return times.compactMap { ms in
+                guard let choice = choices[grid ? ms/40*40 : ms], let rgb = decoded[choice.ms] else { return nil }
+                return TapeThumbnail(atMS:ms,rgb:rgb)
+            }
+        }
         return images.sorted { $0.atMS < $1.atMS }
     }
 
@@ -176,7 +238,7 @@ enum TapeScanner {
 
     // Exact 10:3 area reduction in both axes suppresses single-pixel noise.
     // Each destination pixel overlaps four source pixels on either axis.
-    private static func reduced(_ pixels: [UInt8]) -> [UInt8] {
+    static func reduced(_ pixels: [UInt8]) -> [UInt8] {
         let weights = [[3,3,3,1], [2,3,3,2], [1,3,3,3]]
         var result = [UInt8](repeating: 0, count: 48 * 36 * 3)
         for y in 0..<36 {
@@ -201,6 +263,31 @@ enum TapeScanner {
             }
         }
         return result
+    }
+
+    // Scale even and odd lines separately. The second field can show an
+    // entirely different scene. Only journal timestamps identify frames.
+    // Reset the pipe clock so rounding never merges two adjacent packets.
+    private static func inspect(_ tools: MediaTools, folder: URL, part: SegmentInfo, check: () throws -> Void,
+                                receive: (PacketInfo,TapeThumbnail) -> Void) throws {
+        let paths = SegmentPaths(folder,part)
+        let input = try MasterInput(paths.master,part:part,check:check)
+        if part.videoFrames > 0 {
+            let rows = try PacketInfo.checkedRows(paths.journal,part:part)
+            let media = part.media
+            let filter = "setpts=N*\(media.frameRateDenominator)/(\(media.frameRate)*TB),scale=160:120:flags=area:interl=1,format=rgb24"
+            let args = MediaTools.base + ["-filter_threads","1","-threads:v","4","-c:v","ffv1",
+                "-max_pixels",String(media.width*media.height),"-protocol_whitelist","fd","-f","matroska","-i","fd:",
+                "-map","0:v:0","-vf",filter,"-fps_mode:v","passthrough","-threads:v","1","-c:v","rawvideo",
+                "-pix_fmt","rgb24","-f","rawvideo","pipe:1"]
+            let decoder = try MasterDecoder(tools.ffmpeg,arguments:args,source:input.source,part:part,background:true)
+            for packet in rows where packet.video {
+                let pixels = try decoder.read(160*120*3,check:check)
+                receive(packet,TapeThumbnail(atMS:packet.sessionMS,rgb:Array(pixels)))
+            }
+            try decoder.finish(check:check)
+        }
+        try input.confirm()
     }
 
     // Keep the filter shallow even on a ten-minute part. pts is on the

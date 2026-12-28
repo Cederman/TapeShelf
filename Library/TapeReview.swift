@@ -222,14 +222,17 @@ struct TapeReview: View {
     private func readout(_ tape: TakeLink, tight: Bool) -> some View {
         let precise = tape.duration < 10_000
         return AtPlayhead(position:player.position) { ms in
+            let shown = player.position.frame?.stamp ?? ms
+            let label = player.running ? "Playing" : "At playhead"
+            let missing = player.position.frame.map { $0.location == nil } ?? false
             HStack(alignment:.firstTextBaseline,spacing:6) {
-                if !tight { Text("Position").foregroundStyle(Enamel.muted) }
-                Text(Paper.clock(ms,precise:precise)).font(style.body.weight(.semibold))
+                if !tight { Text(label).foregroundStyle(Enamel.muted) }
+                Text(player.running && !precise ? Paper.clock(ms) : Paper.time(shown)).font(style.body.weight(.semibold))
                 Text("of").foregroundStyle(Enamel.muted)
                 Text(Paper.clock(tape.duration,precise:precise)).foregroundStyle(Enamel.muted)
             }.monospacedDigit().font(style.label).fixedSize()
-                .reading("Playback position",Spoken.time(ms,precise:true)+" of "+Spoken.time(tape.duration,precise:true))
-                .help(Paper.time(ms)+" of "+Paper.time(tape.duration))
+                .reading(label,Spoken.time(shown,precise:true)+" of "+Spoken.time(tape.duration,precise:true)+(missing ? ", no picture at this time" : ""))
+                .help(label + " · " + Paper.time(shown)+" of "+Paper.time(tape.duration))
         }
     }
 
@@ -266,7 +269,14 @@ struct TapeReview: View {
         let showRange = desk.page == .notes && (draft.changing || !tape.edits.custom)
         return VStack(spacing:compact ? 5 : 8) {
             ActivityTrack(desk:desk,player:player,notes:notes,plan:tape.edits,
-                          trim:showRange ? effectiveTrim : ClipRange(),compact:compact,canSwitchTools:!draft.changing)
+                          trim:showRange ? effectiveTrim : ClipRange(),compact:compact,canSwitchTools:!draft.changing) { flag in
+                guard !draft.changing, desk.saveName(model) else { return }
+                desk.page = .chapters
+                switch flag {
+                case .start(let row): desk.select(row,in:model,editTitle:false)
+                case .possible(let item): desk.check(item,in:model)
+                }
+            }
             HStack(spacing:tight ? 6 : 9) {
                 HStack(spacing:3) {
                     playbackKeys()
@@ -275,6 +285,16 @@ struct TapeReview: View {
                 readout(tape,tight:tight)
                 outputKeys()
                 Spacer(minLength:0)
+                Button(action:desk.toggleSignals) {
+                    HStack(spacing:4) {
+                        Image(systemName:"waveform")
+                        if !tight { Text("Signals").font(style.label.weight(.medium)) }
+                    }
+                    .foregroundStyle(desk.showsSignals ? Enamel.mint : Enamel.type)
+                }
+                .accessibilityLabel("Motion and audio signals")
+                .accessibilityValue(desk.showsSignals ? "Shown" : "Hidden")
+                .help(desk.showsSignals ? "Hide the motion and audio graphs" : "Show motion and peak audio from the signal log")
                 magnification(tape,tight:tight)
                 if player.available {
                     StillButton(saver:model.screen.stills,enabled:!player.auditioning && !model.transferring) { ask in
@@ -545,10 +565,16 @@ struct TapeReview: View {
         .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(current ? Sleeve.teal : style.strong ? style.edge : Paper.kraft,
                                                                lineWidth:current ? 2 : style.stroke))
     }
-    private func inspector(_ clip: TakeLink,compact: Bool,short: Bool) -> some View {
+    private func inspector(_ clip: TakeLink,compact: Bool,short: Bool,narrow: Bool) -> some View {
         VStack(spacing:0) {
             if desk.page == .chapters {
                 ChapterNavigator(desk:desk,model:model,clip:clip,compact:compact)
+                if desk.checkingStart == nil || desk.findingScenes {
+                    VStack(alignment:.leading,spacing:5) {
+                        ChapterActions(desk:desk,model:model,player:player,clip:clip)
+                    }
+                    .padding(.horizontal,compact ? 11 : 15).padding(.top,compact ? 6 : 9)
+                }
             }
             ScrollViewReader { reader in
                 ScrollView {
@@ -567,7 +593,8 @@ struct TapeReview: View {
                                     .font(style.label).fixedSize(horizontal:false,vertical:true)
                                 Button("Show Chapters") { desk.page = .chapters }.buttonStyle(DeckButton(compact:true))
                             }
-                        case .chapters: ChapterReview(desk:desk,model:model,player:player,clip:clip,compact:compact)
+                        case .chapters:
+                            ChapterReview(desk:desk,model:model,player:player,clip:clip,compact:compact,narrow:narrow)
                         }
                         if short && desk.page == .gaps && playbackLimit == nil {
                             Divider()
@@ -583,19 +610,31 @@ struct TapeReview: View {
                         player.pause()
                         desk.issue = nil
                     }
-                    if page == .chapters, let id = desk.chapterID { reader.scrollTo(id) }
+                    if page == .chapters, let time = desk.checkingStart { reader.scrollTo("check-\(time)",anchor:.top) }
+                    else if page == .chapters, let id = desk.chapterID { reader.scrollTo(id) }
                     else if page == .notes, draft.changing { reader.scrollTo("range",anchor:.center) }
                     else if page == .notes, let id = draft.selectedNote { reader.scrollTo(id,anchor:.center) }
                     else { reader.scrollTo("inspector",anchor:.top) }
                 }
                 .onChange(of:desk.gapID) { _,_ in reader.scrollTo("inspector",anchor:.top) }
                 .onChange(of:desk.chapterID) { _,id in
-                    if desk.page == .chapters, let id { reader.scrollTo(id) }
+                    if desk.page == .chapters, let id, desk.checkingStart == nil { reader.scrollTo(id) }
+                }
+                .onChange(of:desk.checkingStart) { _,time in
+                    if desk.page == .chapters, let time { reader.scrollTo("check-\(time)",anchor:.top) }
+                }
+                .onChange(of:desk.flagRequest) { _,_ in
+                    guard desk.page == .chapters else { return }
+                    if let time = desk.checkingStart { reader.scrollTo("check-\(time)",anchor:.top) }
+                    else if let id = desk.chapterID { reader.scrollTo(id) }
                 }
                 .onChange(of:desk.focus) { _,focus in
                     if let focus, desk.page == .chapters { reader.scrollTo(focus.id) }
                 }
                 .onChange(of:desk.issue) { _,issue in if issue != nil { reader.scrollTo("inspector",anchor:.top) } }
+                .onChange(of:desk.scanIssue) { _,issue in
+                    if desk.page == .chapters && issue != nil { reader.scrollTo("inspector",anchor:.top) }
+                }
                 .onChange(of:draft.changing) { _,opened in
                     if opened { reader.scrollTo("range",anchor:.center) }
                 }
@@ -612,8 +651,15 @@ struct TapeReview: View {
             }
             if desk.page == .chapters {
                 Divider()
-                ChapterExport(desk:desk,model:model,clip:clip)
-                    .padding(.horizontal,compact ? 11 : 15).padding(.vertical,compact ? 7 : 10).background(Enamel.face)
+                Group {
+                    if compact, let time = desk.checkingStart,
+                       let decision = decision(at:time,clip:clip) {
+                        decision
+                    } else {
+                        ChapterExport(desk:desk,model:model,clip:clip)
+                    }
+                }
+                .padding(.horizontal,compact ? 11 : 15).padding(.vertical,compact ? 7 : 10).background(Enamel.face)
             } else if !short && desk.page == .gaps && playbackLimit == nil {
                 Divider()
                 EditFooter(desk:desk,model:model,clip:clip)
@@ -622,6 +668,13 @@ struct TapeReview: View {
         }
         .background(Paper.recess)
         .animation(reduced ? nil : TapeMotion.hover,value:desk.page)
+    }
+
+    private func decision(at time: Int,clip: TakeLink) -> ChapterDecision? {
+        let row = desk.chapters(clip.edits).first { $0.atMS == time && !$0.derived }
+        let item = clip.edits.pending.first { $0.atMS == time }
+        guard row != nil || item != nil else { return nil }
+        return ChapterDecision(desk:desk,model:model,player:player,time:time,row:row,item:item)
     }
 
     private func workstation(_ clip: TakeLink,size: CGSize) -> some View {
@@ -638,7 +691,7 @@ struct TapeReview: View {
                 }
                 .padding(gutter)
                 Divider()
-                inspector(clip,compact:compact,short:size.height < 474)
+                inspector(clip,compact:compact,short:size.height < 474,narrow:side < 460)
                     .frame(width:side)
             }
             Divider()

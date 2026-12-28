@@ -38,7 +38,7 @@ final class CaptureScenes: @unchecked Sendable {
 
     func chapters(activity: TapeActivity) -> [TapeChapter] {
         // Called only at Stop, after the last part has passed verification.
-        // Leave room for Opening in a reviewed MP4.
+        // Leave room for Chapter 1 at the start of a reviewed MP4.
         if let pending { submit(pending) }
         pending = nil
         return queue.sync { detector.results(activity:activity,limit:ApprovedChapter.maximumCount-1) }

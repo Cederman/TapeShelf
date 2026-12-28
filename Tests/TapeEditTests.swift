@@ -2,7 +2,60 @@
 import Foundation
 
 enum TapeEditTests {
+    private static func rescan() throws {
+        var plan = TapeEdits()
+        func marker(_ time: Int, possible: Bool = false) -> TapeChapter {
+            TapeChapter(atMS:time,kind:.resume,strength:0.7,detail:"",possible:possible,beforeMS:time-2_000)
+        }
+        let found = [marker(14_000),marker(32_000),marker(55_000,possible:true)]
+        plan.addScenes(found,origin:2_000,replacing:true)
+        let list = plan.chapterList(origin:2_000)
+        precondition(list.map(\.atMS) == [2_000,14_000,32_000])
+        precondition(list.map(\.title) == ["Chapter 1","Chapter 2","Chapter 3"])
+        precondition(plan.pending.count == 1 && plan.chapters.count == 2)
+        let markers = try MKVMarker.snapshot(plan.chapters,origin:2_000,end:70_000)
+        precondition(markers.map(\.startMS) == [0,12_000,30_000] && markers.map(\.title) == list.map(\.title))
+        var moved = list[1]
+        moved.title = "Chapter 7"
+        moved.atMS += 400
+        try plan.approve(moved,origin:2_000)
+        plan.removeAutomaticChapters()
+        plan.dismiss(plan.pending[0])
+        let stored = try JSONEncoder().encode(plan)
+        var next = try JSONDecoder().decode(TapeEdits.self,from:stored)
+        next.addScenes([marker(14_040),marker(32_040),marker(55_040)],origin:2_000,replacing:true)
+        precondition(next == plan && next.chapters.map(\.id) == [moved.id] && next.chapters[0].atMS == 14_400)
+        precondition(next.chapters[0].title == "Chapter 7" && next.pending.isEmpty)
+        next.restoreScenes(origin:2_000)
+        precondition(next.pending.count == 1 && next.chapters.map(\.title) == ["Chapter 7","Chapter 3"])
+        try next.approve(ApprovedChapter(atMS:2_000,title:"Opening titles"),origin:2_000)
+        try next.approve(ApprovedChapter(atMS:12_000,title:"Dinner"),origin:2_000)
+        precondition(next.chapterList(origin:2_000).map(\.title) == ["Opening titles","Dinner","Chapter 7","Chapter 4"])
+        try next.checked(duration:70_000)
+        var cut = TapeEdits()
+        cut.include(.init(cut:ReviewedCut(startMS:0,endMS:4_000,reason:"Chosen")))
+        cut.addScenes([marker(3_000),marker(14_000),marker(55_000,possible:true)],replacing:true)
+        try cut.checked(duration:70_000)
+        precondition(cut.chapterList(origin:0).map(\.atMS) == [0,14_000])
+        let movie = try MovieChapter.mapped(cut.chapters,duration:70_000,cuts:cut.cuts)
+        precondition(movie.map(\.movieMS) == [10_000] && movie.first?.source.title == "Chapter 2")
+        // An older app may have moved or named a marker without removing
+        // the newer possible start. Never put two controls at one time.
+        var legacy = TapeEdits()
+        legacy.addScenes([marker(32_000,possible:true)])
+        legacy.chapters = [ApprovedChapter(atMS:32_000,title:"Chapter 1",suggestedMS:32_000,automatic:true)]
+        precondition(legacy.pending.isEmpty)
+        var movedDefault = legacy.chapters[0]
+        movedDefault.atMS += 400
+        try legacy.approve(movedDefault)
+        try legacy.approve(ApprovedChapter(atMS:16_000,title:"Chapter 8"))
+        precondition(legacy.pending.isEmpty && legacy.chapters.map(\.title) == ["Chapter 8","Chapter 3"])
+        precondition(!legacy.chapters[1].isAutomatic)
+        print("PASS chronological opening, recovered source, head cut, optional flags and moved or dismissed decisions after rescan.")
+    }
+
     static func run() throws {
+        try rescan()
         var longTape = TapeEdits()
         let scenes = (1...539).map { TapeChapter(atMS:$0*20_000,kind:.scene,strength:0.91,detail:"Test scene") }
         let manual = ApprovedChapter(atMS:40_000,title:"Åsa öppnar dörren")
@@ -12,7 +65,8 @@ enum TapeEditTests {
         var moved = longTape.chapters[1]
         moved.atMS += 400
         try longTape.approve(moved)
-        longTape.dismissed.insert(longTape.chapters.remove(at:3).suggestedMS!)
+        longTape.removeChapter(longTape.chapters[3].id,origin:0)
+        precondition(longTape.chapters[3].title == "Chapter 5" && longTape.dismissed == [80_000])
         let saved = try JSONEncoder().encode(longTape)
         var rescanned = try JSONDecoder().decode(TapeEdits.self,from:saved)
         rescanned.addScenes(scenes)
@@ -60,6 +114,18 @@ enum TapeEditTests {
         var returned = edits
         returned.addScenes([TapeChapter(atMS:70_000,kind:.resume,strength:1,detail:"Return")])
         precondition(returned.suggestions(runs,duration:span).map(\.cut) == proposed.map(\.cut))
+        var later = edits
+        later.addScenes([TapeChapter(atMS:71_040,kind:.resume,strength:1,detail:"Return",beforeMS:42_960),
+                         TapeChapter(atMS:52_000,kind:.scene,strength:0.2,detail:"Check",possible:true)])
+        precondition(later.suggestions(runs,duration:span).map(\.cut) == proposed.map(\.cut) && later.cuts.isEmpty)
+        later.include(proposed[1])
+        precondition(later.pending.isEmpty && later.cuts == [proposed[1].cut])
+        later.keep(runs[1])
+        precondition(later.pending.count == 1 && later.cuts.isEmpty)
+        var manualReturn = later.chapters[0]
+        manualReturn.title = "Return"
+        try later.approve(manualReturn)
+        precondition(later.protects(runs[1]))
         var named = returned.chapters[0]
         named.title = "Evening"
         try returned.approve(named)

@@ -361,7 +361,7 @@ import AppKit
         desk.film = many.chapters.enumerated().map { i,c in TapeThumbnail(atMS:c.atMS+480,rgb:film[(i*18)%film.count].rgb) }
         model.player.load(clip:clip.id,folder:nil,duration:duration,session:nil)
         let rows = desk.chapters(model.take!.edits)
-        precondition(rows.count == 539)
+        precondition(rows.count == 540 && rows.first?.derived == true)
         desk.chapterID = rows.first!.id
         try pair("long")
         var detected = many
@@ -378,14 +378,14 @@ import AppKit
         let step = { (delta: Int) in desk.step(delta,in:model) }
         desk.chapterID = rows.last!.id
         step(-1)
-        precondition(desk.chapterID == rows[537].id && model.player.point == 10_760_000)
+        precondition(desk.chapterID == rows[538].id && model.player.point == 10_760_000)
         step(-1)
-        precondition(desk.chapterID == rows[536].id && model.player.point == 10_740_000)
+        precondition(desk.chapterID == rows[537].id && model.player.point == 10_740_000)
         step(1)
         step(1)
         step(1)
         precondition(desk.selectedChapter(rows)?.atMS == 10_780_000 && desk.focus?.id == rows.last!.id)
-        print("PASS MKV receipt, stale and missing projects, 539 chapters in a three-hour review at both text sizes.")
+        print("PASS MKV receipt, stale and missing projects, 540 chapters in a three-hour review at both text sizes.")
     }
 
     // Reproduce clearing a title in the native field editor. Keep the
@@ -394,7 +394,7 @@ import AppKit
         let plan = model.take!.edits
         let undoCount = desk.changes.count
         var commits = 0
-        let name = ChapterName(model:model,desk:desk,rows:desk.chapters(plan),index:1,enabled:true,onCommit:{ commits += 1 })
+        let name = ChapterName(model:model,desk:desk,rows:desk.chapters(plan),index:2,enabled:true,onCommit:{ commits += 1 })
         let host = NSHostingView(rootView:name.frame(width:240,height:28))
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:240,height:28),
                               styleMask:[.borderless],backing:.buffered,defer:false)
@@ -532,7 +532,42 @@ import AppKit
         let found = model.take!.edits.chapters
         let sampleReceipt = InterfaceLab.sampleMKV(model)
         precondition(sampleReceipt?.chapters == 3 && sampleReceipt?.durationMS == 92_000)
-        precondition(found.map(\.title) == ["Chapter 1","Chapter 2"])
+        precondition(found.map(\.title) == ["Chapter 2","Chapter 3"])
+        let rows = desk.chapters(model.take!.edits)
+        precondition(rows.map(\.atMS) == [0,42_000,64_000] && rows[0].derived && rows[0].title == "Chapter 1")
+        var head = prior
+        var cuts = TapeEdits()
+        cuts.include(.init(cut:ReviewedCut(startMS:0,endMS:4_000,reason:"Head")))
+        cuts.addScenes([TapeChapter(atMS:4_000,kind:.scene,strength:1,detail:"")])
+        head.decisions = cuts
+        let trimmed = try MoviePreflight(head,captured:[])
+        precondition(!trimmed.opening && trimmed.firstRetainedMS == 4_000 && trimmed.chapters.first?.movieMS == 0)
+        precondition(trimmed.chapters.first?.source.title == "Chapter 1" && head.edits.chapters.first?.title == "Chapter 2")
+        precondition(ChapterChoice.current(rows,at:41_999)?.number == 1)
+        precondition(ChapterChoice.current(rows,at:42_000)?.number == 2)
+        let check = TapeChapter(atMS:76_000,kind:.resume,strength:0.4,detail:"",possible:true,beforeMS:72_960)
+        let original = model.take!.edits
+        let starts = desk.suggestions
+        desk.applyScenes(starts+[check],model:model)
+        let afterScan = model.take!.edits
+        let item = afterScan.pending.first!
+        desk.check(item,in:model)
+        precondition(desk.checkingStart == 76_000 && model.player.point == 76_000)
+        precondition(afterScan.chapters == original.chapters && afterScan.cuts == original.cuts)
+        try InterfaceTests.render(ArchiveView(model:model),as:"chapter-possible",width:1060,height:784)
+        try InterfaceTests.render(ArchiveView(model:model),as:"chapter-possible-large",width:706,height:522,enhanced:true)
+        desk.decide(item,at:nil,in:model)
+        precondition(model.take!.edits.pending.isEmpty && model.take!.edits.cuts == original.cuts)
+        desk.undo(model)
+        precondition(model.take!.edits == afterScan)
+        desk.decide(item,at:76_040,in:model)
+        precondition(model.take!.edits.chapters.last?.atMS == 76_040 && model.take!.edits.pending.isEmpty)
+        precondition(model.take!.edits.cuts == original.cuts)
+        desk.undo(model)
+        desk.undo(model)
+        precondition(model.take!.edits == original)
+        desk.suggestions = starts
+        desk.chapterID = "hint-64000"
         precondition(found.allSatisfy(\.isAutomatic))
         undoTyping(model,desk)
         desk.pendingName = (found[1].id,"Kväll hemma")

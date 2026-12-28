@@ -97,7 +97,17 @@ enum FullReviewTests {
         guard let scene = changes.first(where:{ $0.kind == .scene && abs($0.atMS-64_000) <= 1000 }) else {
             throw ArchiveError("Missing visual scene change near 64 seconds. Found \(changes.map(\.atMS)).")
         }
-        print("Full scan took \(Int(-scanStart.timeIntervalSinceNow*1000)) ms. On opening the project, chapters were already at \(automatic.map(\.atMS)) ms.")
+        let detailed = try TapeScanner.chapters(folder:folder,session:session,check:{},progress:{ _ in })
+        let starts = detailed.chapters.filter { !$0.possible }.map(\.atMS)
+        guard starts == [42_000,64_000] else {
+            throw ArchiveError("Expected the two exact chapter frames. Found \(detailed.chapters.map(\.atMS)), confirmed \(starts).")
+        }
+        var scanned = project.edits
+        scanned.addScenes(detailed.chapters,replacing:true)
+        precondition(scanned.chapterList(origin:0).map(\.atMS) == [0,42_000,64_000])
+        precondition(scanned.cuts.isEmpty && scanned.suggestions(report.runs,duration:session.lengthMS).map(\.cut) ==
+                     project.edits.suggestions(report.runs,duration:session.lengthMS).map(\.cut))
+        print("Full scan took \(Int(-scanStart.timeIntervalSinceNow*1000)) ms. Capture \(automatic.map(\.atMS)) ms, refined \(starts) ms.")
         guard automatic.map(\.atMS) == changes.map(\.atMS), automatic.allSatisfy(\.isAutomatic) else {
             throw ArchiveError("Capture found \(automatic.map(\.atMS)) ms. Find Scenes found \(changes.map(\.atMS)) ms.")
         }
@@ -128,13 +138,13 @@ enum FullReviewTests {
         print("PASS Archive reopened the renamed and moved chapter. A rescan respected removal. Restore brought back the other chapter.")
         let request = MovieSelection(folder,session:session,cuts:plan.cuts,chapters:plan.chapters)
         let copy = try ReviewJob().export(selections:[request],options:ReviewOptions(destination:root))
-        try ChapterExportTests.inspect(copy,tools:tools,starts:[0,45_000],names:["Opening","Kväll hemma"],length:73_000)
+        try ChapterExportTests.inspect(copy,tools:tools,starts:[0,45_000],names:["Chapter 1","Kväll hemma"],length:73_000)
         let log: ReviewLog = try LocalStore.load(copy.deletingPathExtension().appendingPathExtension("json"))
         precondition(log.validMap && log.frames == 3650 && log.chapters?[0].movieMS == 45_000)
         precondition(log.sourceMS(at:45_000) == 64_000 && log.movieMS(at:30_000) == nil)
         let after = try ArchiveSession.read(folder)
         precondition(after.segments.map(\.masterSHA256) == hashes && after.moments.count == 2)
         print("PASS 92 s synthetic PAL, \(sampled) pictures sampled, return 42 s, scene \(scene.atMS) ms, adjusted to 64 s.")
-        print("PASS FFprobe audio and video both 73 s, 3,650 pictures, Opening at 0 and Kväll hemma at 45 s, original references unchanged in \(Int(-start.timeIntervalSinceNow)) s.")
+        print("PASS FFprobe audio and video both 73 s, 3,650 pictures, Chapter 1 at 0 and Kväll hemma at 45 s, original references unchanged in \(Int(-start.timeIntervalSinceNow)) s.")
     }
 }

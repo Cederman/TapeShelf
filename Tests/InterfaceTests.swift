@@ -119,8 +119,89 @@ import SwiftUI
 
     // Keep a single native hierarchy mounted. Re-rendering a fresh snapshot
     // after each seek would miss a stale playhead subscription.
+    // Keep the real pointer in place. SwiftUI asks the window where the
+    // pointer is when it processes a move on its next update.
+    private final class FlagWindow: NSWindow {
+        var pointer = NSPoint(x:760,y:40)
+        override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
+    }
+
+    static func flagHints() throws {
+        let frame = NSRect(x:0,y:0,width:780,height:115)
+        let window = FlagWindow(contentRect:frame,styleMask:.borderless,backing:.buffered,defer:false)
+        window.acceptsMouseMovedEvents = true
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        let axis = TrackScale(span:0..<100_000,width:720)
+        var jumps = [Int]()
+        let flags = [0,24_000,41_000,41_080,74_000,99_800].enumerated().map { n,t -> ChapterFlag in
+            if t == 74_000 {
+                let item = TapeChapter(atMS:t,kind:.resume,strength:0.4,detail:"",possible:true,beforeMS:t-2_000)
+                return .possible(TapeEdits.Possible(atMS:t,evidence:ChapterEvidence(item)))
+            }
+            return .start(ChapterChoice(approval:ApprovedChapter(atMS:t,title:"Sample"),number:n+1))
+        }
+        let content = ChapterFlags(flags:flags,scale:axis,choose:{ jumps.append($0.id) })
+            .padding(.leading,30).padding(.top,6).frame(width:frame.width,height:frame.height,alignment:.topLeading)
+            .background(Enamel.night).tapeAppearance(ReadingStyle(large:false,strong:false))
+        let host = NSHostingView(rootView:content)
+        host.frame = frame
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x:-30000,y:-30000))
+        window.orderBack(nil)
+        func settle() {
+            RunLoop.main.run(until:Date().addingTimeInterval(0.1))
+            host.layoutSubtreeIfNeeded()
+            window.layoutIfNeeded()
+            CATransaction.flush()
+        }
+        settle()
+        func send(_ x: CGFloat,_ type: NSEvent.EventType = .mouseMoved) throws {
+            let point = NSPoint(x:x,y:frame.height-18)
+            window.pointer = point
+            guard let event = NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,
+                eventNumber:1,clickCount:type == .mouseMoved ? 0 : 1,pressure:0) else { throw ArchiveError("Missing pointer event.") }
+            if type == .mouseMoved { host.mouseMoved(with:event) }
+            window.sendEvent(event)
+            settle()
+        }
+        // Check for the hint below the lane, including on both edges.
+        // A help string alone does not prove a visible hover affordance.
+        for x: CGFloat in [32,202,325,563,738,763] {
+            try send(x)
+            guard let image = host.bitmapImageRepForCachingDisplay(in:frame) else { throw ArchiveError("No flag bitmap.") }
+            host.cacheDisplay(in:frame,to:image)
+            let sx = image.pixelsWide/780, sy = image.pixelsHigh/115
+            let lit = (33..<57).contains { y in
+                (0..<780).contains { column in
+                    guard let c = image.colorAt(x:column*sx,y:y*sy)?.usingColorSpace(.sRGB) else { return false }
+                    return min(c.redComponent,c.greenComponent,c.blueComponent) > 0.75
+                }
+            }
+            guard lit == (x != 763), jumps.isEmpty else { throw ArchiveError("Check chapter hover at x \(x).") }
+        }
+        try send(202,.leftMouseDown)
+        try send(202,.leftMouseUp)
+        precondition(jumps == [24_000])
+        print("PASS solid, hollow and grouped flag hints, both edges, no seek on hover and one jump on click.")
+    }
+
     static func cursor() throws {
         let player = FamilyPlayer(), desk = ReviewDesk()
+        let flags = [0,20_000,24_000,86_000,91_900].enumerated().map { index,t in
+            ChapterFlag.start(ChapterChoice(approval:ApprovedChapter(atMS:t,title:"Sample"),number:index+1))
+        }
+        let scale = TrackScale(span:0..<92_000,width:640)
+        let full = FlagGroup.visible(flags,scale:scale)
+        precondition(full.map { $0.items.count } == [1,2,2])
+        precondition(full.flatMap(\.items).map(\.id) == flags.map(\.id))
+        precondition(full.first?.hint == "Chapter 1 · Sample · 00:00:00.000 · Jump to start")
+        precondition(full[1].hint.contains("Choose a start"))
+        let zoom = TrackScale(span:20_000..<80_000,width:640)
+        precondition(FlagGroup.visible(flags,scale:zoom).map(\.id) == [20_000,24_000])
+        for flag in flags { precondition(scale.time(scale.x(flag.id)) == flag.id) }
+        precondition(zoom.time(-1) == 20_000 && zoom.time(641) == 80_000)
         player.load(clip:UUID(),folder:nil,duration:92_000,session:nil)
         precondition(!desk.showsSignals)
         desk.page = .gaps
@@ -130,7 +211,7 @@ import SwiftUI
         desk.page = .notes
         desk.toggleSignals()
         precondition(desk.showsSignals)
-        let bounds = NSRect(x:0,y:0,width:976,height:127)
+        let bounds = NSRect(x:0,y:0,width:976,height:135)
         let window = NSWindow(contentRect:bounds,styleMask:.borderless,backing:.buffered,defer:false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -148,7 +229,7 @@ import SwiftUI
             CATransaction.flush()
             guard let bitmap = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ArchiveError("No cursor bitmap.") }
             host.cacheDisplay(in:bounds,to:bitmap)
-            let sx = bitmap.pixelsWide/976, sy = bitmap.pixelsHigh/127
+            let sx = bitmap.pixelsWide/976, sy = bitmap.pixelsHigh/135
             func ink(_ col: Int) -> Int {
                 (32..<98).filter { row in
                     guard let c = bitmap.colorAt(x:col*sx,y:row*sy)?.usingColorSpace(.sRGB) else { return false }
@@ -160,9 +241,9 @@ import SwiftUI
                 throw ArchiveError("Cursor mismatch at \(position) ms, x \(x), white \(observed), scale \(sx)x\(sy)")
             }
         }
-        try check(23_000,x:282)
-        try check(69_000,x:742)
-        try check(46_000,x:512)
+        try check(23_000,x:294)
+        try check(69_000,x:746)
+        try check(46_000,x:520)
         desk.zoomed = true
         desk.centerMS = 30_000
         RunLoop.main.run(until:Date().addingTimeInterval(0.02))
@@ -742,6 +823,7 @@ import SwiftUI
         try CameraTests.run()
         try ConnectionTests.run()
         try cursor()
+        try flagHints()
         rapidCommands()
         try updateScreens()
         try InteractionTests.firstMenuUpdate()

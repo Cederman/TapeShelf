@@ -35,6 +35,7 @@ struct ChapterName: NSViewRepresentable {
 
         func selectRow(_ field: NSTextField) {
             owner.desk.titleField = field
+            if owner.enabled && owner.desk.checkingStart != nil { owner.desk.checkingStart = nil }
             if owner.enabled && owner.desk.chapterID != owner.row.id { owner.desk.chapterID = owner.row.id }
         }
         func controlTextDidBeginEditing(_ note: Notification) {

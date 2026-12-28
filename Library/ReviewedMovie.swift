@@ -8,13 +8,23 @@ struct MoviePreflight {
     let cuts: [ReviewedCut]
     let chapters: [MovieChapter]
     var opening: Bool { (chapters.first?.movieMS ?? 0) > 0 }
+    let firstRetainedMS: Int
 
     init(_ clip: TakeLink, captured: [Int]) throws {
         let plan = clip.edits
         try plan.checked(duration:clip.duration,marks:captured+clip.moments.map(\.atMS))
         cuts = plan.cuts
         length = try ReviewedCut.retainedMS(cuts,duration:clip.duration)
-        chapters = try MovieChapter.mapped(plan.chapters,duration:clip.duration,cuts:cuts)
+        var start = 0
+        for cut in cuts {
+            guard cut.startMS == start else { break }
+            start = cut.endMS
+        }
+        firstRetainedMS = start
+        // A head cut can turn a subsequent marker into the movie opening.
+        // Number that copy on the movie clock without editing the project.
+        let named = ApprovedChapter.numbered(plan.chapters,origin:start)
+        chapters = try MovieChapter.mapped(named,duration:clip.duration,cuts:cuts)
     }
 
     static func request(_ snapshot: TakeLink, current: TakeLink?, session: ArchiveSession?) throws -> MovieSelection {
@@ -93,9 +103,9 @@ struct ReviewedMovieSheet: View {
                     }
                     if result.opening {
                         HStack {
-                            Text("Opening").font(style.label)
-                            Text("Automatic").font(style.note).foregroundStyle(Enamel.muted)
+                            Text(ApprovedChapter.openingTitle).font(style.label)
                             Spacer()
+                            Text(Paper.time(result.firstRetainedMS)+"  →").font(style.code).foregroundStyle(Enamel.muted)
                             Text(Paper.time(0)).font(style.code).foregroundStyle(Enamel.mint)
                         }
                     }

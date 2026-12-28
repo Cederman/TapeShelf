@@ -303,12 +303,21 @@ struct TapeActivity: Equatable, Sendable {
 }
 
 extension TapeActivity {
+    static func read(folder: URL, session: ArchiveSession, bookmarks: [Int] = [],
+                     check: () throws -> Void = {}) throws -> TapeActivity {
+        let rows = try RecordingSignals.read(folder:folder,session:session,check:check)
+        return TapeActivity(durationMS:session.lengthMS,samples:rows,bookmarks:bookmarks+session.moments.map(\.atMS))
+    }
+}
+
+// The two review tools may read the same verified measurements. Only
+// Smart Trim groups them into runs and considers exclusions or bookmarks.
+enum RecordingSignals {
     // Read the fixed sibling file only. Hash and decode the same bytes,
     // returning no suggestions until the whole file and its counts match.
     // Cancellation is checked between 64 KiB reads. A three-hour log needs
     // only its compact sample values after each chunk is decoded.
-    static func read(folder: URL, session: ArchiveSession, bookmarks: [Int] = [],
-                     check: () throws -> Void = {}) throws -> TapeActivity {
+    static func read(folder: URL, session: ArchiveSession, check: () throws -> Void) throws -> [TapeSample] {
         try check()
         let length = session.lengthMS
         guard session.finished, length > 0, ArchiveSession.times.contains(length) else {
@@ -412,7 +421,7 @@ extension TapeActivity {
             if hole < excluded.count && excluded[hole].lowerBound < rows[i].endMS { rows[i].exclude() }
         }
         try check()
-        return TapeActivity(durationMS:length,samples:rows,bookmarks:bookmarks+session.moments.map(\.atMS))
+        return rows
     }
 
     // Bridge no missing footage in a recovered recording. The copied

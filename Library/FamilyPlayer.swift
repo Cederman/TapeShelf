@@ -33,6 +33,12 @@ struct AuditionPlan: Sendable {
 // including the static filmstrip and notes, on each 100 ms observation.
 @MainActor final class PlaybackPosition: ObservableObject {
     @Published fileprivate(set) var ms = 0
+    // Share the actual display buffer. A sampled tile can be seconds away.
+    @Published fileprivate(set) var frame: MasterSample?
+
+    fileprivate func invalidateFrame() {
+        if frame != nil { frame = nil }
+    }
 }
 
 struct AtPlayhead<Content: View>: View {
@@ -110,6 +116,7 @@ struct AtPlayhead<Content: View>: View {
     }
 
     func clear() {
+        position.invalidateFrame()
         releaseTV()
         master?.stop()
         master = nil
@@ -135,6 +142,7 @@ struct AtPlayhead<Content: View>: View {
         suspended = active
         if active {
             pause()
+            position.invalidateFrame()
             releaseTV()
             master.stop()
             localSeek = false
@@ -150,8 +158,8 @@ struct AtPlayhead<Content: View>: View {
         preview(plan,anchor:audition?.anchor ?? point)
     }
 
-    func previewChapter(atMS: Int) {
-        guard available, let plan = AuditionPlan(length:length,at:atMS) else { return }
+    func previewChapter(atMS: Int, compareFrom: Int? = nil) {
+        guard available, let plan = AuditionPlan(length:length,at:compareFrom ?? atMS,resume:atMS) else { return }
         preview(plan,anchor:atMS)
     }
 
@@ -172,6 +180,7 @@ struct AtPlayhead<Content: View>: View {
     }
 
     private func beginPlayback() {
+        position.invalidateFrame()
         auditionIssue = nil
         if live?.watchingReplay == true { live?.replay.leave(stopTV:true) }
         live?.air.stop(restoreSound:false)
@@ -205,6 +214,7 @@ struct AtPlayhead<Content: View>: View {
         if !auditioning { point = playbackTime }
         stopPlayback()
         if let audition { restore(audition.anchor) }
+        else if !onTV && !localSeek && !suspended { position.frame = master?.current }
     }
 
     private func stopPlayback() {
@@ -226,7 +236,11 @@ struct AtPlayhead<Content: View>: View {
     private func ended() {
         guard running else { return }
         if auditioning { pause() }
-        else { stopPlayback(); point = length }
+        else {
+            stopPlayback()
+            point = length
+            if !onTV { position.frame = master?.current }
+        }
     }
 
     private func playOriginal() {
@@ -244,6 +258,7 @@ struct AtPlayhead<Content: View>: View {
     }
 
     private func originalFailed(_ issue: Error) {
+        position.invalidateFrame()
         localSeek = false
         if auditioning {
             pause()
@@ -273,6 +288,7 @@ struct AtPlayhead<Content: View>: View {
     }
 
     func seek(_ ms: Int) {
+        position.invalidateFrame()
         if auditioning {
             stopPlayback()
             restore(ms)
@@ -299,13 +315,14 @@ struct AtPlayhead<Content: View>: View {
             #if PREVIEW_TEST
             self.submittedSeeks += 1
             #endif
-            master.show(min(self.length-1,target)) { [weak self] event in
-                guard let self else { return }
+            master.show(min(self.length-1,target)) { [weak self,weak master] event in
+                guard let self, let master, self.master === master, !self.onTV, !self.suspended else { return }
                 self.localSeek = false
                 if self.point != target { self.showOriginal(); return }
                 if case .failed(let issue) = event { self.originalFailed(issue); return }
                 if !self.available { self.available = true }
                 if self.running { self.playOriginal() }
+                else { self.position.frame = master.current }
             }
         }
     }
@@ -369,6 +386,7 @@ struct AtPlayhead<Content: View>: View {
         guard let tv, !onTV, available, !suspended, !auditioning, live?.hasCapture != true else { return }
         tvTimeout?.cancel()
         if running { point = playbackTime }
+        position.invalidateFrame()
         master?.stop()
         localSeek = false
         tvPlayback = AirPlaybackProgress()

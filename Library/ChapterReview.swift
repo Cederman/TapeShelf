@@ -5,8 +5,13 @@ import SwiftUI
 // bound the cache independently of the length of the tape.
 actor ChapterPictures {
     private var cache = [Range<Int>:TapeThumbnail]()
+    private var source: (UUID,String?)?
     func picture(clip: TakeLink, session: ArchiveSession, span: Range<Int>) throws -> TapeThumbnail? {
         try Task.checkCancellation()
+        if source?.0 != clip.id || source?.1 != clip.key {
+            cache.removeAll()
+            source = (clip.id,clip.key)
+        }
         if let saved = cache[span] { return saved }
         let frame = try ChapterFrames.preview(in:span,folder:clip.folder,session:session,check:{ try Task.checkCancellation() })
         if cache.count >= 48, let first = cache.keys.first { cache.removeValue(forKey:first) }
@@ -24,35 +29,34 @@ private struct ChapterPicture: View {
     let single: Bool
     @Environment(\.readingStyle) private var style
     @State private var still: CGImage?
+    @State private var loaded = false
     private var instant: Int { ChapterFrames.target(time) }
     private var sampled: CGImage? {
-        desk.tiles.filter { $0.time >= time && $0.time < end && $0.time <= time+900 }
+        guard desk.fixture || time != desk.originMS else { return nil }
+        return desk.tiles.filter { $0.time >= time && $0.time < end && $0.time <= time+900 }
             .min { abs($0.time-instant) < abs($1.time-instant) }?.image
     }
     var body: some View {
         Color.black
-            .frame(width:single ? 104 : nil,height:single ? 78 : 134)
+            .frame(width:single ? 92 : nil,height:single ? 77 : 124)
             .overlay {
                 if let picture = sampled ?? still {
                     Image(decorative:picture,scale:1).resizable().aspectRatio(contentMode:.fit)
+                } else if loaded {
+                    Text("No picture").font(style.note).foregroundStyle(Enamel.muted)
                 } else {
                     Image(systemName:"photo").foregroundStyle(Enamel.muted)
                 }
             }
-            .overlay(alignment:.bottomLeading) {
-                Text(Paper.clock(time,precise:true)).font(style.code).foregroundStyle(.white)
-                    .padding(.horizontal,5).padding(.vertical,3)
-                    .background(.black.opacity(0.82),in:RoundedRectangle(cornerRadius:4)).padding(4)
-                    .lineLimit(1).minimumScaleFactor(0.77)
-            }
             .clipShape(RoundedRectangle(cornerRadius:6))
             .task(id:[time,end,session == nil ? 0 : 1]) {
                 still = nil
+                loaded = false
                 guard time < end, sampled == nil, !desk.fixture, let session else { return }
                 do {
                     try await Task.sleep(for:.milliseconds(100))
                     let frame = try await desk.chapterPictures.picture(clip:clip,session:session,span:time..<end)
-                    if !Task.isCancelled { still = frame?.image }
+                    if !Task.isCancelled { still = frame?.image; loaded = true }
                 } catch { if !Task.isCancelled { desk.scanIssue = error.localizedDescription } }
             }
     }
@@ -69,12 +73,13 @@ struct ChapterNavigator: View {
     var body: some View {
         let list = desk.chapters(clip.edits)
         let count = list.filter { $0.approval.isAutomatic }.count
-        let removed = !clip.edits.dismissed.isEmpty
-        if !list.isEmpty || removed {
+        let removed = clip.edits.hasDismissed
+        let pending = clip.edits.pending
+        if !list.isEmpty || removed || !pending.isEmpty {
             HStack(spacing:6) {
                 if let active = desk.selectedChapter(list) {
                     FindingPicker(noun:"chapter",list:list,selected:active,
-                                  description:{ Paper.clock($0.atMS)+"  ·  "+$0.title },
+                                  description:{ Paper.clock($0.atMS,precise:true)+"  ·  "+$0.label },
                                   choose:{ desk.select($0,in:model) },step:{ desk.step($0,in:model) },
                                   concise:list.count > 9 && count > 0 && (compact || style.large))
                         .layoutPriority(1)
@@ -107,6 +112,36 @@ struct ChapterNavigator: View {
                           (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true)))
             }
             .padding(.horizontal,compact ? 11 : 15).padding(.top,compact ? 7 : 12)
+            HStack(spacing:6) {
+                AtPlayhead(position:model.player.position) { ms in
+                    if let here = ChapterChoice.current(list,at:ms) {
+                        Button {
+                            guard desk.saveName(model) else { return }
+                            desk.checkingStart = nil
+                            desk.focusChapter(here.id)
+                        } label: {
+                            Label((model.player.running ? "Playing" : "At playhead") + " · \(here.number)",systemImage:"scope")
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Enamel.mint)
+                        .accessibilityLabel("Show current chapter, " + here.label)
+                        .help("Show current chapter · " + here.label)
+                    }
+                }
+                Spacer(minLength:0)
+                if !pending.isEmpty {
+                    Menu {
+                        ForEach(pending) { item in
+                            Button("Check " + Paper.clock(item.atMS,precise:true)) { desk.check(item,in:model) }
+                        }
+                    } label: {
+                        Label("\(pending.count) to check",systemImage:"flag")
+                    }.menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityLabel(Spoken.count(pending.count,"possible chapter"))
+                    .help("Hollow flags are possible chapter starts. Only added chapters appear in exports.")
+                }
+            }
+            .font(style.label.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85)
+            .padding(.horizontal,compact ? 11 : 15).padding(.top,5)
         }
     }
 
@@ -130,37 +165,21 @@ extension FocusedValues {
     }
 }
 
-struct ChapterReview: View {
+// Keep scan, cancellation and insertion in reach on a long recording.
+struct ChapterActions: View {
     @ObservedObject var desk: ReviewDesk
     @ObservedObject var model: ShelfModel
     @ObservedObject var player: FamilyPlayer
     let clip: TakeLink
-    let compact: Bool
     @Environment(\.readingStyle) private var style
-    @Environment(\.studioCommands) private var commands
-    @State private var changing: ApprovedChapter?
-    @State private var previewID: String?
-    @FocusState private var focusedPreview: String?
-    @FocusState private var focusedRemove: String?
-    @State private var moveFocus: ReviewDesk.ChapterFocus?
     private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
-    private var timed: Bool { model.ready?.session?.media.clock == .sessionPTS }
     private var point: Int {
-        let time = min(max(0,clip.duration-1),player.point)
-        return timed ? time : time/40*40
-    }
-    private var single: Bool { compact || style.large }
-
-    private func preview(_ row: ChapterChoice) {
-        guard desk.saveName(model), player.link == clip.id else { return }
-        if player.auditioning && previewID == row.id { player.pause(); return }
-        desk.chapterID = row.id
-        previewID = row.id
-        player.previewChapter(atMS:row.atMS)
+        let t = min(max(0,clip.duration-1),player.point)
+        return model.ready?.session?.media.clock == .sessionPTS ? t : t/40*40
     }
 
-    @ViewBuilder private var scanControls: some View {
-        let scanned = desk.analyzed || !clip.edits.dismissed.isEmpty || clip.edits.chapters.contains { $0.suggestedMS != nil }
+    @ViewBuilder var body: some View {
+        let scanned = desk.analyzed || clip.edits.hasDismissed || clip.edits.possible != nil || clip.edits.chapters.contains { $0.suggestedMS != nil }
         if let progress = desk.scanProgress {
             HStack {
                 Text("Finding scenes").font(style.title)
@@ -170,7 +189,7 @@ struct ChapterReview: View {
                     .buttonStyle(DeckButton(compact:true)).accessibilityLabel("Cancel scene scan")
             }
             ProgressView(value:progress).tint(Enamel.mint).accessibilityLabel("Finding scenes")
-            Text("Cancelling keeps your saved chapters.").font(style.note).foregroundStyle(Enamel.muted)
+            Text("Checking both sides of each change. Cancel to keep your current list.").font(style.note).foregroundStyle(Enamel.muted)
         } else {
             HStack(spacing:6) {
                 Button {
@@ -181,7 +200,7 @@ struct ChapterReview: View {
                     Label(scanned ? "Scan Again" : "Find Scenes",systemImage:"viewfinder")
                 }.buttonStyle(DeckButton(finish:scanned ? .glass : .primary,compact:true))
                  .disabled(!enabled || desk.loadingFilm || desk.readingLog || player.auditioning)
-                 .help("Look for scene changes in the original pictures. Saved names, moves and removals stay in place.")
+                 .help("Check the full recording. This can refine detected starts and find changes missed during recording. Your names, moves and dismissals stay in place.")
                 Spacer(minLength:0)
                 Button { desk.placeChapter(nil,at:point,model:model) } label: {
                     Label("Add at Playhead",systemImage:"plus")
@@ -191,10 +210,40 @@ struct ChapterReview: View {
                 .help("Start a chapter at the current position.")
             }
             .lineLimit(1).minimumScaleFactor(0.88)
-            if let error = desk.scanIssue {
-                Text(error).font(style.label).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
-            }
         }
+    }
+}
+
+struct ChapterReview: View {
+    @ObservedObject var desk: ReviewDesk
+    @ObservedObject var model: ShelfModel
+    @ObservedObject var player: FamilyPlayer
+    let clip: TakeLink
+    let compact: Bool
+    let narrow: Bool
+    @Environment(\.readingStyle) private var style
+    @Environment(\.studioCommands) private var commands
+    @State private var changing: ApprovedChapter?
+    @State private var previewID: String?
+    @FocusState private var focusedPreview: String?
+    @FocusState private var focusedCover: String?
+    @FocusState private var focusedRemove: String?
+    @State private var moveFocus: ReviewDesk.ChapterFocus?
+    private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
+    private var timed: Bool { model.ready?.session?.media.clock == .sessionPTS }
+    private var point: Int {
+        let time = min(max(0,clip.duration-1),player.point)
+        return timed ? time : time/40*40
+    }
+    private var single: Bool { compact || narrow || style.large }
+
+    private func preview(_ row: ChapterChoice) {
+        guard desk.saveName(model), player.link == clip.id else { return }
+        if player.auditioning && previewID == row.id { player.pause(); return }
+        desk.checkingStart = nil
+        desk.chapterID = row.id
+        previewID = row.id
+        player.previewChapter(atMS:row.atMS)
     }
 
     private func canPreview(_ id: String) -> Bool {
@@ -203,12 +252,15 @@ struct ChapterReview: View {
 
     // Let AppKit end the text edit before moving focus. The same Return
     // must not play, move or remove anything.
-    private func focusTools(_ id: String) {
+    private func focusTools(_ row: ChapterChoice) {
+        // Naming a derived opening gives it a saved ID on the same keystroke.
+        let id = row.derived ? desk.chapterID ?? row.id : row.id
         DispatchQueue.main.async {
             guard commands.active, model.inReview, !model.showingExport, model.take?.id == clip.id,
                   desk === model.reviewDraft.desk, desk.page == .chapters, desk.chapterID == id, enabled else { return }
             FocusCues.shared.showKeyboardFocus()
             if canPreview(id) { focusedPreview = id }
+            else if row.derived && row.id == id { focusedCover = id }
             else if !player.auditioning { moveFocus = ReviewDesk.ChapterFocus(id:id) }
         }
     }
@@ -217,31 +269,48 @@ struct ChapterReview: View {
         let playing = player.auditioning && row.id == previewID
         return HStack(spacing:6) {
             Button { preview(row) } label: {
-                Label(playing ? "Stop" : "Preview",systemImage:playing ? "stop.fill" : "play.fill")
+                if single && row.approval.suggestedMS != nil {
+                    Image(systemName:playing ? "stop.fill" : "play.fill")
+                } else {
+                    Label(playing ? "Stop" : "Preview",systemImage:playing ? "stop.fill" : "play.fill")
+                }
             }.buttonStyle(DeckButton(compact:true))
                 .focusable(true).focused($focusedPreview,equals:row.id)
                 .disabled(!canPreview(row.id))
                 .accessibilityLabel(playing ? "Stop preview" : "Preview " + row.title)
                 .help("Play a few seconds on both sides, then return to this chapter.")
             Spacer(minLength:0)
-            TapeMenu(name:"Move " + row.title,radius:6,focusRequest:moveFocus?.id == row.id ? moveFocus?.request : nil) {
-                Button("Move to Playhead") { desk.placeChapter(row,at:point,model:model) }
-                Button("Adjust Time…") {
-                    guard desk.saveName(model) else { return }
-                    player.pause()
-                    desk.chapterID = row.id
-                    changing = model.take?.edits.chapters.first { $0.id == row.approval.id }
-                }
-            } label: { Image(systemName:"slider.horizontal.3").frame(width:28,height:28).contentShape(Rectangle()) }
-                .disabled(!enabled || player.auditioning)
-                .help(timed ? "Move to the playhead or adjust the start time." : "Move to the playhead or adjust the start by frame.")
-            Button { desk.removeChapter(row,model:model) } label: {
-                Image(systemName:"trash").frame(width:28,height:28).contentShape(Rectangle())
-            }.buttonStyle(.plain).focusable(true).focused($focusedRemove,equals:row.id)
-             .tapeFocus(focusedRemove == row.id,radius:6)
-             .disabled(player.auditioning)
-             .accessibilityLabel("Remove " + row.title)
-             .help("Remove this chapter. Undo restores it.")
+            if row.approval.suggestedMS != nil {
+                Button {
+                    desk.select(row,in:model,editTitle:false)
+                    if desk.issue == nil { desk.checkingStart = row.atMS }
+                } label: { Image(systemName:"info.circle").frame(width:23,height:25) }
+                .buttonStyle(.plain)
+                .help("Why here? Compare the pictures on both sides.")
+                .accessibilityLabel("Why here? Check the start of " + row.label)
+                .disabled(player.auditioning)
+            }
+            if !row.derived {
+                TapeMenu(name:"Move " + row.title,radius:6,focusRequest:moveFocus?.id == row.id ? moveFocus?.request : nil) {
+                    Button("Move to Playhead") { desk.placeChapter(row,at:point,model:model) }
+                    Button("Adjust Time…") {
+                        guard desk.saveName(model) else { return }
+                        player.pause()
+                        desk.checkingStart = nil
+                        desk.chapterID = row.id
+                        changing = model.take?.edits.chapters.first { $0.id == row.approval.id }
+                    }
+                } label: { Image(systemName:"slider.horizontal.3").frame(width:28,height:28).contentShape(Rectangle()) }
+                    .disabled(!enabled || player.auditioning)
+                    .help(timed ? "Move to the playhead or adjust the start time." : "Move to the playhead or adjust the start by frame.")
+                Button { desk.removeChapter(row,model:model) } label: {
+                    Image(systemName:"trash").frame(width:28,height:28).contentShape(Rectangle())
+                }.buttonStyle(.plain).focusable(true).focused($focusedRemove,equals:row.id)
+                 .tapeFocus(focusedRemove == row.id,radius:6)
+                 .disabled(player.auditioning)
+                 .accessibilityLabel("Remove " + row.title)
+                 .help("Remove this start to merge the chapters. Undo restores it.")
+            }
         }.disabled(!enabled)
          .focusedValue(\.chapterTools,true)
          .onKeyPress(keys:[.space],phases:.down) { key in
@@ -255,19 +324,36 @@ struct ChapterReview: View {
          }
     }
 
+    private func cover(_ row: ChapterChoice, end: Int, selected: Bool) -> some View {
+        let session = enabled && !desk.findingScenes ? model.ready?.session : nil
+        let label = "Go to " + row.label + ", " + Spoken.time(row.atMS,precise:true) + " through " + Spoken.time(end,precise:true)
+        return Button { desk.select(row,in:model) } label: {
+            ChapterPicture(desk:desk,clip:clip,session:session,time:row.atMS,end:end,single:single)
+                .overlay(alignment:.topLeading) {
+                    Text(String(row.number)).font(style.label.bold()).foregroundStyle(Color.white)
+                        .padding(.horizontal,6).padding(.vertical,2)
+                        .background(Color.black.opacity(0.82),in:RoundedRectangle(cornerRadius:4)).padding(4)
+                }
+        }
+        .buttonStyle(.plain)
+        .focused($focusedCover,equals:row.id).tapeFocus(focusedCover == row.id,radius:6)
+        .accessibilityLabel(label)
+        .help("Jump to " + row.label + " · " + Paper.clock(row.atMS,precise:true))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .disabled(!enabled)
+    }
+
     private func card(_ row: ChapterChoice, index: Int, list: [ChapterChoice], selected: Bool) -> some View {
         let layout = single ? AnyLayout(HStackLayout(spacing:8)) : AnyLayout(VStackLayout(spacing:7))
+        let end = index+1 < list.count ? list[index+1].atMS : clip.duration
+        let range = Paper.clock(row.atMS,precise:true) + " – " + Paper.clock(end,precise:true)
         return layout {
-            Button { desk.select(row,in:model) } label: {
-                ChapterPicture(desk:desk,clip:clip,session:enabled && !desk.findingScenes ? model.ready?.session : nil,
-                               time:row.atMS,end:index+1 < list.count ? list[index+1].atMS : clip.duration,single:single)
-            }.buttonStyle(.plain)
-                .accessibilityLabel("Go to " + row.title + ", " + Spoken.time(row.atMS,precise:true))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .disabled(!enabled)
-            VStack(spacing:6) {
+            cover(row,end:end,selected:selected)
+            VStack(alignment:.leading,spacing:5) {
+                Text(range).font(style.code).foregroundStyle(Enamel.muted)
+                    .lineLimit(1).minimumScaleFactor(0.72).help(range)
                 if model.ready?.state.canReview == true || desk.fixture {
-                    ChapterName(model:model,desk:desk,rows:list,index:index,enabled:enabled,onCommit:{ focusTools(row.id) })
+                    ChapterName(model:model,desk:desk,rows:list,index:index,enabled:enabled,onCommit:{ focusTools(row) })
                         .frame(height:style.large ? 30 : 25).disabled(!enabled)
                 } else {
                     Text(row.title).font(style.title).textSelection(.enabled)
@@ -291,11 +377,41 @@ struct ChapterReview: View {
         VStack(alignment:.leading,spacing:compact ? 8 : 12) {
             if list.isEmpty && !desk.findingScenes && clip.edits.dismissed.isEmpty {
                 Text(desk.analyzed ? "No chapters yet" : "Find chapter breaks").font(style.title).tapeHeading()
-                Text(desk.analyzed ? "Move the playhead to a scene and add a chapter." :
-                     "Find Scenes looks for changes in the original picture. Each break gets a name you can edit.")
+                Text("Start at the beginning or look for changes in the full recording. You can also export without chapters.")
                     .fixedSize(horizontal:false,vertical:true).font(style.label)
+                Button("Start chapters") { desk.placeChapter(nil,at:desk.originMS,model:model) }
+                    .buttonStyle(DeckButton(compact:true)).disabled(!enabled || player.auditioning)
             }
-            scanControls
+            if let error = desk.scanIssue {
+                Text(error).font(style.label).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
+            } else if !desk.analyzed && !desk.findingScenes && !list.isEmpty && desk.checkingStart == nil {
+                Text("Scan Again checks every frame for changes missed during recording.")
+                    .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+            }
+            if let time = desk.checkingStart {
+                ChapterInspection(desk:desk,model:model,player:player,clip:clip,time:time,
+                                  row:list.first(where:{ $0.atMS == time }),
+                                  item:clip.edits.pending.first(where:{ $0.atMS == time }),compact:compact)
+                    .id("check-\(time)")
+            }
+            if !clip.edits.pending.isEmpty {
+                DisclosureGroup {
+                    LazyVStack(alignment:.leading,spacing:8) {
+                        Text("Check a hollow flag before adding it. These starts stay out of exports.")
+                            .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+                        ForEach(clip.edits.pending) { item in
+                            HStack {
+                                Label(Paper.clock(item.atMS,precise:true),systemImage:"flag").font(style.code)
+                                Spacer()
+                                Button("Check start") { desk.check(item,in:model) }.buttonStyle(DeckButton(compact:true))
+                            }
+                            .disabled(!enabled)
+                        }
+                    }.padding(.top,6)
+                } label: {
+                    Text(Spoken.count(clip.edits.pending.count,"possible chapter")).font(style.title)
+                }
+            }
             if let active {
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:single ? 1 : 2),spacing:10) {
                     ForEach(Array(list.enumerated()),id:\.element.id) { index,row in
@@ -379,7 +495,7 @@ struct ChapterEditor: View {
                 Spacer()
                 Button("Cancel") { desk.issue = nil; dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save Chapter") {
-                    if desk.edit(model,{ try $0.approve(chapter) }) {
+                    if desk.edit(model,{ try $0.approve(chapter,origin:desk.originMS) }) {
                         desk.focusChapter(ChapterChoice(approval:chapter).id)
                         model.player.seek(chapter.atMS)
                         dismiss()

@@ -2,7 +2,17 @@
 
 ## Tape Shelf 1.0 · Build 35
 
-Record PAL tapes on an Apple silicon Mac, replay a scene while recording continues and watch on an AirPlay TV. Keep a lossless MKV with chapters or trim gaps for an MP4.
+Record PAL tapes on an Apple silicon Mac, replay a scene while recording continues and watch on an AirPlay TV.
+
+## Find your way through a tape
+
+Chapter 1 covers the opening. Use **Find Scenes** or **Scan Again** to look for changes in the recording. Tape Shelf uses Apple’s Vision framework on your Mac to compare scenes, even across a brief blue screen or a dropout.
+
+Hover over a flag to see its time and what it does. Solid flags jump to chapters. Hollow flags mark possible starts for you to check. **Preview** plays both sides of the transition. Pause to compare the frame at the white playhead with the player.
+
+Chapter markers leave the footage intact. **Export MKV** keeps the full lossless recording with embedded chapters. For a smaller MP4, choose any cuts separately in **Smart Trim**. Chapter times follow the edits.
+
+## During recording
 
 A quiet black picture can look like a lost signal. Viewfinder and AirPlay now show **Playback looks paused** when the picture and sound suggest the player has paused. The next picture comes straight through. This message never pauses your recording.
 
@@ -10,4 +20,6 @@ A quiet black picture can look like a lost signal. Viewfinder and AirPlay now sh
 
 You need an Apple silicon Mac running macOS 26 or later. Check `TapeShelf.dmg` against `SHA256SUMS.txt`, then drag Tape Shelf into Applications. The app uses ad hoc signing without Apple Developer ID or notarization. If macOS blocks the first launch, follow the [installation guide](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#install-on-a-mac).
 
-You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#build-from-source) without an Apple developer account. Update checks work without a GitHub account.
+If you have a 0.x version, wait for any recording, verification, recovery or export to finish. Quit Tape Shelf and install the disk image once. Future update checks work without a GitHub account.
+
+You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#build-from-source) without an Apple developer account.
