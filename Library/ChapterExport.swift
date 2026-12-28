@@ -37,7 +37,7 @@ struct ChapterExport: View {
             HStack(spacing:6) {
                 Button(title,action:export)
                     .buttonStyle(DeckButton(finish:.primary,compact:true))
-                    .disabled(model.fileBusy || desk.fixture || desk.findingScenes || model.ready?.state.canReview != true)
+                    .disabled(desk.fixture || desk.findingScenes || !model.canReviewOriginal)
                     .help("Copy the full picture and sound to Recording.mkv. Smart Trim, clip range and MP4 settings do not apply.")
                 Spacer(minLength:0)
                 Button(action:commands { desk.undo(model) }) {
@@ -46,7 +46,7 @@ struct ChapterExport: View {
                 }
                 .buttonStyle(DeckButton(compact:true))
                 .accessibilityLabel("Undo last trim or chapter change")
-                .disabled(!desk.canUndo(clip) || (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true)))
+                .disabled(!desk.canUndo(clip) || !desk.canEdit(in:model))
                 .help("Undo last trim or chapter change  ⌘Z")
             }.lineLimit(1).minimumScaleFactor(0.85)
             HStack(spacing:6) {

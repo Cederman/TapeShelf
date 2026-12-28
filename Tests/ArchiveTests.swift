@@ -72,6 +72,10 @@ import SwiftUI
         let desk = model.reviewDraft.desk
         let player = model.player
         let row = ChapterChoice(approval:ApprovedChapter(atMS:480,title:"Start"))
+        let clip = model.take!
+        precondition(desk.canPlayChapter(clip,in:model))
+        precondition(model.chapterPoint(519,in:clip) == 480)
+        precondition(model.chapterPoint(clip.duration,in:clip) == (clip.duration-1)/40*40)
         for action in [ReviewDesk.ChapterAction.seek, .play] {
             player.seek(0)
             desk.select(row,in:model,action:action)
@@ -95,6 +99,13 @@ import SwiftUI
         precondition(desk.focus == nil && player.previewAnchor == nil)
         precondition(player.point == 480 && player.master?.current?.stamp == 480)
         precondition(player.auditionIssue == nil && !model.screen.reviewAudio)
+
+        // Start in the inspector and stop from the matching card.
+        player.toggleChapterPreview(atMS:480)
+        precondition(player.previewAnchor == 480)
+        desk.select(row,in:model,action:.preview)
+        PreviewTests.wait { !player.pendingSeek }
+        precondition(!player.running && player.previewAnchor == nil && player.point == 480)
     }
 
     private static func scanCovers(_ model: ShelfModel, _ clip: TakeLink) throws {
@@ -104,6 +115,7 @@ import SwiftUI
         desk.film = [TapeThumbnail(atMS:480,rgb:[UInt8](repeating:255,count:160*120*3))]
         desk.findingScenes = true
         defer { desk.findingScenes = false; desk.film = film }
+        precondition(desk.canPlayChapter(clip,in:model))
         let cards = ChapterReview(desk:desk,model:model,player:model.player,clip:clip,compact:false,narrow:false)
             .tapeAppearance(ReadingStyle(large:false,strong:false))
             .frame(width:640,height:300,alignment:.top)

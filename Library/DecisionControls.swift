@@ -64,7 +64,7 @@ struct EvidencePair: View {
         [before,after].filter { (0..<clip.duration).contains($0) }
     }
     private var readable: Bool {
-        model.ready?.state.canReview == true && !model.fileBusy && (desk.page == .chapters || !desk.findingScenes)
+        model.canReviewOriginal && (desk.page == .chapters || !desk.findingScenes)
     }
     var body: some View {
         HStack(spacing:8) {

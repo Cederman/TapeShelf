@@ -75,7 +75,7 @@ struct TapeReview: View {
     private var fromFile: Bool { model.ready?.state.canReview == true }
     private var duration: Int { clip?.duration ?? 0 }
     private var effectiveTrim: ClipRange { draft.changing ? draft.trim : clip?.trim ?? ClipRange() }
-    private var canShow: Bool { fromFile && !model.fileBusy }
+    private var canShow: Bool { model.canReviewOriginal }
 
     private func changeTrim(_ start: Bool) {
         let span = clip?.duration ?? 0
@@ -675,7 +675,7 @@ struct TapeReview: View {
         let row = desk.chapters(clip.edits).first { $0.atMS == time && !$0.derived }
         let item = clip.edits.pending.first { $0.atMS == time }
         guard row != nil || item != nil else { return nil }
-        return ChapterDecision(desk:desk,model:model,player:player,time:time,row:row,item:item)
+        return ChapterDecision(desk:desk,model:model,player:player,clip:clip,time:time,row:row,item:item)
     }
 
     private func workstation(_ clip: TakeLink,size: CGSize) -> some View {

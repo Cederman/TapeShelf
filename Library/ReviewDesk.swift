@@ -206,6 +206,13 @@ struct SavedReviewEdit: Identifiable, Equatable {
     func savedEdit(for clip: TakeLink) -> SavedReviewEdit? {
         historyID == clip.id && historyKey == clip.key ? savedEdit : nil
     }
+
+    func canEdit(in model: ShelfModel) -> Bool { fixture || model.canReviewOriginal }
+
+    func canPlayChapter(_ clip: TakeLink, in model: ShelfModel) -> Bool {
+        canEdit(in:model) && model.player.available && model.player.link == clip.id && !model.transferring
+    }
+
     func canUndo(_ clip: TakeLink) -> Bool {
         historyID == clip.id && historyKey == clip.key && !changes.isEmpty
     }
@@ -252,7 +259,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
         checkingStart = nil
         centerMS = row.atMS
         if action == .preview {
-            model.player.previewChapter(atMS:row.atMS)
+            model.player.toggleChapterPreview(atMS:row.atMS)
             return
         }
         model.player.pause()
@@ -453,7 +460,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
             } catch { issue = error.localizedDescription; return false }
         }
         #endif
-        guard !model.fileBusy, model.ready?.state.canReview == true, let session = model.ready?.session,
+        guard model.canReviewOriginal, let session = model.ready?.session,
               clip.matches(session), clip.key != nil else {
             issue = "Finish any file work and locate the original recording first."
             return false

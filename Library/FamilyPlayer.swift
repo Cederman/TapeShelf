@@ -6,6 +6,7 @@ import SwiftUI
 // Half-open source ranges. A preview has its own short playback clock, but
 // the timeline, stills and bookmarks always use the full recording clock.
 struct AuditionPlan: Sendable {
+    static let contextMS = 2_400
     let ranges: [Range<Int>]
     var duration: Int { ranges.reduce(0) { $0 + $1.count } }
 
@@ -13,7 +14,7 @@ struct AuditionPlan: Sendable {
         let next = resume ?? at
         guard length > 0, ArchiveSession.times.contains(length),
               origin >= 0, at >= origin, next >= at, next <= length else { return nil }
-        let start = max(origin,at-2400), end = min(length,next+2400)
+        let start = max(origin,at-Self.contextMS), end = min(length,next+Self.contextMS)
         ranges = at == next ? [start..<end] : [start..<at,next..<end].filter { !$0.isEmpty }
         guard !ranges.isEmpty else { return nil }
     }
@@ -156,6 +157,11 @@ struct AtPlayhead<Content: View>: View {
               (try? ReviewedCut.retainedMS([cut],duration:length)) != nil,
               let plan = AuditionPlan(length:length,at:cut.startMS,resume:skip ? cut.endMS : nil) else { return }
         preview(plan,anchor:audition?.anchor ?? point)
+    }
+
+    func toggleChapterPreview(atMS: Int) {
+        if previewAnchor == atMS { pause() }
+        else { previewChapter(atMS:atMS) }
     }
 
     func previewChapter(atMS: Int, compareFrom: Int? = nil) {

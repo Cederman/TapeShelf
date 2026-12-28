@@ -111,8 +111,7 @@ struct ChapterNavigator: View {
                         restore.buttonStyle(DeckButton(compact:true))
                     }
                 }
-                .disabled(desk.findingScenes || model.player.auditioning ||
-                          (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true)))
+                .disabled(desk.findingScenes || model.player.auditioning || !desk.canEdit(in:model))
             }
             .padding(.horizontal,compact ? 11 : 15).padding(.top,compact ? 7 : 12)
             HStack(spacing:6) {
@@ -175,11 +174,7 @@ struct ChapterActions: View {
     @ObservedObject var player: FamilyPlayer
     let clip: TakeLink
     @Environment(\.readingStyle) private var style
-    private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
-    private var point: Int {
-        let t = min(max(0,clip.duration-1),player.point)
-        return model.ready?.session?.media.clock == .sessionPTS ? t : t/40*40
-    }
+    private var enabled: Bool { desk.canEdit(in:model) }
 
     @ViewBuilder var body: some View {
         let scanned = desk.analyzed || clip.edits.hasDismissed || clip.edits.possible != nil || clip.edits.chapters.contains { $0.suggestedMS != nil }
@@ -205,7 +200,7 @@ struct ChapterActions: View {
                  .disabled(!enabled || desk.loadingFilm || desk.readingLog || player.auditioning)
                  .help("Check the full recording. This can refine detected starts and find changes missed during recording. Your names, moves and dismissals stay in place.")
                 Spacer(minLength:0)
-                Button { desk.placeChapter(nil,at:point,model:model) } label: {
+                Button { desk.placeChapter(nil,at:model.chapterPoint(player.point,in:clip),model:model) } label: {
                     Label("Add at Playhead",systemImage:"plus")
                 }
                 .buttonStyle(DeckButton(compact:true))
@@ -232,22 +227,24 @@ struct ChapterReview: View {
     @FocusState private var focusedCover: String?
     @FocusState private var focusedRemove: String?
     @State private var moveFocus: ReviewDesk.ChapterFocus?
-    private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
+    private var enabled: Bool { desk.canEdit(in:model) }
     private var timed: Bool { model.ready?.session?.media.clock == .sessionPTS }
-    private var point: Int {
-        let time = min(max(0,clip.duration-1),player.point)
-        return timed ? time : time/40*40
-    }
+    private var point: Int { model.chapterPoint(player.point,in:clip) }
     private var single: Bool { compact || narrow || style.large }
 
-    private var canPlay: Bool { enabled && player.available && player.link == clip.id && !model.transferring }
+    private var canPlay: Bool { desk.canPlayChapter(clip,in:model) }
+
+    private func accepts(_ key: KeyPress) -> Bool {
+        key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]) &&
+            commands.active && enabled && desk === model.reviewDraft.desk &&
+            desk.page == .chapters && model.take?.id == clip.id
+    }
 
     private func preview(_ row: ChapterChoice) {
         // Keep keyboard focus for Return → Space. A mouse click should
         // leave Space available to play from the boundary after preview.
         if !FocusCues.visible(true) { focusedPreview = nil }
-        if player.previewAnchor == row.atMS { player.pause() }
-        else { desk.select(row,in:model,action:.preview) }
+        desk.select(row,in:model,action:.preview)
     }
 
     // Let AppKit end the text edit before moving focus. The same Return
@@ -266,29 +263,11 @@ struct ChapterReview: View {
     }
 
     private func tools(_ row: ChapterChoice) -> some View {
-        let playing = player.previewAnchor == row.atMS
-        let opening = row.atMS == desk.originMS
-        let title = desk.chapterPreviewTitle(at:row.atMS)
-        return HStack(spacing:4) {
-            Button { preview(row) } label: {
-                // Keep the hit area and row height stable while previewing.
-                ZStack {
-                    Text(title).hidden()
-                    Text(playing ? "Stop preview" : title)
-                }
-                .font(style.label.weight(.semibold))
-                .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal:false,vertical:true)
-                .padding(.horizontal,6).padding(.vertical,4).frame(minHeight:29)
-                .background(Enamel.light,in:RoundedRectangle(cornerRadius:8))
-                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(style.edge,lineWidth:style.stroke))
-            }.buttonStyle(.plain)
+        HStack(spacing:4) {
+            ChapterPreviewButton(desk:desk,player:player,time:row.atMS,name:row.title) { preview(row) }
                 .focusable(true).focused($focusedPreview,equals:row.id)
                 .tapeFocus(focusedPreview == row.id,radius:8)
                 .disabled(!canPlay)
-                .accessibilityLabel(playing ? "Stop preview" : title + " for " + row.title)
-                .help(playing ? "Stop and return to the chapter start." :
-                      opening ? "Play the first few seconds, then return to the start." :
-                      "Play both sides of the transition, then return to the chapter start.")
             Spacer(minLength:0)
             if row.approval.suggestedMS != nil {
                 Button {
@@ -324,9 +303,7 @@ struct ChapterReview: View {
         }.disabled(!enabled)
          .focusedValue(\.chapterTools,true)
          .onKeyPress(keys:[.space],phases:.down) { key in
-             guard key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]),
-                   commands.active, enabled, desk === model.reviewDraft.desk,
-                   desk.page == .chapters, model.take?.id == clip.id else { return .ignored }
+             guard accepts(key) else { return .ignored }
              if focusedPreview == row.id, canPlay { preview(row) }
              else if focusedRemove == row.id, !player.auditioning { desk.removeChapter(row,model:model) }
              else { return .ignored }
@@ -372,8 +349,7 @@ struct ChapterReview: View {
         .tapeFocus(focusedPlay == row.id,radius:14)
         .focusedValue(\.chapterTools,true)
         .onKeyPress(keys:[.space,.return],phases:.down) { key in
-            guard key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]),
-                  commands.active, canPlay else { return .ignored }
+            guard accepts(key), canPlay else { return .ignored }
             play()
             return .handled
         }
