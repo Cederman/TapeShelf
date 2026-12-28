@@ -4,37 +4,73 @@
 
 Tape Shelf records VHS and 8 mm tapes on your Mac. Drag back to replay a scene while the tape keeps recording, or watch on your TV with AirPlay. Play the original in Archive whenever you like. Export a lossless MKV with chapters or trim gaps for a smaller MP4.
 
-[**Download TapeShelf.dmg**](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg)  ·  [Install](#install-on-a-mac)  ·  [Hardware](#what-to-plug-in)  ·  [First recording](#your-first-recording)  ·  [Updates](#automatic-updates)  ·  [How to contribute](#how-to-contribute)
+[Install a release](#install-on-a-mac) · [Build from source](#build-from-source) · [Hardware](#what-to-plug-in) · [First recording](#your-first-recording) · [Updates](#automatic-updates) · [Contribute](#how-to-contribute)
 
 ## Install on a Mac
 
-You need an **Apple silicon Mac running macOS 26 or later**. The app includes the capture driver and video tools. You can explore Archive before you plug in a player.
+You need an **Apple silicon Mac running macOS 26 or later**. You can install a release or [build the app yourself](#build-from-source). Both include the capture driver and video tools. Neither requires an Apple developer account.
 
-1. [Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg). Check the download as described below, then double-click it.
-2. Drag the striped **Tape Shelf** icon onto the **Applications** folder. When the copy finishes, eject the disk and open Tape Shelf from Applications.
-3. Choose **Enable Automatic Updates** to have Tape Shelf install updates when you quit. You can also choose **Not Now** and [set it up later](#automatic-updates).
+Already have Tape Shelf? Wait until recording, file checks, recovery and exports are complete, then quit the app before replacing it.
 
-<details>
-<summary><strong>Check your download and open Tape Shelf the first time</strong></summary>
+### Install a release
 
-Apple hasn’t notarized this locally signed app. Find `SHA256SUMS.txt` on the [same release](https://github.com/Cederman/TapeShelf/releases) as your disk image. In Terminal, run this command and compare the result with the line for `TapeShelf.dmg`. This checks the download for damage. To confirm who supplied it, compare the checksum with one you obtained independently from the publisher.
+Open [GitHub Releases](https://github.com/Cederman/TapeShelf/releases). If there’s no release yet, [build from source](#build-from-source).
+
+Under **Assets** on the latest release, download [TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/latest/download/TapeShelf.dmg) and `SHA256SUMS.txt`. In Terminal, check the disk image.
 
 ```sh
 shasum -a 256 ~/Downloads/TapeShelf.dmg
 ```
 
-If they differ, stop. If they match and you trust the publisher, open the disk image and install the app. If macOS can’t verify the developer, try opening the installed app once, then choose **System Settings → Privacy & Security → Open Anyway** for Tape Shelf.
+Compare the first value with the one beside `TapeShelf.dmg` in `SHA256SUMS.txt`. **Stop if the checksums differ.** A match checks the download for damage. To verify the publisher, compare the checksum with one you obtained through a separate trusted channel.
 
-If macOS reports damage or malware, stop. [Apple’s guide to opening apps](https://support.apple.com/en-us/102445)
+1. Double-click `TapeShelf.dmg`.
+2. Drag **Tape Shelf** onto **Applications**. If you can’t write there, press **⇧⌘H** in Finder and create an **Applications** folder in your home folder if needed. Drag the app there instead.
+3. Eject the disk image and open **Tape Shelf** from Applications.
 
-</details>
+### If macOS can’t verify the developer
 
-<details>
-<summary><strong>Can’t save changes in Applications?</strong></summary>
+Tape Shelf is signed locally (ad hoc), without an Apple Developer ID certificate or Apple notarization. macOS may block the first launch.
 
-In Finder, press **⇧⌘H** to open your home folder. Create an **Applications** folder there if you need one. Drag Tape Shelf from the disk image into that folder and open it from there. Keep the name **Tape Shelf.app** so it can update itself.
+If macOS reports damage or malware, **do not open the app**. [Apple explains the different warnings.](https://support.apple.com/en-us/102445)
 
-</details>
+If the warning is about an unverified developer and you trust the download, try opening the installed app once. Then go to **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway** for Tape Shelf. Confirm when prompted.
+
+## Build from source
+
+On an Apple silicon Mac running macOS 26 or later, check these two requirements in Terminal.
+
+- Run `xcode-select --install` if you need the [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools). Wait for installation to finish.
+- Run `python3 --version` and check for **Python 3.11 or later**. You can [download Python for macOS](https://www.python.org/downloads/macos/) or run `brew install python` if you use Homebrew.
+
+### Choose the source
+
+**For a specific release**, download `TapeShelf-sources.tar.gz` from its [release assets](https://github.com/Cederman/TapeShelf/releases). This package includes the dependency sources so you can build offline. Extract it into a new folder.
+
+```sh
+mkdir TapeShelf-source && cd TapeShelf-source && tar -xzf ~/Downloads/TapeShelf-sources.tar.gz
+```
+
+**For the latest code**, clone the repository in Terminal. A Git checkout and GitHub’s automatic **Source code** downloads fetch dependencies on the first build.
+
+```sh
+git clone https://github.com/Cederman/TapeShelf.git
+cd TapeShelf
+```
+
+### Build the app
+
+In the folder containing `Makefile`, build the app and reveal it in Finder.
+
+```sh
+make personal-app && open -R "$(cat .build/prepared-path)"
+```
+
+The first build takes several minutes. It builds FFmpeg, FFprobe, x264 and libusb, signs the app locally and checks the bundle. It leaves any installed copy alone.
+
+If you already have Tape Shelf, finish any recording, file checks, recovery and exports before quitting it. In Finder, copy **Tape Shelf.app** to Applications and open it there.
+
+Keep the name **Tape Shelf.app** for [in-app updates](#automatic-updates). If you want to keep building your own copy, choose **Not Now** at first launch and rebuild when you want to update. See [Contributing](CONTRIBUTING.md#build-on-a-mac) for the test suite.
 
 ## What to plug in
 
@@ -70,8 +106,6 @@ The little TV in the illustration lights up during setup and shows export progre
 
 You don’t need a GitHub account. On each Mac, choose **Enable Automatic Updates** the first time you open Tape Shelf, or pick a setting later.
 
-**Moving from a private 0.x build?** Finish recording, file checks and exports. Quit normally and [install 1.0 or later from the disk image](#install-on-a-mac) once. Older versions used a different update service.
-
 Choose **Tape Shelf → Check for Updates…** to see how your copy compares with the latest release on GitHub. Click **Check Now** to refresh the result. The time beside the button shows the last successful check.
 
 If you see **Local build ahead** in the title bar, click it to compare the versions and build numbers. A local build can include changes since the last release even if both numbers match. Tape Shelf only offers to install a higher build number.
@@ -86,7 +120,7 @@ If you see **Local build ahead** in the title bar, click it to compare the versi
 
 With either automatic option, the next check is due 12 hours after the last successful one. Tape Shelf checks whether it’s due about 20 seconds after opening, then every 15 minutes. Automatic checks wait while you record, export or review. You can still check by hand. Downloads and installation wait until you finish.
 
-Tape Shelf asks GitHub for the latest release and verifies the publisher’s signature and the downloaded ZIP before installing. GitHub receives ordinary web request information, including your IP address. Tape Shelf sends no recordings, archive entries or local commit history. For manual installation, [download the disk image](#install-on-a-mac) and replace your copy after you quit.
+Tape Shelf checks the update signature with the project’s public key, then verifies the downloaded ZIP before installing. This check is separate from Apple’s Developer ID system. GitHub receives ordinary web request information, including your IP address. Tape Shelf sends no recordings, archive entries or local commit history. For a manual update, [install the latest disk image](#install-on-a-mac).
 
 ## How to contribute
 

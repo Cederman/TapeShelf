@@ -12,6 +12,8 @@
 
 None of these commands installs an app, changes repository visibility or opens a capture device. Never replace a running installation. Wait until recording, verification, recovery and exports have finished before quitting or installing.
 
+Tape Shelf uses ad hoc code signing. Building and releasing the app requires no Apple developer account, Developer ID certificate or notarization. The publisher signs the update manifest separately with the project’s Ed25519 key. Keep the [first-launch instructions](README.md#if-macos-cant-verify-the-developer) visible to anyone installing a download.
+
 ## Prepare a candidate
 
 Use an Apple silicon Mac running macOS 26 or later with the Xcode command line tools, Python 3.11 or later and libusb for the [test suite](CONTRIBUTING.md#build-on-a-mac). Release builds also need the existing Ed25519 publisher key. Only the publisher needs GitHub CLI to publish. Keep the private key and its encrypted backup outside the checkout. The app carries the [public verification key](Diagnostics/Info.plist). Losing the private key without a backup would require a separately trusted reinstall.
@@ -39,9 +41,8 @@ Extract the source download into a new directory and run `make personal-app` the
 ## Before the first public release
 
 - Review Git history, commit identities, branches, issues, pull requests, uploaded files, logs and any automation that would become public. Remove private media and credentials from the proposed publication. Review repository access separately.
-- Keep prior private releases, sources and Git refs in a verified private archive. Retain the ability to supply corresponding source to earlier recipients. Never push archived tags or private branches. Removing a tag leaves its commits in history.
-- Review distribution rights, any codec patent questions in the intended markets and the app’s name and logo. The current build is ad hoc signed. It has no Developer ID signature or Apple notarization. Describe that clearly and test a downloaded copy on a separate Mac before broad distribution.
-- Arrange a one-time disk image install for anyone using a private 0.x build. Those builds expect a private repository. From 1.0 onward the app checks public releases anonymously.
+- Keep retired tags and private branches out of release pushes. Removing a tag leaves its commits in history.
+- Review distribution rights, any codec patent questions in the intended markets and the app’s name and logo. Test a downloaded copy on a separate Mac using the [README instructions](README.md#install-on-a-mac).
 - Obtain separate approval for repository visibility and publication. The 1.0 publisher expects an empty release and tag list. Keep the website in its own repository.
 
 ## Publish and verify

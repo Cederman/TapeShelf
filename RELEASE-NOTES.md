@@ -8,6 +8,6 @@ A quiet black picture can look like a lost signal. Viewfinder and AirPlay now sh
 
 ## Installing
 
-You need macOS 26 or later. The app has an ad hoc signature and hasn’t been notarized by Apple. Check the disk image against the `TapeShelf.dmg` entry in `SHA256SUMS.txt` before opening it.
+You need an Apple silicon Mac running macOS 26 or later. Check `TapeShelf.dmg` against `SHA256SUMS.txt`, then drag Tape Shelf into Applications. The app uses ad hoc signing without Apple Developer ID or notarization. If macOS blocks the first launch, follow the [installation guide](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#install-on-a-mac).
 
-If you used a private 0.x build, finish recording, verification and exports, then quit normally. Install 1.0 from the disk image once. Future update checks work without a GitHub account.
+You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#build-from-source) without an Apple developer account. Update checks work without a GitHub account.
