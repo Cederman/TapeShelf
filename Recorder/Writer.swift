@@ -65,6 +65,8 @@ struct CaptureProgress: Sendable {
     static let timeLimitReason = "Selected time limit reached."
     var stoppedForTime: Bool { stopReason == Self.timeLimitReason }
     var checkedBytes: Int64 = 0
+    var checkedAudioBytes: Int64 = 0
+    var checkedIndexBytes: Int64 = 0
     var checkedBytesPerMinute: Int64?
     var stagingBytes: Int64 = 0
     var lowSpace: Bool { (remainingSeconds ?? .max) < 300 }
@@ -84,9 +86,12 @@ struct CaptureProgress: Sendable {
 struct StorageRate {
     static let conservative: Int64 = StorageBudget.planningRate
     private var recent = [(bytes:Int64,ms:Int)]()
+    static func usable(bytes: Int64, ms: Int, pictures: Int, samples: Int) -> Bool {
+        (1000...600_000).contains(ms) && bytes > 0 && bytes < 100_000_000_000 &&
+            pictures >= ms/42 && samples >= ms*45
+    }
     mutating func record(bytes: Int64, ms: Int, pictures: Int, samples: Int) {
-        guard ms >= 1000, ms <= 600_000, bytes > 0, bytes < 100_000_000_000,
-              pictures >= ms/42, samples >= ms*45 else {
+        guard Self.usable(bytes:bytes,ms:ms,pictures:pictures,samples:samples) else {
             recent.removeAll()
             return
         }
@@ -1055,6 +1060,8 @@ final class CaptureWriter: @unchecked Sendable {
                            lstat(files.index.path,&index) == 0 {
                             let measured = master.st_size + journal.st_size + index.st_size
                             progress.checkedBytes += measured
+                            progress.checkedAudioBytes += Int64(finished.soundFrames * finished.media.audioStride)
+                            progress.checkedIndexBytes += journal.st_size + index.st_size
                             checkedLengthMS += finished.duration
                             if !FileManager.default.fileExists(atPath:files.staging.path) {
                                 storageRate.record(bytes:measured,ms:finished.duration,

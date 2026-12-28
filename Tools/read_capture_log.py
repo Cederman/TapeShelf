@@ -27,6 +27,7 @@ rightRMSDBFS leftPeakDBFS rightPeakDBFS leftFullScale rightFullScale flags tapeF
 TRANSPORT = """videoPackets audioPackets videoPacketErrors audioPacketErrors videoTransferErrors
 audioTransferErrors videoBytes audioBytes videoEmpty audioEmpty audioDiscardedBytes field1Lines field2Lines
 field1Runs field2Runs emptyLines lowTagLines""".split()
+STORAGE = ["workingSpaceBytes", "verifiedBytes", "measuredBytesPerMinute"]
 
 
 def require(ok, message):
@@ -92,7 +93,7 @@ def cell(v):
 def flatten(row):
     m = row["reading"]
     for obj, keys in [(row, COLUMNS), (row.get("clock", {}), CLOCK),
-                      (m, READING), (m.get("transport", {}), TRANSPORT)]:
+                      (m, READING), (m.get("transport", {}), TRANSPORT), (row, STORAGE)]:
         for key in keys:
             yield cell(obj.get(key))
 
@@ -117,7 +118,7 @@ def inspect(path, verify=False, frames=False):
     kinds, flags = collections.Counter(), collections.Counter()
     anchors = collections.defaultdict(list)
     spans, active = [], None
-    ids, opened, closed = None, None, None
+    ids, opened, closed, storage = None, None, None, None
     count, complete_bytes, torn = 0, 0, False
     with regular(path) as f:
         size = os.fstat(f.fileno()).st_size
@@ -147,6 +148,8 @@ def inspect(path, verify=False, frames=False):
             start, end = r["atMS"], r.get("throughMS", r["atMS"])
             require(type(start) is int and type(end) is int and 0 <= start <= end, "Invalid millisecond range.")
             kinds[kind] += 1
+            if kind in ("sample", "closed") and "verifiedBytes" in r:
+                storage = r
             if kind == "sample":
                 m = r["reading"]
                 require("throughMS" in r and isinstance(m.get("flags"), list), "Incomplete sample.")
@@ -181,6 +184,11 @@ def inspect(path, verify=False, frames=False):
                   status="checked" if sealed else "unsealed", ignoredPartialLine=torn, kinds=kinds,
                   flaggedIntervals=flags, possibleBlankSections=spans, profile=opened.get("profile"),
                   format=opened.get("format"), closure=closed)
+    if storage:
+        # Keep one complete reading. A missing rate before the first part
+        # verifies is different from a measured zero.
+        fields = ["kind", "seq", "loggedUTC", "atMS", "throughMS", "verifiedMS", "freeBytes"] + STORAGE
+        result["latestStorage"] = {key: storage[key] for key in fields if key in storage}
     if info.get("issue"):
         result["issue"] = info["issue"]
     if frames:
@@ -206,7 +214,7 @@ def main():
     if opts.csv:
         writer = csv.writer(sys.stdout, lineterminator="\n")
         writer.writerow(COLUMNS + ["clock."+k for k in CLOCK] + ["reading."+k for k in READING] +
-                        ["reading.transport."+k for k in TRANSPORT])
+                        ["reading.transport."+k for k in TRANSPORT] + STORAGE)
     with regular(path) as f:
         while f.tell() < end:
             line = f.readline(MAX_LINE + 1)

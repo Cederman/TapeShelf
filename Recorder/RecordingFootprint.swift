@@ -14,6 +14,7 @@ struct RecordingFootprint {
     private var linkedBytes = [FileID:Int64]()
     private(set) var hasFiles = false
     private(set) var complete = true
+    private(set) var typicalPALBytesPerMinute: Int64?
     var bytes: Int64? {
         hasFiles ? linkedBytes.values.reduce(ordinaryBytes,Self.add) : nil
     }
@@ -76,18 +77,35 @@ struct RecordingFootprint {
         var result = Self()
         result.complete = session.finished
         result.record(index)
-        func include(_ name: String,required: Bool = false) {
-            if let info = file(name,in:fd) { result.record(info) }
-            else if required { result.complete = false }
+        @discardableResult func include(_ name: String,required: Bool = false) -> Int64 {
+            if let info = file(name,in:fd) { result.record(info); return info.st_size }
+            if required { result.complete = false }
+            return 0
         }
         include("Capture report.md")
         include(CaptureLogInfo.filename,required:session.captureLog != nil)
+        // Reuse the file lengths from the catalog scan. A median keeps a
+        // short blank tail from dragging the next estimate down.
+        let sample = result.complete && StorageEstimate.canSample(session)
+        var rates = [Int64]()
         for part in session.segments {
             let files = SegmentPaths(folder,part)
-            include(files.master.lastPathComponent,required:part.verified)
-            include(files.journal.lastPathComponent,required:part.verified)
-            include(files.index.lastPathComponent)
+            let master = include(files.master.lastPathComponent,required:part.verified)
+            let journal = include(files.journal.lastPathComponent,required:part.verified)
+            let index = include(files.index.lastPathComponent)
             include(files.staging.lastPathComponent)
+            let ms = part.duration
+            guard sample, result.complete, ms >= 10_000,
+                  master > Int64(part.soundFrames*session.media.audioStride), journal > 0 else { continue }
+            let bytes = add(master,add(journal,index))
+            guard StorageRate.usable(bytes:bytes,ms:ms,pictures:part.videoFrames,samples:part.soundFrames),
+                  bytes <= StorageBudget.planningRate * Int64(ms) / 1000 else { continue }
+            rates.append(bytes * 60_000 / Int64(ms))
+        }
+        if result.complete, rates.count >= 4 {
+            rates.sort()
+            let middle = rates.count/2
+            result.typicalPALBytesPerMinute = (rates[(rates.count-1)/2] + rates[middle])/2
         }
         if let id = session.activePart {
             let files = SegmentPaths(folder,SegmentInfo(id:id,startMS:0,endMS:0))

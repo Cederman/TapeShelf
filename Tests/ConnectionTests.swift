@@ -618,6 +618,7 @@ import SwiftUI
         checking.capacity = nil
         checking.capacityPending = true
         precondition(checking.startBlocker == "Checking free space…")
+        try InterfaceTests.render(RecordingSetup(screen:checking),as:"plan-pending",width:508,height:792)
         checking.capacityPending = false
         checking.capacity = 1_000_000_000
         precondition(checking.startBlocker?.contains("another recording folder") == true)
@@ -700,7 +701,10 @@ import SwiftUI
         s.capacity = 108_000_000_000
         s.destination = URL(fileURLWithPath:"/Volumes/Tapes")
         precondition(s.canPlan && !s.canStart && s.plannedSeconds == 3600)
+        precondition(s.choice.estimate.archiveRate == nil && s.choice.estimate.bytes(seconds:3600) == 27_000_000_000)
+        precondition(s.plannedBudget.requirement(seconds:3600) == 86_160_000_000)
         try InterfaceTests.render(RecordingSetup(screen:s),as:"plan",width:508,height:792)
+        try InterfaceTests.render(StoragePlanner(screen:s).details,as:"plan-details",width:366,height:410)
         s.choice.planMinutes = 180
         s.storageReserveGB = 10
         precondition(s.recordingBudget?.reserve == 10_000_000_000 && s.plannedSeconds == 10800)
@@ -711,6 +715,19 @@ import SwiftUI
         showVideo(s)
         precondition(s.canStart && s.canQuickRecord)
         try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-connected",width:508,height:792)
+        s.storageEstimate = { StorageEstimate(archiveRate:420_000_000) }
+        s.choice.estimate = s.storageEstimate()
+        s.capacity = 45_000_000_000
+        let budget = s.recordingBudget!
+        precondition(s.canStart && s.choice.estimate.bytes(seconds:s.plannedSeconds) == 25_200_000_000)
+        precondition(budget.requirement(seconds:s.plannedSeconds) > budget.free && !s.storageChanged)
+        try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-history",width:508,height:792)
+        try InterfaceTests.render(StoragePlanner(screen:s).details,as:"plan-details-large",width:366,height:430,enhanced:true)
+        s.choice.seconds = 30
+        precondition(s.choice.estimate.bytes(seconds:s.plannedSeconds) == 210_000_000)
+        try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-limit",width:508,height:792,enhanced:true)
+        s.cancelSetup()
+        precondition(s.choice.estimate.archiveRate == nil && s.canQuickRecord)
         s.capacity = 10_300_000_000
         precondition(!s.canStart)
         precondition(Screen.recordingActivity.contains(.idleSystemSleepDisabled))
@@ -732,7 +749,11 @@ import SwiftUI
         p.remainingSeconds = p.storage?.seconds
         p.estimatedSeconds = 7280
         p.checkedBytes = 983_000_000
+        p.checkedAudioBytes = 14_400_000
+        p.checkedIndexBytes = 510_000
         p.checkedBytesPerMinute = 786_400_000
+        try InterfaceTests.render(SpaceReadout(progress:p).breakdown,as:"disk-details",width:366,height:420)
+        try InterfaceTests.render(SpaceReadout(progress:p).breakdown,as:"disk-details-large",width:366,height:460,enhanced:true)
         p.folder = s.destination
         p.logEntries = 100
         try checkStorageAndTimer(p)
@@ -844,13 +865,17 @@ import SwiftUI
         precondition(FileCheckMeter.fraction(p) == 1 && !p.done)
         p.phase = .verified
         s.capture = p
+        try InterfaceTests.render(SpaceReadout(progress:p).breakdown,as:"disk-checked",width:366,height:380,enhanced:true)
         try InterfaceTests.render(MonitorView(screen:s),as:"verified",width:540,height:460,enhanced:true)
         try checkReceipts(s,p)
         let plan = Screen()
         plan.destination = URL(fileURLWithPath:"/Volumes/Tapes")
         let tape = TapeCard(id:UUID(uuidString:"ABCD1234-1234-4321-1234-000011112222")!,
                             label:TapeLabel(name:"The summer we rented a boat and spent a week in the islands"),takes:[])
+        plan.storageEstimate = { StorageEstimate(archiveRate:420_000_000) }
         plan.recordingSetup(tape:tape)
+        precondition(plan.choice.estimate.archiveRate == 420_000_000)
+        plan.choice.estimate = StorageEstimate()
         plan.captureTitle = "Another boat trip"
         plan.capacity = 108_000_000_000
         try InterfaceTests.render(RecordingSetup(screen:plan),as:"capture-again",width:508,height:792,enhanced:true)

@@ -72,7 +72,41 @@ assert samples[2]["reading.rightRMSDBFS"] == "" and samples[2]["reading.idleFram
 assert samples[46]["reading.blankState"] == "possibleEnd" and samples[48]["reading.blankState"] == "watching"
 events = [json.loads(row) for row in read(fixture, "--events").splitlines()]
 assert len(events) + len(samples) == summary["entries"] and events[-1]["kind"] == "closed"
+if "verifiedBytes" in events[-1]:
+    storage = summary["latestStorage"]
+    assert storage["kind"] == "closed" and "freeBytes" not in storage
+    for key in ["verifiedMS", "verifiedBytes", "measuredBytesPerMinute"]:
+        assert storage[key] == events[-1][key] > 0
+else:
+    assert "latestStorage" not in summary
 print("PASS checked manifest, 50 CSV readings, 51 exact sample and mark references, 2–48 s range and later scene.")
+
+with tempfile.TemporaryDirectory(dir=".build") as root:
+    log = Path(root) / "CaptureLog.jsonl"
+    records = [json.loads(line) for line in (fixture / log.name).read_bytes().splitlines()]
+    readings = [r for r in records if r["kind"] == "sample"]
+    first, latest = readings[0], readings[15]
+    fields = ["workingSpaceBytes", "verifiedBytes", "measuredBytesPerMinute"]
+    for key in fields:
+        first.pop(key, None)
+    latest.update(workingSpaceBytes=1_000_000_000, verifiedMS=0, verifiedBytes=0)
+    latest.pop("measuredBytesPerMinute", None)
+
+    def snapshot():
+        log.write_text("".join(json.dumps(r) + "\n" for r in records[:latest["seq"]]) + '{"verifiedBytes":99')
+        return json.loads(read(log))
+
+    live = snapshot()
+    assert live["ignoredPartialLine"] and live["latestStorage"]["verifiedBytes"] == 0
+    assert "measuredBytesPerMinute" not in live["latestStorage"]
+    latest.update(verifiedMS=15_000, verifiedBytes=105_000_000, measuredBytesPerMinute=420_000_000)
+    live = snapshot()
+    assert live["latestStorage"]["seq"] == latest["seq"] and live["latestStorage"]["kind"] == "sample"
+    csv_rows = list(csv.DictReader(io.StringIO(read(log, "--csv"))))
+    assert list(csv_rows[0])[-3:] == fields
+    for key in fields:
+        assert csv_rows[0][key] == "" and csv_rows[-1][key] == str(live["latestStorage"][key]) == str(latest[key])
+print("PASS checked bytes, rate and workspace in the last complete reading and CSV. Missing values stay empty.")
 
 with tempfile.TemporaryDirectory(dir=".build") as root:
     recording = Path(root) / "VHS sample"

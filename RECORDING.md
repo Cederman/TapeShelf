@@ -30,16 +30,22 @@ Open **Plan** beside Record (⇧⌘R). In a narrow window look for the drive ico
 
 To use a title, timer or **Capture Again** for this take, choose **Start Recording** or **Arm Recording** in Plan. Both actions also save your storage settings.
 
-The initial estimate uses **1.386 GB/min** (23.1 MB/s) including a margin for the uncompressed input. With the default 2 GB reserve and at least 1 GB of working space, allow roughly the following amounts on the destination disk.
+**Estimated size** is how much the checked parts might take up. Tape Shelf uses the median size per minute from the latest suitable PAL recording in Archive. It needs at least four checked parts of ten seconds or longer with both picture and sound, evidence of playback and less than half the readings on the adapter’s blue screen. A short blank ending has little effect on the median.
 
-| Planned length | Recording budget | Free space to aim for |
+**Example size** appears when there’s no matching recording. It uses 450 MB/min as an illustration. Click the info button beside **Storage** to see where the number came from.
+
+**Disk budget** is how much free space to aim for. The adapter sends about 1.24 GB of uncompressed video and 11.52 MB of stereo audio per minute. Allowing for indexes and a safety margin brings that to **1.386 GB/min**. The budget also includes **Keep free** (2 GB by default) and at least 1 GB for file checks. Tape Shelf doesn’t set aside the whole amount on disk. It compresses the picture losslessly as it records.
+
+| Planned length | Example at 450 MB/min | Disk budget with default settings |
 |---|---:|---:|
-| 30 minutes | 41.58 GB | 45 GB |
-| 1 hour | 83.16 GB | 87 GB |
-| 2 hours | 166.32 GB | 170 GB |
-| 3 hours | 249.48 GB | 253 GB |
+| 30 minutes | 13.5 GB | 44.58 GB |
+| 1 hour | 27 GB | 86.16 GB |
+| 2 hours | 54 GB | 169.32 GB |
+| 3 hours | 81 GB | 252.48 GB |
 
-**While recording**, click the disk readout for free space, input awaiting checks, the finishing allowance and remaining time. Checked parts provide an actual average size per minute. After enough parts verify, a second estimate reflects recent compression. Noise, a slow disk or more detail can change that estimate. Allow extra space if you plan to export.
+If the estimate fits but the budget doesn’t, you can still start above the safety threshold. A noisy tape could fill the available space early. **Conservative time** uses the full budget rate. Choose a larger local disk for a long unattended transfer.
+
+**While recording**, click the disk readout to see the actual average per minute and how much of each checked total is video and MKV overhead, PCM audio and part indexes. The readout also shows pending input, free space and the finishing allowance. After enough parts verify, a second time estimate reflects recent compression. Allow extra room for the signal log, project and any exports.
 
 **Low space** brings a warning around five minutes of conservative time left. Choose **Pause** to stop accepting new media while pending parts finish, or **Stop…** to finish the recording. Pause the physical player separately. If space runs low while paused, free up space on the recording drive or finish the recording. Tape Shelf checks again automatically. A manual pause lasts until you choose **Resume**.
 

@@ -154,6 +154,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
     var showShelf: (@MainActor (URL?) -> Void)?
     var showGuide: (@MainActor () -> Void)?
     var shelfUpdate: (@MainActor (URL,URL?) -> Void)?
+    var storageEstimate: @MainActor () -> StorageEstimate = { StorageEstimate() }
     var titleOnShelf: (@MainActor (UUID,URL) -> String?)?
     var nameOnShelf: (@MainActor (UUID,URL,String) -> String?)?
     var startedIn: (@MainActor (URL) -> Void)?
