@@ -24,6 +24,37 @@ enum StorageText {
     }
 }
 
+// File sizes depend on the picture. Keep this estimate out of disk admission,
+// low-space warnings and the writer's stop threshold.
+struct StorageEstimate {
+    let archiveRate: Int64?
+    init(archiveRate: Int64? = nil) {
+        self.archiveRate = archiveRate.flatMap { (1...StorageBudget.planningRate*60).contains($0) ? $0 : nil }
+    }
+
+    static func recent(in entries: [UUID:ShelfEntry]) -> Self {
+        let latest = entries.values.lazy.compactMap { entry -> (date:Date, rate:Int64)? in
+            guard entry.state.canReview, let session = entry.session,
+                  let rate = entry.footprint?.typicalPALBytesPerMinute else { return nil }
+            return (session.created,rate)
+        }.max {
+            return $0.date < $1.date
+        }
+        return Self(archiveRate:latest?.rate)
+    }
+
+    static func canSample(_ session: ArchiveSession) -> Bool {
+        guard session.media == .elgatoPAL, session.failure == nil, let evidence = session.evidence,
+              evidence.windows >= 4, evidence.idle >= 0, evidence.idle <= (evidence.windows-1)/2 else { return false }
+        return evidence.changingWithAudio >= 2 && evidence.changingWithAudio <= evidence.windows-evidence.idle
+    }
+
+    var bytesPerMinute: Int64 { archiveRate ?? 450_000_000 }
+    func bytes(seconds: Int) -> Int64 {
+        bytesPerMinute * Int64(min(max(0,seconds),86_400)) / 60
+    }
+}
+
 // For planning, PAL UYVY + two channels of PCM = 20,928,000 B/s. Round
 // up to 23.1 MB/s for indices and a margin. FFV1 sizes are content dependent.
 // The recording volume must also hold the spool and the checked copy while

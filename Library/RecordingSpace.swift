@@ -30,7 +30,8 @@ enum StoragePreferences {
         Int64(StorageBudget.reserveGB.contains(gb) ? gb : 2) * 1_000_000_000
     }
     var spaceToKeep: Int64 { reserveBytes(storageReserveGB) }
-    var recordingBudget: StorageBudget? { capacity.map { StorageBudget(free:$0,reserve:reserveBytes(plannedReserveGB)) } }
+    var plannedBudget: StorageBudget { StorageBudget(free:capacity ?? 0,reserve:reserveBytes(plannedReserveGB)) }
+    var recordingBudget: StorageBudget? { capacity == nil ? nil : plannedBudget }
     var plannedSeconds: Int { choice.seconds > 0 ? choice.seconds : max(1,min(1440,choice.planMinutes))*60 }
     var canPlan: Bool {
         allowsNewRecordings && !hasCapture && !archiveWindow && !routing && scan == nil && backgroundWork == nil && exportJob == nil
@@ -82,13 +83,25 @@ enum StoragePreferences {
     }
 }
 
+private struct StorageRowStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment:.firstTextBaseline,spacing:8) {
+            configuration.label.foregroundStyle(Enamel.muted)
+            Spacer(minLength:0)
+            configuration.content.fixedSize()
+        }.accessibilityElement(children:.combine)
+    }
+}
+
 struct StoragePlanner: View {
     @ObservedObject var screen: Screen
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var seconds: Int { screen.plannedSeconds }
-    private var need: Int64 { StorageBudget.mediaBytes(seconds:seconds) }
-    private var expected: String { StorageText.size(need) }
+    @State private var showDetails = false
+    private var estimate: StorageEstimate { screen.choice.estimate }
+    private var matches: Bool { estimate.archiveRate != nil }
+    private var required: Int64 { screen.plannedBudget.requirement(seconds:seconds) }
     @ViewBuilder private var selectors: some View {
         HStack(spacing:8) {
             if screen.choice.seconds == 0 {
@@ -108,19 +121,13 @@ struct StoragePlanner: View {
     }
 
     private func comparison(_ b: StorageBudget) -> some View {
-        let fits = b.requirement(seconds:seconds) <= b.free
+        let fits = required <= b.free
         let color = fits ? Enamel.mint : Enamel.gold
-        let fraction = min(1,Double(need)/Double(max(1,b.available)))
+        let fraction = min(1,Double(required)/Double(max(1,b.free)))
         let message = !b.mayRecord ? b.refusal : fits ?
-            "Fits with " + StorageText.size(b.available-need) + " to spare." :
-            "Free up " + StorageText.size(b.requirement(seconds:seconds)-b.free) + " more or plan a shorter recording."
-        return VStack(alignment:.leading,spacing:9) {
-            HStack(alignment:.firstTextBaseline,spacing:8) {
-                Text("≈ " + expected).font(Paper.title(20))
-                Text("for " + StorageText.duration(seconds)).font(style.label).foregroundStyle(Enamel.muted)
-                Spacer(minLength:3)
-                Text(StorageText.perMinute(StorageBudget.planningRate*60)).font(style.label.bold())
-            }.monospacedDigit().fixedSize(horizontal:false,vertical:true)
+            StorageText.size(b.free-required) + " to spare" :
+            StorageText.size(required-b.free) + " short of budget"
+        return VStack(alignment:.leading,spacing:7) {
             GeometryReader { geo in
                 Capsule().fill(Enamel.rim).overlay(alignment:.leading) {
                     Capsule().fill(LinearGradient(colors:[color.opacity(0.65),color],startPoint:.leading,endPoint:.trailing))
@@ -134,7 +141,7 @@ struct StoragePlanner: View {
                     .fixedSize(horizontal:false,vertical:true)
                 Spacer(minLength:0)
                 if b.mayRecord {
-                    Text("≈ " + StorageText.duration(b.seconds) + " available")
+                    Text("Conservative time · " + StorageText.duration(b.seconds))
                         .foregroundStyle(Enamel.muted).font(style.note).monospacedDigit().fixedSize()
                 }
             }
@@ -142,9 +149,14 @@ struct StoragePlanner: View {
     }
 
     var body: some View {
-        VStack(alignment:.leading,spacing:11) {
+        VStack(alignment:.leading,spacing:8) {
             HStack {
                 Label("Storage",systemImage:"internaldrive").font(style.title).tapeHeading()
+                Button { showDetails.toggle() } label: { Image(systemName:"info.circle") }
+                    .buttonStyle(InstrumentButton(compact:true))
+                    .accessibilityLabel("How Tape Shelf estimates storage")
+                    .help("See how file size and the disk budget differ")
+                    .popover(isPresented:$showDetails) { details }
                 Spacer()
                 if let b = screen.recordingBudget {
                     Text(StorageText.size(b.free) + " free").font(style.label).monospacedDigit().foregroundStyle(Enamel.muted)
@@ -155,20 +167,60 @@ struct StoragePlanner: View {
                     .help("Check the selected disk again")
             }
             selectors
+            HStack(alignment:.firstTextBaseline) {
+                Text(matches ? "Estimated size" : "Example size").font(style.label)
+                Text("≈ " + StorageText.size(estimate.bytes(seconds:seconds))).font(Paper.title(19))
+                Spacer(minLength:4)
+                Text((estimate.archiveRate == nil ? "" : "Archive · ") + StorageText.perMinute(estimate.bytesPerMinute))
+                    .font(style.label).foregroundStyle(Enamel.muted)
+            }.monospacedDigit().fixedSize(horizontal:false,vertical:true).accessibilityElement(children:.combine)
+            HStack {
+                Text("Disk budget for " + StorageText.duration(seconds))
+                Spacer()
+                Text(StorageText.size(required)).monospacedDigit()
+            }.font(style.label.bold()).accessibilityElement(children:.combine)
             if let b = screen.recordingBudget { comparison(b) }
             else if screen.capacityPending {
-                Text("≈ \(expected) for \(StorageText.duration(seconds)). Checking free space…")
+                Text("Checking free space…")
                     .foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }
             else {
-                Text("≈ \(expected) for \(StorageText.duration(seconds)). Choose a local folder to check free space.")
+                Text("Choose a local folder to check free space.")
                     .foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
             }
-            Text((screen.choice.seconds == 0 ? "The estimate won’t stop recording. Use Limit to set a timer. " : "This estimate uses your time limit. ") + "Recordings stop early to leave \(screen.plannedReserveGB) GB free plus at least 1 GB for file checks.")
+            Text("The budget covers raw input, a margin, \(screen.plannedReserveGB) GB kept free and at least 1 GB for checks.")
                 .font(style.note).foregroundStyle(Enamel.muted).lineSpacing(1.5)
                 .fixedSize(horizontal:false,vertical:true)
         }.padding(14).background(Enamel.light,in:RoundedRectangle(cornerRadius:12))
             .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(style.edge,lineWidth:style.stroke))
+    }
+
+    var details: some View {
+        let media = RecordingFormat.elgatoPAL
+        let video = Int64(media.videoSize * media.frameRate * seconds)
+        let audio = Int64(media.sampleRate * media.audioStride * seconds)
+        let budget = screen.plannedBudget
+        return VStack(alignment:.leading,spacing:9) {
+            Text("Lossless recording").font(style.title)
+            if matches {
+                Text("The estimate uses the median size per minute of checked parts from a recent PAL recording.")
+            } else {
+                Text("This example uses \(StorageText.perMinute(estimate.bytesPerMinute)). Tape Shelf measures the actual size as it checks each part.")
+            }
+            Divider()
+            Text("Disk budget for " + StorageText.duration(seconds)).font(style.title)
+            LabeledContent("Uncompressed video",value:StorageText.size(video))
+            LabeledContent("Stereo audio",value:StorageText.size(audio))
+            LabeledContent("Indexes and safety margin",value:StorageText.size(required-budget.threshold-video-audio))
+            LabeledContent("File checks",value:"At least " + StorageText.size(budget.workspace))
+            LabeledContent("Keep free",value:StorageText.size(budget.reserve))
+            Divider()
+            LabeledContent("Recommended free space",value:StorageText.size(required)).bold()
+            Text("Tape Shelf writes only what it needs. If space runs low, it stops early to finish checking files. Use Limit to set a timer.")
+                .font(style.note).foregroundStyle(Enamel.muted)
+        }.labeledContentStyle(StorageRowStyle()).font(style.label).monospacedDigit().fixedSize(horizontal:false,vertical:true)
+            .frame(width:330).padding(18).background(Enamel.face)
+            .foregroundStyle(Enamel.type).environment(\.colorScheme,.dark)
     }
 }
 
@@ -209,34 +261,45 @@ struct SpaceReadout: View {
         }.buttonStyle(InstrumentButton(compact:true))
             .accessibilityLabel("Recording storage").accessibilityValue(summary + ". " + explanation)
             .help(explanation)
-            .popover(isPresented:$details) {
-                VStack(alignment:.leading,spacing:10) {
-                    HStack {
-                        Text("Recording storage").font(Paper.title(19)).tapeHeading()
-                        Spacer()
-                        Button { details = false } label: { Image(systemName:"xmark.circle") }
-                            .buttonStyle(InstrumentButton(compact:true)).accessibilityLabel("Close storage details")
-                            .keyboardShortcut(.cancelAction)
-                    }
-                    LabeledContent("Checked parts",value:checked)
-                    LabeledContent("Average per minute",value:measured)
-                    if !progress.done { LabeledContent("Input awaiting checks",value:StorageText.size(progress.stagingBytes)) }
-                    if let b = progress.storage {
-                        Divider()
-                        LabeledContent("Free at last check",value:StorageText.size(b.free))
-                        LabeledContent("Keep free",value:StorageText.size(b.reserve))
-                        LabeledContent("Finishing allowance",value:StorageText.size(b.workspace))
-                        if !progress.done && progress.phase != .finishing {
-                            LabeledContent("Conservative time left",value:StorageText.duration(b.seconds))
-                            if let estimate = progress.estimatedSeconds {
-                                LabeledContent("At recent sizes",value:"≈ " + StorageText.duration(estimate))
-                            }
-                        }
-                    }
-                    Text("The average includes checked video, audio and part indexes. Recent estimates add 25% for larger files. Free space can change as other apps write to the disk.")
-                        .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
-                }.monospacedDigit().frame(width:330).padding(18).background(Enamel.face)
-                    .foregroundStyle(Enamel.type).environment(\.colorScheme,.dark)
+            .popover(isPresented:$details) { breakdown }
+    }
+
+    var breakdown: some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text("Recording storage").font(Paper.title(19)).tapeHeading()
+                Spacer()
+                Button { details = false } label: { Image(systemName:"xmark.circle") }
+                    .buttonStyle(InstrumentButton(compact:true)).accessibilityLabel("Close storage details")
+                    .keyboardShortcut(.cancelAction)
             }
+            LabeledContent("Checked parts",value:checked).bold()
+            if progress.checkedBytes > 0 {
+                let video = progress.checkedBytes-progress.checkedAudioBytes-progress.checkedIndexBytes
+                LabeledContent("Video and MKV overhead",value:StorageText.size(video))
+                LabeledContent("PCM audio",value:StorageText.size(progress.checkedAudioBytes))
+                LabeledContent("Part indexes",value:StorageText.size(progress.checkedIndexBytes))
+                Divider()
+            }
+            LabeledContent("Average per minute",value:measured)
+            if !progress.done { LabeledContent("Input awaiting checks",value:StorageText.size(progress.stagingBytes)) }
+            if let b = progress.storage {
+                Divider()
+                LabeledContent("Free at last check",value:StorageText.size(b.free))
+                LabeledContent("Keep free",value:StorageText.size(b.reserve))
+                LabeledContent("Finishing allowance",value:StorageText.size(b.workspace))
+                if !progress.done && progress.phase != .finishing {
+                    LabeledContent("Conservative time left",value:StorageText.duration(b.seconds))
+                    if let estimate = progress.estimatedSeconds {
+                        LabeledContent("At recent sizes",value:"≈ " + StorageText.duration(estimate))
+                    }
+                }
+            }
+            Text(progress.done ? "Totals exclude the signal log and exports." :
+                "The average covers checked parts. Recent estimates allow 25% extra and show at most twice the conservative time.")
+                .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+        }.labeledContentStyle(StorageRowStyle()).font(style.label).monospacedDigit()
+            .fixedSize(horizontal:false,vertical:true).frame(width:330).padding(18).background(Enamel.face)
+            .foregroundStyle(Enamel.type).environment(\.colorScheme,.dark)
     }
 }

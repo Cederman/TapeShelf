@@ -2,7 +2,82 @@
 import Foundation
 
 extension RecorderTests {
+    // Sparse fixtures exercise the same size checks as a catalog refresh.
+    // The part contents are never decoded.
+    private static func storageEstimates() throws {
+        let folder = output.appendingPathComponent("Planning")
+        try LocalStore.directory(folder)
+        var session = ArchiveSession(profile:CaptureProfile())
+        session.closed = Date()
+        session.evidence = CaptureEvidence(windows:75,changingWithAudio:55,idle:15)
+        try session.save(folder)
+        func measure() -> RecordingFootprint? { RecordingFootprint.measure(session,in:folder) }
+        func file(_ url: URL,_ size: UInt64) throws {
+            let handle = try LocalStore.writer(url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset:size)
+        }
+        for (i,mb) in [95,105,110,120,4].enumerated() {
+            var part = SegmentInfo(id:i+1,startMS:i*15_000,endMS:(i+1)*15_000)
+            part.videoFrames = 375
+            part.soundFrames = 720_000
+            part.verified = true
+            let files = SegmentPaths(folder,part)
+            try file(files.master,UInt64(mb*1_000_000-100_000))
+            try file(files.journal,90_000)
+            try file(files.index,10_000)
+            session.segments.append(part)
+            if i < 3 { precondition(measure()?.typicalPALBytesPerMinute == nil) }
+            if i == 3 { precondition(measure()?.typicalPALBytesPerMinute == 430_000_000) }
+        }
+        let files = SegmentPaths(folder,session.segments[0])
+        try file(files.staging,314_000_000)
+        let sample = ShelfEntry(state:.review,session:session,footprint:measure())
+        var entries = [session.id:sample]
+        let recent = StorageEstimate.recent(in:entries)
+        precondition(recent.archiveRate == 420_000_000 && recent.bytes(seconds:3600) == 25_200_000_000)
+        precondition(recent.bytes(seconds:12) == 84_000_000 && recent.bytes(seconds:-1) == 0)
+        precondition(StorageEstimate(archiveRate:.max).archiveRate == nil)
+        session.id = UUID()
+        session.created.addTimeInterval(10)
+        session.segments.removeLast()
+        entries[session.id] = ShelfEntry(state:.ready,session:session,footprint:measure())
+        precondition(StorageEstimate.recent(in:entries).archiveRate == 430_000_000)
+        entries[session.id]?.state = .missing
+        precondition(StorageEstimate.recent(in:entries).archiveRate == recent.archiveRate)
+        let playback = session.evidence
+        for evidence: CaptureEvidence? in [nil, CaptureEvidence(windows:60,changingWithAudio:1),
+                                          CaptureEvidence(windows:60,changingWithAudio:20,idle:30),
+                                          CaptureEvidence(windows:60,changingWithAudio:5,idle:55)] {
+            session.evidence = evidence
+            precondition(measure()?.typicalPALBytesPerMinute == nil)
+        }
+        session.evidence = playback
+        session.segments[0].endMS = 9_999
+        precondition(measure()?.typicalPALBytesPerMinute == nil)
+        session.segments[0].endMS = 15_000
+        session.segments[0].verified = false
+        precondition(measure()?.typicalPALBytesPerMinute == nil)
+        session.segments[0].verified = true
+        session.profile = .sourceTimed(.interlaced480)
+        precondition(measure()?.typicalPALBytesPerMinute == nil)
+        session.profile = CaptureProfile()
+        session.segments[0].soundFrames = 0
+        precondition(measure()?.typicalPALBytesPerMinute == nil)
+        session.segments[0].soundFrames = 720_000
+        session.closed = nil
+        precondition(measure()?.typicalPALBytesPerMinute == nil)
+        session.closed = Date()
+        precondition(measure()?.typicalPALBytesPerMinute == 430_000_000)
+        try FileManager.default.removeItem(at:files.master)
+        precondition(measure()?.typicalPALBytesPerMinute == nil)
+        try FileManager.default.createSymbolicLink(at:files.master,withDestinationURL:files.staging)
+        precondition(measure()?.typicalPALBytesPerMinute == nil)
+        print("PASS Plan uses recent verified PAL sizes. Skipped short, mostly idle, incomplete, sparse and other-format captures.")
+    }
+
     static func storageAndPauseChecks() throws {
+        try storageEstimates()
         let hour = StorageBudget(free:86_160_000_000)
         precondition(hour.seconds == 3600 && hour.requirement(seconds:3600) == hour.free)
         let busy = StorageBudget(free:hour.free,pendingRaw:2_000_000_000)
@@ -49,15 +124,18 @@ extension RecorderTests {
         let capture = try ArchiveSession.read(folder)
         precondition(capture.finished && capture.failure == nil && capture.finishReason == StorageBudget.stopNote)
         precondition(capture.profile == profile)
-        var lengths: Int64 = 0
+        var lengths: Int64 = 0, indexes: Int64 = 0
         for part in capture.segments {
             let paths = SegmentPaths(folder,part)
             precondition(!FileManager.default.fileExists(atPath:paths.staging.path))
             for file in [paths.master,paths.journal,paths.index] {
-                lengths += Int64(try file.resourceValues(forKeys:[.fileSizeKey]).fileSize!)
+                let bytes = Int64(try file.resourceValues(forKeys:[.fileSizeKey]).fileSize!)
+                lengths += bytes
+                if file != paths.master { indexes += bytes }
             }
         }
         precondition(lengths == closed.checkedBytes)
+        precondition(closed.checkedAudioBytes == 76_800*4 && closed.checkedIndexBytes == indexes)
         let log = try String(contentsOf:folder.appendingPathComponent(CaptureLogInfo.filename),encoding:.utf8)
         precondition(log.contains("storageLimitReached") && log.contains("verifiedBytes") && log.contains("eeee:0038"))
         print("PASS automatic 5 GB reserve stop, late Finish ignored, 40 frames, 76,800 samples and 3 parts verified. Actual bytes and reported rate agree.")

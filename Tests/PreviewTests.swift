@@ -59,6 +59,24 @@ enum PreviewTests {
         let root = URL(fileURLWithPath:".build",isDirectory:true).appendingPathComponent("panel-fixture-"+UUID().uuidString,isDirectory:true)
         try LocalStore.directory(root)
         defer { try? FileManager.default.removeItem(at:root) }
+        do {
+            let plan = Screen()
+            let shelf = ShelfModel(screen:plan,store:CatalogStore(directory:root.appendingPathComponent("Index")),movies:root)
+            plan.destination = root
+            shelf.boot()
+            plan.recordingSetup()
+            plan.plannedReserveGB = 10
+            precondition(plan.choice.estimate.archiveRate == nil)
+            // Simulate the measured rates becoming available when the scan returns.
+            plan.storageEstimate = { StorageEstimate(archiveRate:395_000_000) }
+            wait { !shelf.busy && !plan.capacityPending }
+            precondition(plan.plannedReserveGB == 10 && plan.choice.estimate.archiveRate == 395_000_000)
+            shelf.refresh()
+            plan.cancelSetup()
+            wait { !shelf.busy }
+            precondition(plan.choice.estimate.archiveRate == nil)
+            print("PASS a late Archive scan updates the open plan and leaves a cancelled plan alone.")
+        }
         screen.destination = root
         screen.recordingSetup()
         screen.captureTitle = "Testrulle · Sverige ’89"

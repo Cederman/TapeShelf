@@ -34,6 +34,7 @@ struct RecordingChoice {
     var folder: URL?
     var reserveGB: Int?
     var tapeName: String?
+    var estimate = StorageEstimate()
     var wait = false
     var includeLeadIn = false
     var resumeOnPlayback = false
@@ -219,7 +220,7 @@ extension Screen {
     func recordingSetup(tape: TapeCard? = nil) {
         guard canPlan else { return }
         notice = nil
-        choice = RecordingChoice(tapeName:tape?.label.name)
+        choice = RecordingChoice(tapeName:tape?.label.name,estimate:storageEstimate())
         nextTape = tape?.id
         captureTitle = tape?.label.name ?? ""
         if destination == nil { destination = FileManager.default.urls(for:.moviesDirectory,in:.userDomainMask).first }
@@ -630,7 +631,7 @@ struct RecordingSetup: View {
     }
 
     private var options: some View {
-        VStack(alignment:.leading,spacing:11) {
+        VStack(alignment:.leading,spacing:9) {
             HStack {
                 TapeStripes(height:18)
                 Text(screen.nextTape == nil ? "New recording" : "Capture again").font(Paper.title(22)).tapeHeading()

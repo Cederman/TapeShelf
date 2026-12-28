@@ -27,8 +27,9 @@ python3 Tools/read_capture_log.py "/path/to/VHS recording" --events
 ```
 
 - The default JSON summary lists warning ranges, the next reading when available, the capture settings, event counts and log status. Treat a return to `movingWithAudio` as evidence that more material followed. A `blankCleared` event by itself only means the detector stopped qualifying.
+- For a size check, look at `latestStorage`. It shows storage figures from the last complete `sample` or `closed` entry with checked bytes. Check its time and sequence before using it. Divide `measuredBytesPerMinute` by 1,000,000 for MB/min. This average includes blank sections. It can differ from the estimate in Plan. Older logs can lack storage readings.
 - `--verify` requires a closed log matching the SHA-256, recording and tape IDs, sequence and counts in `Capture.json`. `--check-frames` additionally checks referenced CSV hashes, frame times and host timestamps in the **original** folder. Neither command decodes the movie. Use **Check Files** on the Mac to recheck the masters.
-- `--csv` prints one row per sample. Columns beginning with `reading.` contain interval measurements. The root `videoFrames` and `pcmFrames` columns count data written so far. `--events` prints the other rows in JSON Lines format. Each option works with a folder or the log itself.
+- `--csv` prints one row per sample. Columns beginning with `reading.` contain interval measurements. The root `videoFrames` and `pcmFrames` columns count data written so far. The last three columns report `workingSpaceBytes`, `verifiedBytes` and `measuredBytesPerMinute`. Missing values stay empty. `--events` prints the other rows in JSON Lines format. Each option works with a folder or the log itself.
 - On a live, unsealed log the reader reports a snapshot of complete lines. A crash can leave counts behind the file or a partial last line. A malformed complete line, changed hash, sequence gap or mismatched ID is an error. Re-run the reader when capture finishes.
 
 ## Match a reading to a frame
@@ -63,6 +64,7 @@ Every entry carries `schemaVersion` (1), `seq` (starts at 1), `kind`, `sessionID
 - Recording times exclude a deliberate pause. `host_ns` in packet indexes retains the original clock. `pausedHostNS` is a cumulative decimal string for the excluded nanoseconds at log time, omitted when zero. Use the packet's `session_ms` for exact alignment, especially for events that refer back to an earlier frame. A USB or sleep interruption has a separate `disconnected` event and may have a measured `usbGap`. A return request can carry `inputRestored` or `playbackDetected`.
 - `profile.captureDevice`, `usbID` and `usbRevision` are optional device name, hexadecimal vendor/product pair and revision. No serial number is recorded. An older recording or a source with no device metadata may omit all three.
 - `diskReserveBytes` is the selected free-space floor. Samples can include `freeBytes`, extra `workingSpaceBytes` needed for finishing, `verifiedBytes` for checked parts and `measuredBytesPerMinute` normalized to a minute of verified media. These are bytes, independent of display units. Look for `control` with `storageLimitReached` for a protective stop. Verify the final manifest before treating the take as complete.
+- `verifiedBytes` counts MKV files and part indexes. The `bytes` field of a segment in `Capture.json` describes its uncompressed input. Don’t add it to the checked total.
 
 ### Signal measurements
 
