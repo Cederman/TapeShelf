@@ -173,6 +173,53 @@ struct MomentKey: View {
     }
 }
 
+// Share the recording row and the receipt. More detail is available on
+// hover or through VoiceOver without announcing every checked part.
+struct SceneScanLabel: View {
+    let scan: LiveChapterScan.Progress
+
+    var title: String {
+        switch scan.phase {
+        case .scanning: return "Finding scenes"
+        case .deferred: return "Scene scan on hold"
+        case .limited: return "Partial scene scan"
+        case .complete:
+            if scan.chapters > 0 { return Spoken.count(scan.chapters,"chapter") }
+            if scan.possible > 0 { return "\(scan.possible) to review" }
+            return "No scene changes found"
+        }
+    }
+
+    var detail: String {
+        switch scan.phase {
+        case .scanning:
+            let checked = scan.throughMS == 0 ? "The scan starts after the first part is verified." :
+                "Scanned through " + ArchiveSession.time(scan.throughMS) + "."
+            return checked + " Review chapters in Archive after recording."
+        case .deferred:
+            return "Recording takes priority. The scene scan will resume when the Mac catches up."
+        case .limited:
+            return "Open Chapters in Archive and choose Find Scenes or Scan Again to check the whole recording."
+        case .complete:
+            if scan.possible > 0 {
+                return Spoken.count(scan.possible,"possible start") + " to review in Archive → Chapters."
+            }
+            return "Open Chapters in Archive to review the recording or add a chapter."
+        }
+    }
+
+    var body: some View {
+        ViewThatFits(in:.horizontal) {
+            Label(title,systemImage:"flag").fixedSize()
+            Image(systemName:"flag")
+        }
+        .foregroundStyle(Enamel.muted)
+        .accessibilityElement(children:.ignore).accessibilityLabel(title + ". " + detail)
+        .accessibilityAddTraits(.isStaticText)
+        .help(detail)
+    }
+}
+
 // Only bytes corresponding to independently checked parts earn a solid
 // segment. A completed bar still requires the final manifest to be saved.
 struct FileCheckMeter: View {
@@ -186,6 +233,8 @@ struct FileCheckMeter: View {
     }
     var body: some View {
         let fraction = Self.fraction(progress)
+        let note = progress.pendingMS > 0 ? "Keep the disk connected" :
+            progress.sceneScan?.phase == .scanning ? "Finishing chapters" : "Finishing the report"
         VStack(alignment:.leading,spacing:4) {
             HStack(spacing:4) {
                 ForEach(0..<16,id:\.self) { i in
@@ -198,13 +247,13 @@ struct FileCheckMeter: View {
                 }
             }.frame(height:5)
              .animation(reduced ? nil : TapeMotion.settle,value:fraction)
-            Text(progress.pendingMS > 0 ? "Keep the disk connected" : "Finishing the report")
+            Text(note)
                 .font(style.note).foregroundStyle(Enamel.muted).lineLimit(1).minimumScaleFactor(0.85)
         }.frame(minWidth:165,maxWidth:260)
         .accessibilityElement(children:.ignore)
         .accessibilityLabel("File verification. Keep the disk connected.")
         .accessibilityValue(Spoken.count(progress.checked,"part") + " checked. " +
-            (progress.pendingMS > 0 ? Spoken.time(progress.pendingMS) + " pending." : "Finishing the report."))
+            (progress.pendingMS > 0 ? Spoken.time(progress.pendingMS) + " pending." : note + "."))
     }
 }
 

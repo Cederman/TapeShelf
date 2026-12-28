@@ -198,7 +198,7 @@ struct ChapterActions: View {
                     Label(scanned ? "Scan Again" : "Find Scenes",systemImage:"viewfinder")
                 }.buttonStyle(DeckButton(finish:scanned ? .glass : .primary,compact:true))
                  .disabled(!enabled || desk.loadingFilm || desk.readingLog || player.auditioning)
-                 .help("Check the full recording. This can refine detected starts and find changes missed during recording. Your names, moves and dismissals stay in place.")
+                 .help("Check both sides of each change in the full recording. Your names, moves and dismissals stay in place.")
                 Spacer(minLength:0)
                 Button { desk.placeChapter(nil,at:model.chapterPoint(player.point,in:clip),model:model) } label: {
                     Label("Add at Playhead",systemImage:"plus")
@@ -402,9 +402,6 @@ struct ChapterReview: View {
             }
             if let error = desk.scanIssue {
                 Text(error).font(style.label).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
-            } else if !desk.analyzed && !desk.findingScenes && !list.isEmpty && desk.checkingStart == nil {
-                Text("Scan Again checks every frame for changes missed during recording.")
-                    .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }
             if let time = desk.checkingStart {
                 ChapterInspection(desk:desk,model:model,player:player,clip:clip,time:time,

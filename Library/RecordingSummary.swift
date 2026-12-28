@@ -13,10 +13,13 @@ struct RecordingSummary {
     let reason: String
     let warning: String?
 
-    init?(_ item: ArchiveSession, folder: URL, bytes: Int64?) {
+    let sceneScan: LiveChapterScan.Progress?
+
+    init?(_ item: ArchiveSession, folder: URL, bytes: Int64?, sceneScan: LiveChapterScan.Progress? = nil) {
         guard item.finished, item.failure == nil, let date = item.closed else { return nil }
         id = item.id
         self.folder = folder
+        self.sceneScan = sceneScan
         title = item.title
         closed = date
         duration = item.lengthMS
@@ -46,7 +49,7 @@ struct RecordingSummary {
     func showRecordingSummary(_ progress: CaptureProgress) {
         guard progress.phase == .verified || progress.phase == .review,
               let item = progress.completedSession, let folder = progress.folder else { return }
-        recordingSummary = RecordingSummary(item,folder:folder,bytes:progress.checkedBytes)
+        recordingSummary = RecordingSummary(item,folder:folder,bytes:progress.checkedBytes,sceneScan:progress.sceneScan)
     }
 
     var visibleSummary: RecordingSummary? {
@@ -110,9 +113,14 @@ struct RecordingFinishedView: View {
                 }.font(Paper.title(tight ? 25 : 31))
                 VStack(alignment:.leading,spacing:5) {
                     Text(name).font(Paper.title(tight ? 20 : 23)).lineLimit(1).truncationMode(.middle).help(name)
-                    Text("Saved " + result.closed.formatted(date:.abbreviated,time:.shortened))
-                        .font(style.body).foregroundStyle(Enamel.muted)
-                        .accessibilityLabel("Finished " + result.closed.formatted(date:.long,time:.shortened))
+                    HStack {
+                        Text("Saved " + result.closed.formatted(date:.abbreviated,time:.shortened))
+                            .accessibilityLabel("Finished " + result.closed.formatted(date:.long,time:.shortened))
+                        if let scan = result.sceneScan {
+                            Spacer(minLength:0)
+                            SceneScanLabel(scan:scan)
+                        }
+                    }.font(style.body).foregroundStyle(Enamel.muted)
                 }
                 HStack(spacing:12) {
                     figure("Duration",result.duration < 1_000 ? Paper.length(result.duration) : ArchiveSession.time(result.duration),
