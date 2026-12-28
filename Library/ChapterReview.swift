@@ -21,7 +21,7 @@ actor ChapterPictures {
 }
 
 private struct ChapterPicture: View {
-    let desk: ReviewDesk
+    @ObservedObject var desk: ReviewDesk
     let clip: TakeLink
     let session: ArchiveSession?
     let time: Int
@@ -37,24 +37,28 @@ private struct ChapterPicture: View {
             .min { abs($0.time-instant) < abs($1.time-instant) }?.image
     }
     var body: some View {
+        let sample = sampled
+        // A completed scan can replace the filmstrip without moving the chapter.
+        // Start a source request if the new filmstrip has no nearby sample.
+        let span = sample == nil && session != nil && !desk.fixture && time < end ? time..<end : nil
         Color.black
             .frame(width:single ? 92 : nil,height:single ? 77 : 124)
             .overlay {
-                if let picture = sampled ?? still {
+                if let picture = sample ?? still {
                     Image(decorative:picture,scale:1).resizable().aspectRatio(contentMode:.fit)
                 } else {
-                    Text(loaded || session == nil || desk.fixture ? "No picture" : "Loading…")
+                    Text(loaded || span == nil ? "No picture" : "Loading…")
                         .font(style.note).foregroundStyle(Enamel.muted)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius:6))
-            .task(id:[time,end,session == nil ? 0 : 1]) {
+            .task(id:span) {
                 still = nil
                 loaded = false
-                guard time < end, sampled == nil, !desk.fixture, let session else { return }
+                guard let span, let session else { return }
                 do {
                     try await Task.sleep(for:.milliseconds(100))
-                    let frame = try await desk.chapterPictures.picture(clip:clip,session:session,span:time..<end)
+                    let frame = try await desk.chapterPictures.picture(clip:clip,session:session,span:span)
                     if !Task.isCancelled { still = frame?.image; loaded = true }
                 } catch { if !Task.isCancelled { loaded = true; desk.scanIssue = error.localizedDescription } }
             }

@@ -100,7 +100,8 @@ import SwiftUI
     private static func scanCovers(_ model: ShelfModel, _ clip: TakeLink) throws {
         let desk = model.reviewDraft.desk
         let film = desk.film
-        desk.film = []
+        // A white filmstrip sample covers only the second chapter.
+        desk.film = [TapeThumbnail(atMS:480,rgb:[UInt8](repeating:255,count:160*120*3))]
         desk.findingScenes = true
         defer { desk.findingScenes = false; desk.film = film }
         let cards = ChapterReview(desk:desk,model:model,player:model.player,clip:clip,compact:false,narrow:false)
@@ -114,16 +115,24 @@ import SwiftUI
         window.contentView = host
         window.setFrameOrigin(NSPoint(x:-30000,y:-30000))
         window.orderBack(nil)
-        // The generated take is grey. Sample away from the loading text and controls.
-        PreviewTests.wait {
-            host.layoutSubtreeIfNeeded()
-            guard let image = host.bitmapImageRepForCachingDisplay(in:frame) else { return false }
-            host.cacheDisplay(in:frame,to:image)
-            let scale = image.pixelsWide / 640
-            return [120,445].allSatisfy { x in
-                (image.colorAt(x:x*scale,y:42*scale)?.usingColorSpace(.sRGB)?.redComponent ?? 0) > 0.3
+        // Sample away from the loading text and controls. The original is grey.
+        func waitForCovers(second: ClosedRange<CGFloat>) {
+            PreviewTests.wait {
+                host.layoutSubtreeIfNeeded()
+                guard let image = host.bitmapImageRepForCachingDisplay(in:frame) else { return false }
+                host.cacheDisplay(in:frame,to:image)
+                let scale = image.pixelsWide / 640
+                func red(_ x: Int) -> CGFloat {
+                    image.colorAt(x:x*scale,y:42*scale)?.usingColorSpace(.sRGB)?.redComponent ?? 0
+                }
+                return (0.3...0.7).contains(red(120)) && second.contains(red(445))
             }
         }
+        waitForCovers(second:0.9...1.1)
+        // Replacing the filmstrip leaves both chapters without a sample.
+        desk.film = []
+        waitForCovers(second:0.3...0.7)
+        print("PASS chapter covers load from the original during a scan and when a filmstrip sample disappears.")
         if let image = host.bitmapImageRepForCachingDisplay(in:frame) {
             host.cacheDisplay(in:frame,to:image)
             try ScreenProof.check(image,named:"archive-scan-covers")
