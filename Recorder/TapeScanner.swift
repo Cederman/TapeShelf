@@ -23,7 +23,6 @@ enum TapeScanner {
         let partID: Int
         let ms: Int
         let pts: Int
-        var distance: Int { abs(ms % 1_000 - 500) }
 
         init(_ packet: PacketInfo, in part: SegmentInfo) {
             partID = part.id
@@ -76,10 +75,10 @@ enum TapeScanner {
             try check()
             for packet in rows where packet.video && packet.complete {
                 let sample = Sample(packet, in: part)
-                let second = sample.ms / 1_000
+                let second = TapeScenes.second(sample.ms)
                 // A second can straddle two parts. Keep the closest original
                 // picture to its midpoint, regardless of how it was segmented.
-                if let old = seconds[second], old.distance <= sample.distance { continue }
+                guard TapeScenes.nearerMidpoint(sample.ms,than:seconds[second]?.ms) else { continue }
                 seconds[second] = sample
                 guard seconds.count <= maxSamples else {
                     throw ArchiveError("This recording is too long to scan in one pass.")

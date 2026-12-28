@@ -16,7 +16,7 @@ final class ChapterScan {
     private var run = 0
     private var edges = [Edge]()
     private var sampleOrigin: Int?
-    private var sample: TapeThumbnail?
+    private var sampler = TapeScenes.Sampler<TapeThumbnail>()
     private var context = [Observation]()
 
     private let sound: [(ms:Int,db:Double)]
@@ -51,7 +51,7 @@ final class ChapterScan {
     }
 
     private func time(_ ms: Int) -> Int {
-        media.clock == .sessionPTS ? ms : TapeScenes.snap(ms)
+        TapeScenes.snap(ms,clock:media.clock)
     }
 
     func observe(_ tile: TapeThumbnail, complete: Bool) {
@@ -80,7 +80,7 @@ final class ChapterScan {
                 for x in stride(from:4,to:156,by:4) {
                     let i = (160*y+x)*3
                     let r = Int(rgb[i]), g = Int(rgb[i+1]), b = Int(rgb[i+2])
-                    if r < 50 && g < 55 && b > 130 { flat += 1 }
+                    if TapeScenes.bluePixel(r,g,b) { flat += 1 }
                     let l = (3*r+6*g+b)/10
                     light += l
                     square += l*l
@@ -169,9 +169,7 @@ final class ChapterScan {
             return
         }
 
-        let elapsed = tile.atMS-origin
-        if let saved = sample, (saved.atMS-origin)/1_000 != elapsed/1_000 { takeSample() }
-        if sample == nil || abs(elapsed%1_000-500) < abs((sample!.atMS-origin)%1_000-500) { sample = tile }
+        if let prior = sampler.observe(tile,at:tile.atMS-origin) { takeSample(prior) }
         if let prior = lastGood, candidate == nil {
             var loss = interruption ?? Loss()
             if t-prior > 60 && !loss.dark && loss.jump == 0 { loss.damaged = true }
@@ -206,9 +204,7 @@ final class ChapterScan {
         let categories: [String:Float]
     }
 
-    private func takeSample() {
-        guard let tile = sample else { return }
-        sample = nil
+    private func takeSample(_ tile: TapeThumbnail) {
         let frame = SceneFrame(atMS:tile.atMS,rgb:TapeScanner.reduced(tile.rgb))
         guard let appearance = TapeScenes.Appearance(frame) else { return }
         let (features,categories) = autoreleasepool { Self.features(tile) }
@@ -351,7 +347,8 @@ final class ChapterScan {
         let short = sides.separation(12)
         let medium = sides.separation(40)
         let long = sides.separation(100)
-        let layout = sides.appearance(10)
+        let count = TapeScenes.samplesPerSide
+        let layout = sides.appearance(count)
         let near = sides.setting(20), far = sides.setting(80)
         let score = 0.15*immediate + 0.2*short + 0.25*medium + 0.2*long + 0.1*near + 0.1*far
         let held = sides.persistence
@@ -361,8 +358,8 @@ final class ChapterScan {
         // A locked shot may be very simple. Use the same strict colour
         // and layout test as capture for two internally steady shots,
         // including a Mac that couldn't return any Vision features.
-        let steady = layout > 0.30 && TapeScenes.change(in:sides.left.prefix(10).reversed().map(\.appearance) +
-            sides.right.prefix(10).map(\.appearance),clock:media.clock) != nil
+        let steady = layout > 0.30 && TapeScenes.change(in:sides.left.prefix(count).reversed().map(\.appearance) +
+            sides.right.prefix(count).map(\.appearance),clock:media.clock) != nil
         let obvious = steady && (layout > 0.50 || short > 0.65 || medium > 0.4 && long > 0.20 ||
             immediate == 0 && short == 0)
         let corroborated = soundChanged(edge) && immediate > 0.35 && short > 0.22
@@ -389,15 +386,14 @@ final class ChapterScan {
         guard confirmed || possible else { return nil }
         let cutaway = sides.cutaway
         if cutaway && !signal { return nil }
-        let reason = signal ? "The picture changed after a break in the signal." :
-            "The picture changed and the new scene continued."
-        return TapeChapter(atMS:edge.atMS,kind:signal ? .resume : .scene,
-            strength:min(1,Double(max(layout,score))),detail:reason,possible:!confirmed || cutaway,beforeMS:edge.beforeMS)
+        let kind: TapeChapter.Kind = signal ? .resume : .scene
+        return TapeChapter(atMS:edge.atMS,kind:kind,strength:min(1,Double(max(layout,score))),
+            detail:kind.reason,possible:!confirmed || cutaway,beforeMS:edge.beforeMS)
     }
 
     func results(check: () throws -> Void) throws -> [TapeChapter] {
         if let prior = pending { process(prior.tile,complete:prior.complete); pending = nil }
-        takeSample()
+        if let last = sampler.finish() { takeSample(last) }
         var found = [(chapter:TapeChapter,blue:Bool)]()
         var cursor = 0
         for edge in edges {

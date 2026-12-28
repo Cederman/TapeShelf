@@ -87,7 +87,7 @@ struct ChapterInspection: View {
             return evidence?.kind == .resume ? "The picture changed after a signal break. Did the same event continue?" :
                 "The shot changed. Check whether a new event began."
         }
-        return evidence?.reason ?? "An earlier scan suggested this start. Compare the pictures on each side."
+        return evidence?.kind.reason ?? "An earlier scan suggested this start. Compare the pictures on each side."
     }
 
     private func step(_ delta: Int) -> some View {

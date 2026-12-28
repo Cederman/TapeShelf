@@ -279,7 +279,20 @@ enum TapeScenesTests {
         print("PASS a flash and an insert returning to the same shot do not split the event.")
     }
 
+    private static func sampling() {
+        var sampler = TapeScenes.Sampler<Int>()
+        precondition(sampler.observe(0,at:0) == nil)
+        precondition(sampler.observe(480,at:480) == nil)
+        precondition(sampler.observe(520,at:520) == nil)
+        precondition(sampler.observe(nil,at:1_000) == 480)
+        precondition(sampler.observe(2_960,at:2_960) == nil)
+        precondition(sampler.observe(3_500,at:3_500) == 2_960)
+        precondition(sampler.finish() == 3_500 && sampler.finish() == nil)
+        print("PASS one picture per second, first on ties, missing pictures and the final sample.")
+    }
+
     static func run() throws {
+        sampling()
         returns()
         visual()
         try fields()

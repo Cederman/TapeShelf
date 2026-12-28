@@ -8,7 +8,14 @@ struct SceneFrame: Sendable {
 }
 
 struct TapeChapter: Identifiable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case scene, resume }
+    enum Kind: String, Codable, Sendable {
+        case scene, resume
+
+        var reason: String {
+            self == .resume ? "The picture changed after a break in the signal." :
+                "The picture changed and the new scene continued."
+        }
+    }
     let atMS: Int
     var id: Int { atMS }
     let kind: Kind
@@ -28,18 +35,43 @@ struct ChapterEvidence: Codable, Equatable, Sendable {
         beforeMS = scene.beforeMS
         kind = scene.kind
     }
-
-    var reason: String {
-        kind == .resume ? "The picture changed after a break in the signal." :
-            "The picture changed and the new scene continued."
-    }
 }
 
 // Capture can spare one picture a second. A scan of the finished recording
 // checks both fields of each frame. Neither pass makes a trim decision.
 enum TapeScenes {
-    private static let side = 10
+    static let samplesPerSide = 10
     private static let spacingMS = 20_000
+
+    // A PAL frame can be equally close on either side of the midpoint.
+    // Keep the first in a tie, including across part boundaries.
+    static func second(_ ms: Int) -> Int { ms/1_000 }
+    static func nearerMidpoint(_ ms: Int, than prior: Int?) -> Bool {
+        guard let prior else { return true }
+        return abs(ms%1_000-500) < abs(prior%1_000-500)
+    }
+
+    // Ordered inputs retain one picture. A missing picture can close the
+    // preceding second without becoming a sample itself.
+    struct Sampler<Picture> {
+        private var pending: (ms:Int,picture:Picture)?
+
+        mutating func observe(_ picture: Picture?, at ms: Int) -> Picture? {
+            var completed: Picture?
+            if let prior = pending, second(prior.ms) != second(ms) { completed = finish() }
+            if let picture, nearerMidpoint(ms,than:pending?.ms) { pending = (ms,picture) }
+            return completed
+        }
+
+        mutating func finish() -> Picture? {
+            defer { pending = nil }
+            return pending?.picture
+        }
+    }
+
+    static func bluePixel(_ r: Int, _ g: Int, _ b: Int) -> Bool {
+        r < 50 && g < 55 && b > 130
+    }
 
     static func identify(frames: [SceneFrame], activity: TapeActivity?, durationMS: Int) -> [TapeChapter] {
         guard ArchiveSession.times.contains(durationMS), durationMS > 0,
@@ -83,12 +115,12 @@ enum TapeScenes {
             // A skipped sample or pause resets both sides. A recorded blue,
             // dark or noisy picture still lets us compare what came back.
             guard let next = Appearance(frame) else {
-                if context.count >= side { beforeLoss = Array(context.suffix(side)) }
+                if context.count >= samplesPerSide { beforeLoss = Array(context.suffix(samplesPerSide)) }
                 context.removeAll(keepingCapacity:true)
                 return
             }
             context.append(next)
-            if context.count == side, let prior = beforeLoss.last {
+            if context.count == samplesPerSide, let prior = beforeLoss.last {
                 let span = prior.atMS...context[0].atMS
                 let change = change(in:beforeLoss+context,clock:clock).map { found in
                     TapeChapter(atMS:found.atMS,kind:.resume,strength:found.strength,
@@ -97,7 +129,7 @@ enum TapeScenes {
                 returnsChecked.append((span,change))
                 beforeLoss.removeAll(keepingCapacity:true)
             }
-            if context.count == side*2 {
+            if context.count == samplesPerSide*2 {
                 if let change = change(in:context,clock:clock) {
                     candidates.append((context[0].atMS...next.atMS,change))
                 }
@@ -161,7 +193,9 @@ enum TapeScenes {
         return kept.values.sorted { $0.atMS < $1.atMS }
     }
 
-    static func snap(_ ms: Int) -> Int { (ms+19)/40*40 }
+    static func snap(_ ms: Int, clock: RecordingFormat.Clock = .arrivalEnd) -> Int {
+        clock == .sessionPTS ? ms : (ms+19)/40*40
+    }
 
     // Capture can skip pictures under load. Use only the signal readings
     // for this fallback. A bookmark, cut or trim suggestion is irrelevant
@@ -205,10 +239,10 @@ enum TapeScenes {
             let seconds = duration/1_000
             let before = max(0,rows[start].startMS-1_000)
             let after = rows[index].startMS
-            result.append(TapeChapter(atMS:clock == .sessionPTS ? after : snap(after),kind:.resume,
+            result.append(TapeChapter(atMS:snap(after,clock:clock),kind:.resume,
                 strength: min(1, 0.8+Double(seconds)/300),
                 detail:"Picture and sound returned after \(seconds) seconds of quiet blue input.",
-                beforeMS:clock == .sessionPTS ? before : snap(before)))
+                beforeMS:snap(before,clock:clock)))
         }
         return result
     }
@@ -217,15 +251,15 @@ enum TapeScenes {
     // look must then persist across both short and long comparisons. The
     // last two comparisons veto an excursion that returns to the same shot.
     static func change(in frames: [Appearance], clock: RecordingFormat.Clock) -> TapeChapter? {
-        guard frames.count == side*2 else { return nil }
-        let left = frames[side-1], right = frames[side]
+        guard frames.count == samplesPerSide*2 else { return nil }
+        let left = frames[samplesPerSide-1], right = frames[samplesPerSide]
         let step = left.distance(to: right)
         guard step >= 0.34 else { return nil }
         var variation: Float = 0
         var separation: Float = 0
         var votes = 0
         for offset in [1, 2, 4, 6, 8, 9] {
-            let a = frames[side-1-offset], b = frames[side+offset]
+            let a = frames[samplesPerSide-1-offset], b = frames[samplesPerSide+offset]
             let same = (left.distance(to: a) + right.distance(to: b)) / 2
             let opposite = (left.distance(to: b) + right.distance(to: a)) / 2
             let across = a.distance(to: b)
@@ -239,9 +273,9 @@ enum TapeScenes {
         separation /= 6
         guard votes >= 5, step > 1.6*variation+0.14, separation >= 0.24 else { return nil }
         let strength = min(1, Double(0.35*step+0.65*separation))
-        return TapeChapter(atMS:clock == .sessionPTS ? right.atMS : snap(right.atMS),kind:.scene,strength:strength,
+        return TapeChapter(atMS:snap(right.atMS,clock:clock),kind:.scene,strength:strength,
             detail:"The picture changed sharply and stayed different for about ten seconds.",
-            beforeMS:clock == .sessionPTS ? left.atMS : snap(left.atMS))
+            beforeMS:snap(left.atMS,clock:clock))
     }
 
     // Crop the edges where head switching and borders can dominate. A
@@ -267,7 +301,7 @@ enum TapeScenes {
                         var previous = 0
                         for pixel in 0..<8 {
                             let red = Int(rgb[i]), green = Int(rgb[i+1]), blue = Int(rgb[i+2])
-                            if red < 50 && green < 55 && blue > 130 { bluePixels += 1 }
+                            if bluePixel(red,green,blue) { bluePixels += 1 }
                             r += red
                             g += green
                             b += blue
