@@ -38,7 +38,7 @@ If footage repeats, mark the repeated section with **New Cut…**. Compare **Ori
 
 ## Find chapters
 
-Open **Chapters** (⌥⌘3). Choose **Find Scenes** or **Scan Again** to check the original footage on your Mac. During recording, Tape Shelf samples about once a second and skips checks when busy. A full scan examines both fields around a break and compares the surrounding scenes. You can play chapters and preview transitions while the scan runs. Cancelling keeps your saved chapters.
+Open **Chapters** (⌥⌘3). Choose **Find Scenes** or **Scan Again** to check the original footage on your Mac. While recording Elgato PAL, Tape Shelf checks about one picture per second and skips checks when busy. It saves suggested chapters after verification. A full scan examines both fields around a break and compares the surrounding scenes to refine start times and find missed changes. You can play chapters and preview transitions while the scan runs. Cancelling keeps your saved chapters.
 
 **Chapter 1** starts at the beginning of the recording, or at the first available source time after recovery. If the tape opens on black or blue, the cover can show a later picture. If the list is empty, choose **Start chapters** to name the opening.
 

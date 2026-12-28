@@ -186,7 +186,7 @@ An app pause closes the gap on the saved timeline and marks the join. A paused o
 
 ### Chapter detection and review
 
-**Automatic chapters.** After a successful video write, keep the intact picture nearest the middle of each second. A utility queue can hold two more pictures. Skip work when the writer is under pressure and break comparisons across missing seconds or pauses. At Stop, check candidates against the finished signal log. Save up to 254 in the project. The optional `automatic` flag identifies untouched chapters. Older projects lack the flag, so removing a batch leaves their chapters alone. The recording must still save if detection fails.
+**Automatic chapters.** Elgato PAL capture and the full scan share `TapeScenes.Sampler`. It keeps the intact picture nearest the middle of each second and takes the first in a tie. The PAL writer offers pictures only after writing them. A utility queue can hold two more pictures. Skip work when the writer is under pressure and break comparisons across missing seconds or pauses. Source-timed 480i recordings skip live picture sampling. At Stop, check candidates against the finished signal log. Save up to 254 in the project. The optional `automatic` flag identifies untouched chapters. Older projects lack the flag, so removing a batch leaves their chapters alone. The recording must still save if detection fails.
 
 **Find Scenes.** The full scan verifies and streams the original parts at utility priority, off the writer queue. Inspect both fields for brief losses and mixed pictures. Compare clean views on each side with on-device Vision features. Check the surrounding activity over several shots. Once a new event holds, place the start on its first complete frame using the journal clock. Sound can help confirm a change. Missing readings stay unknown.
 
@@ -201,6 +201,8 @@ Run `make test-recorder test-review-export` with [the test dependencies](../CONT
 | [A blue field, a dropout and a damaged return](../Tests/TapeScenesTests.swift) | Detect only 20 s and 62 s. Keep the same scene together when it resumes at 42 s. A missing frame at 62.160 s leaves the 62 s start intact. The blue tail adds no chapter. |
 | [Rescan shifted by one PAL frame](../Tests/TapeEditTests.swift) | Keep the moved chapter’s ID, title and time. A dismissed suggestion stays dismissed. |
 | [Reviewed MP4](../Tests/FullReviewTests.swift) | Removing 22–41 s from 92 s leaves 73 s. The chapter at 64 s moves to 45 s. The original masters keep their hashes. |
+
+Run `make test-preview` for [chapter covers during a scan](../Tests/ArchiveTests.swift) and [transition playback across recording parts](../Tests/JoinPreviewTests.swift).
 
 Use [Interface Lab](#rehearse-in-interface-lab) for flag hints, keyboard focus and selection. Hovering leaves the playhead alone. The lab has no player. For [transition previews](SMART-TRIM.md#check-a-transition), open a generated recording in Archive. At both zoom levels, pause and step across the break. The inset and player must agree on the frame or gap even when the overview tile shows a different sample.
 
