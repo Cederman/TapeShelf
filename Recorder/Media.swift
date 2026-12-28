@@ -7,6 +7,7 @@ import Darwin
 struct MediaTools: Sendable {
     let ffmpeg: URL
     let probe: URL
+    var ffv1Coder = FFV1Coder.rice
     init(folder: URL) {
         ffmpeg = folder.appendingPathComponent("ffmpeg")
         probe = folder.appendingPathComponent("ffprobe")
@@ -59,6 +60,12 @@ struct MediaTools: Sendable {
         guard list.contains(" ffv1 "), list.contains(" pcm_s16le ") else {
             throw ArchiveError("The installed encoder is missing FFV1 or PCM.")
         }
+        if ffv1Coder == .range {
+            let options = try text(ffmpeg,Self.base+["-h","encoder=ffv1"],timeout:10)
+            guard options.contains(ffv1Coder.rawValue) else {
+                throw ArchiveError("This FFmpeg build doesn’t support extra lossless compression.")
+            }
+        }
         _ = try text(probe,["-v","error","-version"],timeout:10)
     }
 
@@ -76,6 +83,7 @@ struct MediaTools: Sendable {
                        "-fps_mode:v","passthrough","-enc_time_base:v","1/1000",
                        "-c:v","ffv1","-level","3","-slices","8","-slicecrc","1",
                        "-threads:v","4","-color_range",media.range,"-colorspace",media.matrix]
+            if ffv1Coder == .range { encode += ["-coder",ffv1Coder.rawValue] }
         }
         if part.soundFrames > 0 { encode += ["-map","0:a:0","-c:a","copy"] }
         encode += ["-avoid_negative_ts","disabled","-f","matroska","pipe:1"]

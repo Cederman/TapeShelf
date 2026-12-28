@@ -62,6 +62,7 @@ struct CaptureFormat: Codable {
     var sampleAspect = "16:15"
     var inputPacking = "UYVY"
     var masterVideo = "ffv1"
+    var ffv1Coder: FFV1Coder?
     var masterAudio = "pcm_s16le"
     var sampleRate = 48000
     var channels = ["left","right"]

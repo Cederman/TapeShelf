@@ -65,17 +65,18 @@ enum PreviewTests {
             plan.destination = root
             shelf.boot()
             plan.recordingSetup()
+            plan.extraCompression = true
             plan.plannedReserveGB = 10
             precondition(plan.choice.estimate.archiveRate == nil)
             // Simulate the measured rates becoming available when the scan returns.
-            plan.storageEstimate = { StorageEstimate(archiveRate:395_000_000) }
+            plan.storageEstimate = { coder in StorageEstimate(archiveRate:coder == .range ? 395_000_000 : 420_000_000,coder:coder) }
             wait { !shelf.busy && !plan.capacityPending }
-            precondition(plan.plannedReserveGB == 10 && plan.choice.estimate.archiveRate == 395_000_000)
+            precondition(plan.extraCompression && plan.plannedReserveGB == 10 && plan.choice.estimate.archiveRate == 395_000_000)
             shelf.refresh()
             plan.cancelSetup()
             wait { !shelf.busy }
-            precondition(plan.choice.estimate.archiveRate == nil)
-            print("PASS a late Archive scan updates the open plan and leaves a cancelled plan alone.")
+            precondition(plan.choice.estimate.archiveRate == nil && !plan.extraCompression)
+            print("PASS a late Archive scan updates the open plan with the selected compression and leaves a cancelled plan alone.")
         }
         screen.destination = root
         screen.recordingSetup()

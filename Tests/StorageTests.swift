@@ -43,7 +43,11 @@ extension RecorderTests {
         session.segments.removeLast()
         entries[session.id] = ShelfEntry(state:.ready,session:session,footprint:measure())
         precondition(StorageEstimate.recent(in:entries).archiveRate == 430_000_000)
+        entries[session.id]?.session?.ffv1Coder = .range
+        precondition(StorageEstimate.recent(in:entries).archiveRate == recent.archiveRate)
+        precondition(StorageEstimate.recent(in:entries,matching:.range).archiveRate == 430_000_000)
         entries[session.id]?.state = .missing
+        precondition(StorageEstimate.recent(in:entries,matching:.range).coder == .rice)
         precondition(StorageEstimate.recent(in:entries).archiveRate == recent.archiveRate)
         let playback = session.evidence
         for evidence: CaptureEvidence? in [nil, CaptureEvidence(windows:60,changingWithAudio:1),

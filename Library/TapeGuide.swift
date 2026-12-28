@@ -102,7 +102,7 @@ struct TapeGuide: View {
                 step(1,player,"Check write protection. For a clean picture, hide the counter with MEMORY/DISPLAY. From plain digits press twice. From M press once. Leave RESET alone.")
                 step(2,"Mac · Composite","Compare bright and dark scenes. If the picture leans or whites lose detail, choose Use Panasonic Comparison in the Composite menu. It applies Test timing and contrast 112. Make changes before recording.")
             }
-            step(3,"Plan storage · ⇧⌘R","Choose a folder and how much space to keep free. “Plan for” estimates the size. Allow the larger disk budget for noisy tapes and file checks. Use Limit to set a timer.")
+            step(3,"Plan storage · ⇧⌘R","Choose a folder and how much space to keep free. “Plan for” estimates the size. Allow the larger disk budget for noisy tapes and file checks. Extra lossless compression can save space but takes longer. Use Limit to set a timer.")
             step(4,"Record · ⌘R","Rewind for the whole tape. Record starts immediately. Press PLAY on the camera if stopped. Choose Set tape length to estimate the time left from the label. The disk readout shows storage.")
             step(5,"Pause and resume","Choose Pause on the Mac, then pause the player separately. Choose Resume to join the next section. Use Smart Trim to review repeats or gaps.")
             step(6,"Stop · ⇧⌘Return","Choose Stop, then Finish Recording. Stop the player separately. Keep the drive connected during checks. Choose Review in Archive and press Space to watch the original.")

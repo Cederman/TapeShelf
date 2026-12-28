@@ -30,6 +30,14 @@ enum StoragePreferences {
         Int64(StorageBudget.reserveGB.contains(gb) ? gb : 2) * 1_000_000_000
     }
     var spaceToKeep: Int64 { reserveBytes(storageReserveGB) }
+    var extraCompression: Bool {
+        get { choice.ffv1Coder == .range }
+        set {
+            guard !hasCapture, newValue != extraCompression else { return }
+            choice.ffv1Coder = newValue ? .range : .rice
+            choice.estimate = storageEstimate(choice.ffv1Coder)
+        }
+    }
     var plannedBudget: StorageBudget { StorageBudget(free:capacity ?? 0,reserve:reserveBytes(plannedReserveGB)) }
     var recordingBudget: StorageBudget? { capacity == nil ? nil : plannedBudget }
     var plannedSeconds: Int { choice.seconds > 0 ? choice.seconds : max(1,min(1440,choice.planMinutes))*60 }
@@ -100,7 +108,7 @@ struct StoragePlanner: View {
     private var seconds: Int { screen.plannedSeconds }
     @State private var showDetails = false
     private var estimate: StorageEstimate { screen.choice.estimate }
-    private var matches: Bool { estimate.archiveRate != nil }
+    private var matches: Bool { estimate.archiveRate != nil && estimate.coder == screen.choice.ffv1Coder }
     private var required: Int64 { screen.plannedBudget.requirement(seconds:seconds) }
     @ViewBuilder private var selectors: some View {
         HStack(spacing:8) {
@@ -175,6 +183,12 @@ struct StoragePlanner: View {
                     .font(style.label).foregroundStyle(Enamel.muted)
             }.monospacedDigit().fixedSize(horizontal:false,vertical:true).accessibilityElement(children:.combine)
             HStack {
+                Toggle("Extra lossless compression",isOn:$screen.extraCompression)
+                    .accessibilityHint("Can save disk space. Uses more processing power for this recording.")
+                Spacer(minLength:4)
+                Text("Uses more CPU").font(style.note).foregroundStyle(Enamel.muted)
+            }.font(style.label).help("May shrink files without changing picture or sound. File checks can take longer.")
+            HStack {
                 Text("Disk budget for " + StorageText.duration(seconds))
                 Spacer()
                 Text(StorageText.size(required)).monospacedDigit()
@@ -203,10 +217,13 @@ struct StoragePlanner: View {
         return VStack(alignment:.leading,spacing:9) {
             Text("Lossless recording").font(style.title)
             if matches {
-                Text("The estimate uses the median size per minute of checked parts from a recent PAL recording.")
+                Text("The estimate uses the median size per minute of checked parts from a recent PAL recording with the same compression.")
+            } else if estimate.archiveRate != nil {
+                Text("This example comes from a recording with different compression. Tape Shelf measures the new size as it checks each part.")
             } else {
                 Text("This example uses \(StorageText.perMinute(estimate.bytesPerMinute)). Tape Shelf measures the actual size as it checks each part.")
             }
+            Text("Both settings keep every pixel and both audio channels. Extra compression can save space but takes longer to check.")
             Divider()
             Text("Disk budget for " + StorageText.duration(seconds)).font(style.title)
             LabeledContent("Uncompressed video",value:StorageText.size(video))

@@ -123,7 +123,7 @@ import Combine
         self.store = store
         self.movies = movies ?? FileManager.default.urls(for:.moviesDirectory,in:.userDomainMask)[0]
         self.player.live = screen
-        screen.storageEstimate = { [weak self] in .recent(in:self?.entries ?? [:]) }
+        screen.storageEstimate = { [weak self] coder in .recent(in:self?.entries ?? [:],matching:coder) }
         screen.$wide.removeDuplicates().sink { [weak self] wide in self?.player.wide = wide }.store(in:&listeners)
         screen.titleOnShelf = { [weak self] clip,folder in
             guard let self, let (index,take) = self.index.positions(clip),
@@ -528,7 +528,7 @@ import Combine
                     self.entries = data.entries
                     // Plan can open while Archive is still checking a slow disk.
                     if self.screen.archiveWindow && !self.screen.hasCapture {
-                        self.screen.choice.estimate = self.screen.storageEstimate()
+                        self.screen.choice.estimate = self.screen.storageEstimate(self.screen.choice.ffv1Coder)
                     }
                     if readIndex && !open && self.search.isEmpty && self.filter == .all {
                         self.search = data.catalog.search ?? ""

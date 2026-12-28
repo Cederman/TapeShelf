@@ -35,6 +35,7 @@ struct RecordingChoice {
     var reserveGB: Int?
     var tapeName: String?
     var estimate = StorageEstimate()
+    var ffv1Coder = FFV1Coder.rice
     var wait = false
     var includeLeadIn = false
     var resumeOnPlayback = false
@@ -50,6 +51,7 @@ struct RecordingChoice {
         result.maximumMS = seconds > 0 ? seconds*1000 : nil
         result.endCountdownSeconds = shortCountdown ?? (smartLimit != nil ? EndWatch.grace : nil)
         result.smartEndSeconds = smartLimit
+        result.ffv1Coder = ffv1Coder
         result.resumeOnPlayback = resumeOnPlayback
         return result
     }
@@ -220,7 +222,7 @@ extension Screen {
     func recordingSetup(tape: TapeCard? = nil) {
         guard canPlan else { return }
         notice = nil
-        choice = RecordingChoice(tapeName:tape?.label.name,estimate:storageEstimate())
+        choice = RecordingChoice(tapeName:tape?.label.name,estimate:storageEstimate(.rice))
         nextTape = tape?.id
         captureTitle = tape?.label.name ?? ""
         if destination == nil { destination = FileManager.default.urls(for:.moviesDirectory,in:.userDomainMask).first }

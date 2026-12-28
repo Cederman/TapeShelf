@@ -241,7 +241,7 @@ $(BUILD)/air-tests: Tests/AirTests.swift Tests/Endurance.swift Library/AirMedia.
 	mkdir -p $(BUILD)
 	swiftc -O -D AIR_TEST -D PREVIEW_STRESS -module-cache-path $(BUILD)/module-cache $^ -o $@
 
-.PHONY: test-endurance test-timer
+.PHONY: test-endurance test-timer test-compression
 .PHONY: test-ui-load test-combined test-airplay-player test-capture-navigation test-reconnect test-reconnect-soak
 test-reconnect-soak: $(BUILD)/preview-stress
 	$(BUILD)/preview-stress --reconnect --soak
@@ -276,9 +276,12 @@ test-timer: $(BUILD)/endurance-tests
 test-endurance: $(BUILD)/endurance-tests
 	$(BUILD)/endurance-tests 120
 
+test-compression: $(BUILD)/endurance-tests
+	$(BUILD)/endurance-tests --compare-compression
+
 $(BUILD)/endurance-tests: $(ARCHIVE) Tests/Endurance.swift
 	mkdir -p $(BUILD)
-	swiftc -O -module-cache-path $(BUILD)/module-cache $^ -o $@
+	swiftc -O -D RECORDER_TEST -module-cache-path $(BUILD)/module-cache $^ -o $@
 
 .PHONY: test-arrivals
 test-arrivals: $(BUILD)/arrival-tests

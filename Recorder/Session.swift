@@ -262,6 +262,12 @@ struct CaptureLogInfo: Codable, Equatable {
     var issue: String?
 }
 
+// All parts in a recording need the same FFV1 header for a stream-copy
+// export. Older recordings used Rice coding and omit this field.
+enum FFV1Coder: String, Codable, Sendable {
+    case rice, range = "range_tab"
+}
+
 struct ArchiveSession: Codable, Identifiable {
     var format = 1
     var projectLayout: Int?
@@ -277,6 +283,7 @@ struct ArchiveSession: Codable, Identifiable {
     // user bookmarks. A pause without a following packet creates no entry.
     var manualJoinsMS: [Int]?
     var evidence: CaptureEvidence?
+    var ffv1Coder: FFV1Coder?
     var captureLog: CaptureLogInfo?
     var clockEvidence: ClockEvidence?
     var profile: CaptureProfile
@@ -346,6 +353,7 @@ struct ArchiveSession: Codable, Identifiable {
                     requestedLimitMS.map { "Selected limit \($0/1000) seconds." } ?? "",
                     finishReason ?? "",
                     "","## Source", "",profile.input,profile.geometry,profile.sound,profile.picture,profile.timing,
+                    ffv1Coder == .range ? "Extra lossless compression (FFV1 range coding)." : "Standard lossless compression (FFV1 Rice coding).",
                     "", "## File checks","",
                     "Checked files were closed and decoded. Their video and PCM hashes, packet counts, timestamps and stream formats matched the incoming samples. This does not rate picture quality or establish lip sync.",
                     "","Part | Start | End | Video frames | PCM sample frames | Checked","---|---|---|---|---|---"]
