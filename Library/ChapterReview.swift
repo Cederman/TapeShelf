@@ -223,7 +223,7 @@ struct ChapterReview: View {
     @Environment(\.readingStyle) private var style
     @Environment(\.studioCommands) private var commands
     @State private var changing: ApprovedChapter?
-    @State private var previewID: String?
+    @FocusState private var focusedPlay: String?
     @FocusState private var focusedPreview: String?
     @FocusState private var focusedCover: String?
     @FocusState private var focusedRemove: String?
@@ -236,17 +236,14 @@ struct ChapterReview: View {
     }
     private var single: Bool { compact || narrow || style.large }
 
-    private func preview(_ row: ChapterChoice) {
-        guard desk.saveName(model), player.link == clip.id else { return }
-        if player.auditioning && previewID == row.id { player.pause(); return }
-        desk.checkingStart = nil
-        desk.chapterID = row.id
-        previewID = row.id
-        player.previewChapter(atMS:row.atMS)
-    }
+    private var canPlay: Bool { enabled && player.available && player.link == clip.id && !model.transferring }
 
-    private func canPreview(_ id: String) -> Bool {
-        player.available && ((player.auditioning && id == previewID) || (!model.transferring && !desk.findingScenes))
+    private func preview(_ row: ChapterChoice) {
+        // Keep keyboard focus for Return → Space. A mouse click should
+        // leave Space available to play from the boundary after preview.
+        if !FocusCues.visible(true) { focusedPreview = nil }
+        if player.previewAnchor == row.atMS { player.pause() }
+        else { desk.select(row,in:model,action:.preview) }
     }
 
     // Let AppKit end the text edit before moving focus. The same Return
@@ -258,29 +255,35 @@ struct ChapterReview: View {
             guard commands.active, model.inReview, !model.showingExport, model.take?.id == clip.id,
                   desk === model.reviewDraft.desk, desk.page == .chapters, desk.chapterID == id, enabled else { return }
             FocusCues.shared.showKeyboardFocus()
-            if canPreview(id) { focusedPreview = id }
+            if canPlay { focusedPreview = id }
             else if row.derived && row.id == id { focusedCover = id }
             else if !player.auditioning { moveFocus = ReviewDesk.ChapterFocus(id:id) }
         }
     }
 
     private func tools(_ row: ChapterChoice) -> some View {
-        let playing = player.auditioning && row.id == previewID
+        let playing = player.previewAnchor == row.atMS
         let opening = row.atMS == desk.originMS
-        let title = opening ? "Preview opening" : "Preview transition"
-        return HStack(spacing:6) {
+        let title = desk.chapterPreviewTitle(at:row.atMS)
+        return HStack(spacing:4) {
             Button { preview(row) } label: {
-                Text(playing ? "Stop preview" : title)
-                    .font(style.label.weight(.semibold))
-                    .lineLimit(2).fixedSize(horizontal:false,vertical:true)
-                    .padding(.horizontal,7).padding(.vertical,4).frame(minHeight:29)
-                    .background(Enamel.light,in:RoundedRectangle(cornerRadius:8))
+                // Keep the hit area and row height stable while previewing.
+                ZStack {
+                    Text(title).hidden()
+                    Text(playing ? "Stop preview" : title)
+                }
+                .font(style.label.weight(.semibold))
+                .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal:false,vertical:true)
+                .padding(.horizontal,6).padding(.vertical,4).frame(minHeight:29)
+                .background(Enamel.light,in:RoundedRectangle(cornerRadius:8))
+                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(style.edge,lineWidth:style.stroke))
             }.buttonStyle(.plain)
                 .focusable(true).focused($focusedPreview,equals:row.id)
                 .tapeFocus(focusedPreview == row.id,radius:8)
-                .disabled(!canPreview(row.id))
+                .disabled(!canPlay)
                 .accessibilityLabel(playing ? "Stop preview" : title + " for " + row.title)
-                .help(opening ? "Play the first few seconds, then return to the start." :
+                .help(playing ? "Stop and return to the chapter start." :
+                      opening ? "Play the first few seconds, then return to the start." :
                       "Play both sides of the transition, then return to the chapter start.")
             Spacer(minLength:0)
             if row.approval.suggestedMS != nil {
@@ -320,7 +323,7 @@ struct ChapterReview: View {
              guard key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]),
                    commands.active, enabled, desk === model.reviewDraft.desk,
                    desk.page == .chapters, model.take?.id == clip.id else { return .ignored }
-             if focusedPreview == row.id, canPreview(row.id) { preview(row) }
+             if focusedPreview == row.id, canPlay { preview(row) }
              else if focusedRemove == row.id, !player.auditioning { desk.removeChapter(row,model:model) }
              else { return .ignored }
              return .handled
@@ -346,6 +349,35 @@ struct ChapterReview: View {
         .disabled(!enabled)
     }
 
+    private func playButton(_ row: ChapterChoice) -> some View {
+        func play() {
+            // After activation, hand Space back to the transport for pause and resume.
+            focusedPlay = nil
+            desk.select(row,in:model,action:.play)
+        }
+        return Button(action:play) {
+            HStack(spacing:4) {
+                Image(systemName:"play.fill")
+                if !single { Text("Play chapter") }
+            }
+            .font(style.label).fixedSize()
+            .padding(6).background(.black.opacity(0.82),in:Capsule())
+        }
+        .buttonStyle(.plain)
+        .focusable(true).focused($focusedPlay,equals:row.id)
+        .tapeFocus(focusedPlay == row.id,radius:14)
+        .focusedValue(\.chapterTools,true)
+        .onKeyPress(keys:[.space,.return],phases:.down) { key in
+            guard key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]),
+                  commands.active, canPlay else { return .ignored }
+            play()
+            return .handled
+        }
+        .disabled(!canPlay)
+        .accessibilityLabel("Play " + row.label + " from the start")
+        .help("Play from the start of this chapter.")
+    }
+
     private func card(_ row: ChapterChoice, index: Int, list: [ChapterChoice], selected: Bool) -> some View {
         let layout = single ? AnyLayout(HStackLayout(spacing:8)) : AnyLayout(VStackLayout(spacing:7))
         let end = index+1 < list.count ? list[index+1].atMS : clip.duration
@@ -353,25 +385,7 @@ struct ChapterReview: View {
         return VStack(alignment:.leading,spacing:5) {
             layout {
                 cover(row,end:end,selected:selected)
-                    .overlay(alignment:.bottomTrailing) {
-                        Button {
-                            guard player.link == clip.id else { return }
-                            previewID = nil
-                            desk.select(row,in:model,action:.play)
-                        } label: {
-                            HStack(spacing:4) {
-                                Image(systemName:"play.fill")
-                                if !single { Text("Play chapter") }
-                            }
-                            .font(style.label).fixedSize()
-                            .padding(6).background(.black.opacity(0.82),in:Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!enabled || !player.available || model.transferring)
-                        .accessibilityLabel("Play " + row.label + " from the start")
-                        .help("Play from the start of this chapter.")
-                        .padding(4)
-                    }
+                    .overlay(alignment:.bottomTrailing) { playButton(row).padding(4) }
                 VStack(alignment:.leading,spacing:5) {
                     Text(range).font(style.code).foregroundStyle(Enamel.muted)
                         .lineLimit(1).minimumScaleFactor(0.72).help(range)
@@ -442,12 +456,6 @@ struct ChapterReview: View {
                         card(row,index:index,list:list,selected:active.id == row.id)
                     }
                 }
-            }
-        }
-        .onChange(of:player.auditioning) { _,playing in
-            if !playing, let id = previewID {
-                if desk.chapterID == id { desk.focusChapter(id) }
-                previewID = nil
             }
         }
         .sheet(item:$changing) { value in ChapterEditor(desk:desk,model:model,clip:clip,chapter:value,playhead:point) }

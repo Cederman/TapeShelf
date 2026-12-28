@@ -153,8 +153,9 @@ struct TapeReview: View {
             .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Enamel.rim.opacity(0.64)))
             .overlay(alignment:.topTrailing) { StillReceipt(saver:model.screen.stills) }
             .overlay(alignment:.topLeading) {
-                if player.auditioning {
-                    Label("Preview",systemImage:"play.fill").font(style.label.weight(.semibold))
+                if let anchor = player.previewAnchor {
+                    let title = desk.page == .chapters ? desk.chapterPreviewTitle(at:anchor) : "Preview"
+                    Label(title,systemImage:"play.fill").font(style.label.weight(.semibold))
                         .foregroundStyle(.white).padding(.horizontal,10).padding(.vertical,5)
                         .background(.black.opacity(0.82),in:Capsule()).padding(10)
                         .transition(.opacity)

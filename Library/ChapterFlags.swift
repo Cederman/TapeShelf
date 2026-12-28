@@ -130,8 +130,11 @@ struct ChapterFlags: View {
     private func menu(_ group: FlagGroup) -> some View {
         TapeMenu(name:Spoken.count(group.items.count,"chapter flag"),value:"Choose a start",radius:5) {
             ForEach(group.items) { flag in
-                Button { choose(flag) } label: { Label(flag.label,systemImage:flag.icon) }
-                    .accessibilityLabel(flag.spoken).accessibilityHint(flag.action)
+                Button {
+                    if flag.confirmed { focused = nil }
+                    choose(flag)
+                } label: { Label(flag.label,systemImage:flag.icon) }
+                .accessibilityLabel(flag.spoken).accessibilityHint(flag.action)
             }
         } label: {
             HStack(spacing:2) {

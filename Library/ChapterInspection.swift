@@ -23,7 +23,7 @@ struct ChapterInspection: View {
         return min(time,before + SourceTime.ms(format.frameTicks))
     }
     private var ready: Bool {
-        !desk.findingScenes && (desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true))
+        desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true)
     }
 
     var body: some View {
@@ -47,7 +47,7 @@ struct ChapterInspection: View {
                         if player.auditioning { player.pause() }
                         else { player.previewChapter(atMS:time) }
                     } label: {
-                        Label(player.auditioning ? "Stop" : "Play across",systemImage:player.auditioning ? "stop.fill" : "play.fill")
+                        Text(player.auditioning ? "Stop preview" : desk.chapterPreviewTitle(at:time))
                     }
                     if compact && time-before > 2_400 {
                         Button { player.previewChapter(atMS:time,compareFrom:beforeEnd) } label: {

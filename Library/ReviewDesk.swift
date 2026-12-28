@@ -236,19 +236,29 @@ struct SavedReviewEdit: Identifiable, Equatable {
         }
     }
 
-    enum ChapterAction { case editTitle, seek, play }
+    func chapterPreviewTitle(at ms: Int) -> String {
+        ms == originMS ? "Preview opening" : "Preview transition"
+    }
+
+    enum ChapterAction { case editTitle, seek, play, preview }
 
     func select(_ row: ChapterChoice, in model: ShelfModel, action: ChapterAction = .editTitle) {
         guard saveName(model) else { return }
-        if action != .editTitle, let field = titleField, field.currentEditor() != nil {
-            field.window?.makeFirstResponder(nil)
+        if action != .editTitle {
+            if let field = titleField, field.currentEditor() != nil { field.window?.makeFirstResponder(nil) }
+            chapterID = row.id
+            focus = nil
+        }
+        checkingStart = nil
+        centerMS = row.atMS
+        if action == .preview {
+            model.player.previewChapter(atMS:row.atMS)
+            return
         }
         model.player.pause()
-        checkingStart = nil
         model.player.seek(row.atMS)
-        centerMS = row.atMS
         if action == .editTitle { focusChapter(row.id) }
-        else { chapterID = row.id; focus = nil; flagRequest = UUID() }
+        else { flagRequest = UUID() }
         if action == .play { model.player.play() }
     }
 

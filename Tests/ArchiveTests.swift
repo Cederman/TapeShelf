@@ -68,6 +68,35 @@ import SwiftUI
 
     }
 
+    private static func chapterPlayback(_ model: ShelfModel) {
+        let desk = model.reviewDraft.desk
+        let player = model.player
+        let row = ChapterChoice(approval:ApprovedChapter(atMS:480,title:"Start"))
+        for action in [ReviewDesk.ChapterAction.seek, .play] {
+            player.seek(0)
+            desk.select(row,in:model,action:action)
+            precondition(player.point == 480 && desk.focus == nil)
+            precondition(player.running == (action == .play))
+            if action == .seek { player.toggle() }
+            precondition(player.running && !player.auditioning)
+            PreviewTests.wait { player.point > 620 }
+            player.pause()
+        }
+        desk.focusChapter(row.id)
+        desk.select(row,in:model,action:.preview)
+        precondition(player.previewAnchor == 480 && player.point == 0 && desk.focus == nil)
+        desk.select(row,in:model,action:.seek)
+        precondition(player.previewAnchor == nil && player.point == 480 && desk.focus == nil)
+        player.toggle()
+        PreviewTests.wait { player.point > 620 }
+        precondition(player.running && !player.auditioning)
+        desk.select(row,in:model,action:.preview)
+        PreviewTests.wait { !player.auditioning && !player.pendingSeek }
+        precondition(desk.focus == nil && player.previewAnchor == nil)
+        precondition(player.point == 480 && player.master?.current?.stamp == 480)
+        precondition(player.auditionIssue == nil && !model.screen.reviewAudio)
+    }
+
     private static func scanCovers(_ model: ShelfModel, _ clip: TakeLink) throws {
         let desk = model.reviewDraft.desk
         let film = desk.film
@@ -285,21 +314,7 @@ import SwiftUI
         try render(model,"watch-minimum",706,522)
         try render(model,"watch-large",706,522,enhanced:true)
         PreviewTests.wait { !model.player.pendingSeek }
-        let row = ChapterChoice(approval:ApprovedChapter(atMS:480,title:"Start"))
-        for action in [ReviewDesk.ChapterAction.seek, .play] {
-            model.player.seek(0)
-            model.reviewDraft.desk.select(row,in:model,action:action)
-            precondition(model.player.point == 480 && model.reviewDraft.desk.focus == nil)
-            precondition(model.player.running == (action == .play))
-            if action == .seek { model.player.toggle() }
-            precondition(model.player.running && !model.player.auditioning)
-            PreviewTests.wait { model.player.point > 620 }
-            model.player.pause()
-        }
-        model.player.previewChapter(atMS:480)
-        PreviewTests.wait { !model.player.auditioning && !model.player.pendingSeek }
-        precondition(model.player.point == 480 && model.player.master?.current?.stamp == 480)
-        precondition(model.player.auditionIssue == nil && !screen.reviewAudio)
+        chapterPlayback(model)
         model.player.prepareTV(on:.loopback)
         PreviewTests.wait { model.player.tvReady || model.player.tvIssue != nil }
         precondition(model.player.tvReady)

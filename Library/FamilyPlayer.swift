@@ -9,11 +9,11 @@ struct AuditionPlan: Sendable {
     let ranges: [Range<Int>]
     var duration: Int { ranges.reduce(0) { $0 + $1.count } }
 
-    init?(length: Int, at: Int, resume: Int? = nil) {
+    init?(length: Int, at: Int, resume: Int? = nil, origin: Int = 0) {
         let next = resume ?? at
         guard length > 0, ArchiveSession.times.contains(length),
-              at >= 0, next >= at, next <= length else { return nil }
-        let start = max(0,at-2400), end = min(length,next+2400)
+              origin >= 0, at >= origin, next >= at, next <= length else { return nil }
+        let start = max(origin,at-2400), end = min(length,next+2400)
         ranges = at == next ? [start..<end] : [start..<at,next..<end].filter { !$0.isEmpty }
         guard !ranges.isEmpty else { return nil }
     }
@@ -61,7 +61,8 @@ struct AtPlayhead<Content: View>: View {
         set { if position.ms != newValue { position.ms = newValue } }
     }
     @Published private(set) var running = false
-    @Published private(set) var auditioning = false
+    var auditioning: Bool { audition != nil }
+    var previewAnchor: Int? { audition?.anchor }
     @Published private(set) var auditionIssue: String?
     @Published private(set) var message: String?
     @Published private(set) var available = false
@@ -83,7 +84,7 @@ struct AtPlayhead<Content: View>: View {
     @Published private(set) var tvIssue: String?
     @Published private(set) var waitingForTVPlay = false
     @Published private var tvPlayback: AirPlaybackProgress?
-    private var audition: (anchor:Int,plan:AuditionPlan)?
+    @Published private var audition: (anchor:Int,plan:AuditionPlan)?
     private var localSeek = false
     private var suspended = false
     private var tvTimeout: Task<Void,Never>?
@@ -123,7 +124,6 @@ struct AtPlayhead<Content: View>: View {
         localSeek = false
         suspended = false
         audition = nil
-        if auditioning { auditioning = false }
         auditionIssue = nil
         tvIssue = nil
         stopPlayback()
@@ -159,7 +159,10 @@ struct AtPlayhead<Content: View>: View {
     }
 
     func previewChapter(atMS: Int, compareFrom: Int? = nil) {
-        guard available, let plan = AuditionPlan(length:length,at:compareFrom ?? atMS,resume:atMS) else { return }
+        // The first surviving part of a recovered recording may start after zero.
+        guard available, case .archive(_,let session) = master?.origin,
+              let plan = AuditionPlan(length:length,at:compareFrom ?? atMS,resume:atMS,
+                                      origin:session.segments.first?.startMS ?? 0) else { return }
         preview(plan,anchor:atMS)
     }
 
@@ -168,7 +171,6 @@ struct AtPlayhead<Content: View>: View {
         master?.stop()
         localSeek = false
         audition = (anchor,plan)
-        auditioning = true
         point = plan.sourceMS(0)
         beginPlayback()
     }
@@ -226,7 +228,6 @@ struct AtPlayhead<Content: View>: View {
 
     private func restore(_ target: Int) {
         audition = nil
-        auditioning = false
         point = min(length,max(0,target))
         guard !suspended else { return }
         if onTV { stream() }
@@ -425,7 +426,6 @@ struct AtPlayhead<Content: View>: View {
             if auditioning {
                 stopPlayback()
                 audition = nil
-                auditioning = false
             }
         }
         releaseTV()

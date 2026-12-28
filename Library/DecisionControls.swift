@@ -63,7 +63,9 @@ struct EvidencePair: View {
     private var times: [Int] {
         [before,after].filter { (0..<clip.duration).contains($0) }
     }
-    private var readable: Bool { model.ready?.state.canReview == true && !model.fileBusy && !desk.findingScenes }
+    private var readable: Bool {
+        model.ready?.state.canReview == true && !model.fileBusy && (desk.page == .chapters || !desk.findingScenes)
+    }
     var body: some View {
         HStack(spacing:8) {
             still("Before",at:before)
