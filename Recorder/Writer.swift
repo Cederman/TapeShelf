@@ -116,6 +116,7 @@ struct WriteOptions {
     var maximumMS: Int?
     var endCountdownSeconds: Int?
     var smartEndSeconds: Int?
+    var ffv1Coder = FFV1Coder.rice
     var resumeOnPlayback = false
     var segmentMS = 15_000
     var memoryLimit = 48*1024*1024
@@ -223,6 +224,7 @@ final class CaptureWriter: @unchecked Sendable {
         self.source = source
         sourceGeneration = generation
         session = ArchiveSession(format:source == nil ? 1 : 2,profile:profile)
+        if options.ffv1Coder == .range { session.ffv1Coder = .range }
         if let tapeID = options.tapeID { session.tapeID = tapeID }
         session.requestedLimitMS = options.maximumMS
         if !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { session.title = String(title.prefix(200)) }
@@ -269,7 +271,7 @@ final class CaptureWriter: @unchecked Sendable {
             row.build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
             row.os = ProcessInfo.processInfo.operatingSystemVersionString
             row.profile = session.profile
-            row.format = CaptureFormat()
+            row.format = CaptureFormat(ffv1Coder:session.ffv1Coder)
             row.segmentMS = options.segmentMS
             row.bufferedMS = session.bufferedMS
             row.requestedLimitMS = options.maximumMS
@@ -313,13 +315,14 @@ final class CaptureWriter: @unchecked Sendable {
                         guard !source.videoID.isEmpty, !source.audioID.isEmpty, source.format == .interlaced480,
                               session.profile == .sourceTimed(source.format),
                               !options.waitForPlayback, options.leadInMS == 0, !options.resumeOnPlayback,
-                              options.endCountdownSeconds == nil, options.smartEndSeconds == nil else {
+                              options.endCountdownSeconds == nil, options.smartEndSeconds == nil, options.ffv1Coder == .rice else {
                             throw ArchiveError("Check the selected source, format and manual recording settings.")
                         }
                     } else if session.profile.negotiated != nil {
                         throw ArchiveError("This format requires a source with session timestamps.")
                     }
-                    let binaries = try MediaTools.locate()
+                    var binaries = try MediaTools.locate()
+                    binaries.ffv1Coder = options.ffv1Coder
                     try binaries.ready()
                     guard (0...3_000).contains(options.leadInMS),
                           options.maximumMS.map({ (40...86_400_000).contains($0) }) ?? true else {

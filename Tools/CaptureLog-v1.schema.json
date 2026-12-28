@@ -114,6 +114,7 @@
         "sampleAspect": {"$ref":"#/definitions/text"},
         "inputPacking": {"$ref":"#/definitions/text"},
         "masterVideo": {"$ref":"#/definitions/text"},
+        "ffv1Coder": {"enum":["rice","range_tab"]},
         "masterAudio": {"$ref":"#/definitions/text"},
         "channels": {"type":"array","items":{"$ref":"#/definitions/text"}}
       },

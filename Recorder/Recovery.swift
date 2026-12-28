@@ -97,6 +97,8 @@ enum ArchiveRecovery {
         let count = previous.segments.count + (previous.activePart == nil ? 0 : 1)
         guard count > 0 else { throw ArchiveError("There is no indexed media to recover.") }
         guard try LocalStore.free(root) > 2_500_000_000 else { throw ArchiveError("Choose a destination with more space.") }
+        var tools = tools
+        tools.ffv1Coder = previous.ffv1Coder ?? .rice
         try tools.ready()
         let recording = root.appendingPathComponent("VHS Recovery " + UUID().uuidString,isDirectory:true)
         let out = try RecordingFolder.create(at:recording)

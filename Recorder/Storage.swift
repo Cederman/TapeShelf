@@ -28,19 +28,22 @@ enum StorageText {
 // low-space warnings and the writer's stop threshold.
 struct StorageEstimate {
     let archiveRate: Int64?
-    init(archiveRate: Int64? = nil) {
+    let coder: FFV1Coder
+    init(archiveRate: Int64? = nil, coder: FFV1Coder = .rice) {
         self.archiveRate = archiveRate.flatMap { (1...StorageBudget.planningRate*60).contains($0) ? $0 : nil }
+        self.coder = coder
     }
 
-    static func recent(in entries: [UUID:ShelfEntry]) -> Self {
-        let latest = entries.values.lazy.compactMap { entry -> (date:Date, rate:Int64)? in
+    static func recent(in entries: [UUID:ShelfEntry], matching preferred: FFV1Coder = .rice) -> Self {
+        let latest = entries.values.lazy.compactMap { entry -> (date:Date, rate:Int64, coder:FFV1Coder)? in
             guard entry.state.canReview, let session = entry.session,
                   let rate = entry.footprint?.typicalPALBytesPerMinute else { return nil }
-            return (session.created,rate)
+            return (session.created,rate,session.ffv1Coder ?? .rice)
         }.max {
+            if $0.coder != $1.coder { return $1.coder == preferred }
             return $0.date < $1.date
         }
-        return Self(archiveRate:latest?.rate)
+        return Self(archiveRate:latest?.rate,coder:latest?.coder ?? preferred)
     }
 
     static func canSample(_ session: ArchiveSession) -> Bool {

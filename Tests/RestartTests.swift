@@ -75,8 +75,10 @@ extension RecorderTests {
         let rescued = try ArchiveSession.read(rescue)
         let after = try LocalStore.hash(spool)
         precondition(rescued.finished && rescued.segments[0].videoFrames == 5 && before == after)
-        precondition(rescued.captureLog == nil)
+        precondition(rescued.captureLog == nil && rescued.ffv1Coder == nil)
         print("PASS failed encoder retained the spool. Recovered all 5 frames without inventing log history for an older session.")
+
+        try compressionRecovery(under:root,tools:tools)
 
         // Damage a disposable sidecar only. Media verification must remain independent.
         let notices = Reports()
@@ -95,5 +97,46 @@ extension RecorderTests {
         precondition(damaged.captureLog?.issue != nil && damaged.captureLog?.sha256 == nil)
         precondition(damaged.finished && damaged.segments[0].videoFrames == 12 && damaged.segments[0].soundFrames == 23040)
         print("PASS altered signal log flagged independently. All 12 video and 23040 PCM frames still verified.")
+    }
+
+    private static func compressionRecovery(under root: URL, tools: MediaTools) throws {
+        let notices = Reports()
+        let options = WriteOptions(ffv1Coder:.range,segmentMS:1000,preserveStaging:true)
+        let writer = CaptureWriter(destination:root,profile:CaptureProfile(),options:options) { notices.add($0) }
+        writer.begin()
+        precondition(notices.wait(.writing).phase == .writing)
+        feed(writer,start:0,count:50)
+        writer.finish()
+        let done = notices.wait()
+        precondition(done.phase == .verified && done.video == 50 && done.audio == 96_000)
+        let folder = done.folder!
+        let session = try ArchiveSession.read(folder)
+        precondition(session.ffv1Coder == .range && session.segments.count == 2)
+
+        // Encode identical packets with the default. Both streams must
+        // decode to the same samples, with different FFV1 headers.
+        let first = session.segments[0], paths = SegmentPaths(folder,first)
+        let standard = root.appendingPathComponent("Standard.mkv")
+        try tools.encode(first,paths:paths,temp:standard)
+        try tools.verify(first,movie:standard,journal:paths.journal)
+        func header(_ file: URL) throws -> String {
+            try tools.text(tools.probe,["-v","error","-select_streams","v:0","-show_data_hash","sha256",
+                "-show_entries","stream=extradata_hash","-of","csv=p=0",file.path])
+        }
+        let compact = try header(paths.master), normal = try header(standard)
+        precondition(!normal.isEmpty && !compact.isEmpty && compact != normal)
+
+        // Recreate one part from its spool and copy the other unchanged.
+        // The MKV export rejects a change of header between parts.
+        let last = SegmentPaths(folder,session.segments[1])
+        try FileManager.default.removeItem(at:last.master)
+        let copy = try ArchiveRecovery.recover(folder,to:root,tools:tools)
+        let recovered = try ArchiveSession.read(copy)
+        precondition(recovered.finished && recovered.ffv1Coder == .range && recovered.segments.count == 2)
+        precondition(recovered.segments.map(\.pictureSHA256) == session.segments.map(\.pictureSHA256))
+        precondition(recovered.segments.map(\.soundSHA256) == session.segments.map(\.soundSHA256))
+        let request = try MKVExport(folder:copy,session:recovered,chapters:[],destination:root.appendingPathComponent("Compact.mkv"))
+        try ReviewJob().exportMKV(request)
+        print("PASS both FFV1 settings preserve every sample. Recovered parts share a header and export to a single MKV.")
     }
 }

@@ -715,19 +715,30 @@ import SwiftUI
         showVideo(s)
         precondition(s.canStart && s.canQuickRecord)
         try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-connected",width:508,height:792)
-        s.storageEstimate = { StorageEstimate(archiveRate:420_000_000) }
-        s.choice.estimate = s.storageEstimate()
+        s.storageEstimate = { _ in StorageEstimate(archiveRate:420_000_000) }
+        s.choice.estimate = s.storageEstimate(.rice)
         s.capacity = 45_000_000_000
         let budget = s.recordingBudget!
         precondition(s.canStart && s.choice.estimate.bytes(seconds:s.plannedSeconds) == 25_200_000_000)
         precondition(budget.requirement(seconds:s.plannedSeconds) > budget.free && !s.storageChanged)
         try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-history",width:508,height:792)
         try InterfaceTests.render(StoragePlanner(screen:s).details,as:"plan-details-large",width:366,height:430,enhanced:true)
+        s.extraCompression = true
+        precondition(s.choice.options.ffv1Coder == .range && s.choice.estimate.coder == .rice)
+        precondition(s.recordingBudget == budget && !s.storageChanged)
+        try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-extra",width:508,height:792)
+        try InterfaceTests.render(StoragePlanner(screen:s).details,as:"plan-other-compression",width:366,height:460,enhanced:true)
+        s.storageEstimate = { coder in StorageEstimate(archiveRate:coder == .rice ? 420_000_000 : 395_000_000,coder:coder) }
+        s.extraCompression = false
+        s.extraCompression = true
+        precondition(s.choice.estimate.bytes(seconds:3600) == 23_700_000_000 && s.recordingBudget == budget)
+        try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-extra-large",width:508,height:792,enhanced:true)
+        s.extraCompression = false
         s.choice.seconds = 30
         precondition(s.choice.estimate.bytes(seconds:s.plannedSeconds) == 210_000_000)
         try InterfaceTests.render(RecordingSetup(screen:s),as:"plan-limit",width:508,height:792,enhanced:true)
         s.cancelSetup()
-        precondition(s.choice.estimate.archiveRate == nil && s.canQuickRecord)
+        precondition(s.choice.estimate.archiveRate == nil && s.canQuickRecord && !s.extraCompression)
         s.capacity = 10_300_000_000
         precondition(!s.canStart)
         precondition(Screen.recordingActivity.contains(.idleSystemSleepDisabled))
@@ -872,7 +883,7 @@ import SwiftUI
         plan.destination = URL(fileURLWithPath:"/Volumes/Tapes")
         let tape = TapeCard(id:UUID(uuidString:"ABCD1234-1234-4321-1234-000011112222")!,
                             label:TapeLabel(name:"The summer we rented a boat and spent a week in the islands"),takes:[])
-        plan.storageEstimate = { StorageEstimate(archiveRate:420_000_000) }
+        plan.storageEstimate = { _ in StorageEstimate(archiveRate:420_000_000) }
         plan.recordingSetup(tape:tape)
         precondition(plan.choice.estimate.archiveRate == 420_000_000)
         plan.choice.estimate = StorageEstimate()
@@ -882,7 +893,9 @@ import SwiftUI
         plan.plannedReserveGB = 10
         plan.choice.wait = true
         try InterfaceTests.render(RecordingSetup(screen:plan),as:"capture-again-storage",width:508,height:792,enhanced:true)
+        plan.extraCompression = true
         plan.saveStorage()
+        precondition(!plan.extraCompression)
         precondition(plan.storageReserveGB == 10 && plan.nextTape == nil && plan.choice.tapeName == nil)
         precondition(!plan.archiveWindow && !plan.choice.wait && plan.captureTitle.isEmpty)
         print("PASS Save Storage keeps only the folder and reserve, clearing the title, tape association and start options.")

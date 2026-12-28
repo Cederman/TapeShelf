@@ -30,9 +30,11 @@ Open **Plan** beside Record (⇧⌘R). In a narrow window look for the drive ico
 
 To use a title, timer or **Capture Again** for this take, choose **Start Recording** or **Arm Recording** in Plan. Both actions also save your storage settings.
 
-**Estimated size** is how much the checked parts might take up. Tape Shelf uses the median size per minute from the latest suitable PAL recording in Archive. It needs at least four checked parts of ten seconds or longer with both picture and sound, evidence of playback and less than half the readings on the adapter’s blue screen. A short blank ending has little effect on the median.
+**Estimated size** is how much the checked parts might take up. Tape Shelf uses the median size per minute from the latest suitable PAL recording in Archive with the same compression. It needs at least four checked parts of ten seconds or longer with both picture and sound, evidence of playback and less than half the readings on the adapter’s blue screen. A short blank ending has little effect on the median.
 
-**Example size** appears when there’s no matching recording. It uses 450 MB/min as an illustration. Click the info button beside **Storage** to see where the number came from.
+**Example size** appears when there’s no matching recording. It uses a recent take with the other compression setting if available, or 450 MB/min as an illustration. Click the info button beside **Storage** to see where the number came from.
+
+**Extra lossless compression** can make files smaller at the cost of more processing and longer file checks. Both settings preserve every incoming pixel and both audio channels. Savings depend on the picture. Choose this option in Plan for one take, then choose **Start Recording** or **Arm Recording**. The next take starts with standard compression. **Save Storage** only saves the folder and reserve.
 
 **Disk budget** is how much free space to aim for. The adapter sends about 1.24 GB of uncompressed video and 11.52 MB of stereo audio per minute. Allowing for indexes and a safety margin brings that to **1.386 GB/min**. The budget also includes **Keep free** (2 GB by default) and at least 1 GB for file checks. Tape Shelf doesn’t set aside the whole amount on disk. It compresses the picture losslessly as it records.
 

@@ -46,10 +46,11 @@ final class ProgressWatch: @unchecked Sendable {
 @main
 #endif
 enum Endurance {
-    static func image(_ index: Int) -> Data {
+    static func image(_ index: Int) -> Data { image(index,noise:63) }
+
+    private static func image(_ index: Int,noise: UInt64) -> Data {
         var result = Data(count:PALTransport.videoSize)
-        // Spatial gradient, moving field edges and ample independent noise
-        // in each channel. Images repeat every 2 seconds, PCM is silence.
+        // Spatial gradient, moving field edges and independent noise in each channel.
         result.withUnsafeMutableBytes { raw in
             let bytes = raw.bindMemory(to:UInt8.self)
             var gen = (UInt64(index)+31) &* 0x2545f4914f6cdd1d
@@ -59,10 +60,10 @@ enum Endurance {
                     let i = (y*720+x)*2
                     gen ^= gen << 13; gen ^= gen >> 7; gen ^= gen << 17
                     let l = (x > edge ? 30 : 100) + (y/10)
-                    bytes[i] = UInt8(90 + Int(gen & 63))
-                    bytes[i+2] = UInt8(105 + Int((gen >> 8) & 63))
-                    bytes[i+1] = UInt8(l + Int((gen >> 16) & 63))
-                    bytes[i+3] = UInt8(l + Int((gen >> 24) & 63))
+                    bytes[i] = UInt8(90 + Int(gen & noise))
+                    bytes[i+2] = UInt8(105 + Int((gen >> 8) & noise))
+                    bytes[i+1] = UInt8(l + Int((gen >> 16) & noise))
+                    bytes[i+3] = UInt8(l + Int((gen >> 24) & noise))
                 }
             }
         }
@@ -70,19 +71,51 @@ enum Endurance {
     }
     static func main() throws {
         setbuf(stdout,nil)
+        if CommandLine.arguments.contains("--compare-compression") {
+            // Four 15 s parts from the same fields. Change the noise at
+            // 30 and 45 s so the last part is the hardest to compress.
+            let patterns = [3,15,63].map { mask in (0..<25).map { image($0,noise:UInt64(mask)) } }
+            let frames = [patterns[0],patterns[0],patterns[1],patterns[2]]
+            // Distinct ramps expose a channel swap or an accidental mono mix.
+            let stereo = (0..<125).map { packet -> Data in
+                var block = Data(count:384*4)
+                block.withUnsafeMutableBytes { raw in
+                    let samples = raw.bindMemory(to:Int16.self)
+                    for i in 0..<384 {
+                        let n = packet*384+i
+                        samples[i*2] = Int16(n*97 % 6001-3000).littleEndian
+                        samples[i*2+1] = Int16(n*41 % 9001-4500).littleEndian
+                    }
+                }
+                return block
+            }
+            let normal = try record(60,timed:false,frames:frames,pcm:stereo,coder:.rice)
+            let extra = try record(60,timed:false,frames:frames,pcm:stereo,coder:.range)
+            guard let a = normal.completedSession, let b = extra.completedSession else { throw ArchiveError("Missing test recordings.") }
+            precondition(a.ffv1Coder == nil && b.ffv1Coder == .range)
+            precondition(a.segments.map(\.pictureSHA256) == b.segments.map(\.pictureSHA256))
+            precondition(a.segments.map(\.soundSHA256) == b.segments.map(\.soundSHA256))
+            let change = Double(extra.checkedBytes-normal.checkedBytes)/Double(normal.checkedBytes)*100
+            print(String(format:"PASS identical video and PCM. Checked bytes %lld standard, %lld extra (%+.2f%% on this input).",
+                         normal.checkedBytes,extra.checkedBytes,change))
+            return
+        }
         let duration = Int(CommandLine.arguments.dropFirst().first ?? "") ?? 120
         let timed = CommandLine.arguments.contains("--timed")
         guard (12...300).contains(duration) else { throw ArchiveError("Use 12 to 300 seconds") }
+        let silence = Data(repeating:0,count:384*4)
+        _ = try record(duration,timed:timed,frames:[(0..<50).map(image)],pcm:[silence],coder:.rice)
+    }
+
+    private static func record(_ duration: Int,timed: Bool,frames: [[Data]],pcm: [Data],coder: FFV1Coder) throws -> CaptureProgress {
         let root = URL(fileURLWithPath:".build",isDirectory:true).appendingPathComponent("endurance-"+UUID().uuidString,isDirectory:true)
         try LocalStore.directory(root)
         defer { try? FileManager.default.removeItem(at:root) }
         guard try LocalStore.free(root) > 10_000_000_000 + Int64(duration)*30_000_000 else { throw ArchiveError("Skipping for space") }
-        let frames = (0..<50).map(image)
-        let silence = Data(repeating:0,count:384*4)
         let progress = ProgressWatch()
-        let options = WriteOptions(maximumMS:timed ? duration*1000 : nil)
+        let options = WriteOptions(maximumMS:timed ? duration*1000 : nil,ffv1Coder:coder)
         let writer = CaptureWriter(destination:root,profile:CaptureProfile(),title:"Synthetic PAL",options:options,update:{ progress.notice($0) })
-        print("SIMULATED PAL · \(duration) seconds in real time · 720×576 UYVY and 48 kHz stereo silence")
+        print("SIMULATED PAL · \(duration) seconds in real time · 720×576 UYVY and 48 kHz stereo PCM · FFV1 \(coder.rawValue)")
         writer.begin()
         _ = try progress.wait(done:false)
         var late = 0.0, latency = 0.0
@@ -95,11 +128,12 @@ enum Endurance {
             if t > at { late = max(late,Double(t-at)/1_000_000) }
             if timed && tick >= duration*125-5 && !writer.recording { break }
             guard writer.recording else { _ = try progress.wait(done:true); throw ArchiveError("Early writer exit") }
-            silence.withUnsafeBytes { a in
+            pcm[(tick-1)%pcm.count].withUnsafeBytes { a in
                 writer.receive(video:false,time:at,bytes:a.baseAddress!,length:a.count,intact:true)
             }
             if tick%5 == 0 {
-                frames[tick/5%frames.count].withUnsafeBytes { p in
+                let pattern = frames[(tick-1)/(125*15)%frames.count]
+                pattern[tick/5%pattern.count].withUnsafeBytes { p in
                     writer.receive(video:true,time:at,bytes:p.baseAddress!,length:p.count,intact:true)
                 }
             }
@@ -131,7 +165,9 @@ enum Endurance {
             if duration > 60 { precondition(p.estimatedSeconds != nil) }
         }
         precondition(result.moments.count == duration/20 && result.segments.count == (duration+14)/15)
+        precondition(p.checkedBytes == total+p.checkedIndexBytes && p.checkedAudioBytes == Int64(p.audio*4))
         print(String(format:"PASS %d frames, %d PCM sample frames, %d verified parts, %d bookmarks. Final verification took %.3f s after Finish.",p.video,p.audio,p.checked,p.moments,elapsed))
         print(String(format:"Input %lld bytes. FFV1/PCM %lld bytes. %.2f GB/hour for this fixture. Max scheduling slip %.3f ms. Max enqueue time %.3f ms.",mediaBytes,total,Double(total)*3600/Double(duration)/1e9,late,latency))
+        return p
     }
 }
