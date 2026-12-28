@@ -12,6 +12,11 @@ struct MediaTools: Sendable {
         probe = folder.appendingPathComponent("ffprobe")
     }
     static func locate() throws -> Self {
+        #if PREVIEW_TEST || RECORDER_TEST || AIR_TEST
+        if let path = ProcessInfo.processInfo.environment["TAPESHELF_TEST_HELPERS"] {
+            return Self(folder: URL(fileURLWithPath: path, isDirectory: true))
+        }
+        #endif
         let local = [Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers"),
                      Bundle.main.resourceURL?.appendingPathComponent("MediaTools"),
                      URL(fileURLWithPath:"/Applications/Ether.app/Contents/Resources"),

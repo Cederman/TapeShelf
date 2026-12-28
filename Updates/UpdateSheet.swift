@@ -84,7 +84,7 @@ struct UpdateSheet: View {
         case .setup:
             title("Keep Tape Shelf up to date?", "arrow.triangle.2.circlepath")
             explanation("Tape Shelf can download signed updates in the background and install them when you quit. Your recordings stay on this Mac.")
-            explanation("Use the GitHub account that accepted the invitation to TapeShelf.")
+            explanation("You don’t need a GitHub account to get updates.")
         case .idle,.checking:
             title("Checking GitHub…","arrow.triangle.2.circlepath")
             explanation("Looking for a new version of Tape Shelf.")
@@ -110,19 +110,6 @@ struct UpdateSheet: View {
                 explanation("This copy has no source history to compare.")
             }
             lastCheck
-        case .signIn:
-            title("Sign in to get private updates","person.crop.circle")
-            explanation("Use the account that accepted your invitation. GitHub CLI asks for access to private repositories, organisation membership and gists. You can also download updates from Releases in your browser.")
-        case .authorizing(let code):
-            if let code {
-                title("Connect your GitHub account","key")
-                Text(code).font(.system(size:style.large ? 26 : 23,weight:.semibold,design:.monospaced))
-                    .tracking(2).foregroundStyle(Enamel.mint).textSelection(.enabled)
-                explanation("Paste this code at github.com/login/device with ⌘V. Once you approve GitHub CLI, you can return here.")
-            } else {
-                title("Getting your sign-in code…","key")
-                explanation("You’ll use the code in your browser.")
-            }
         case .available(let version,let bytes):
             title("Tape Shelf \(version) is available","arrow.down.circle.fill")
             let size = ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.file)
@@ -141,7 +128,7 @@ struct UpdateSheet: View {
             explanation(model.blocked ? busy : model.automatic ? "Restart now or keep working. Tape Shelf will install the update when you quit." : "Restart to use the new version. If you quit first, you’ll need to download it again.")
             lastCheck
         case .reconnect(let reason):
-            title("Can’t reach the private release","person.crop.circle")
+            title("Can’t check for updates","wifi.exclamationmark")
             explanation(reason)
         case .help(let reason):
             title("Update paused","info.circle")
@@ -162,7 +149,7 @@ struct UpdateSheet: View {
         HStack(spacing:9) {
             if !simplified {
                 Button("Releases",action:model.openReleases)
-                    .help("Open the private releases page on GitHub")
+                    .help("Open the releases page on GitHub")
             }
             Spacer()
             Button(cancelTitle,action:model.dismiss).keyboardShortcut(.cancelAction)
@@ -171,18 +158,11 @@ struct UpdateSheet: View {
                 Button("Show in Finder",action:model.showInFinder).buttonStyle(PaperKey(emphasized:true))
             case .setup:
                 Button("Enable Automatic Updates",action:model.enableAutomaticUpdates).buttonStyle(PaperKey(emphasized:true))
-            case .authorizing(.some):
-                Button("Copy Code & Open GitHub",action:model.openAuthorization).buttonStyle(PaperKey(emphasized:true))
-            case .signIn:
-                Button("Sign In with GitHub") { model.check(signIn:true) }.buttonStyle(PaperKey(emphasized:true))
             case .available:
                 Button("Download Update",action:model.download).buttonStyle(PaperKey(emphasized:true)).disabled(model.blocked)
             case .ready:
                 Button("Update & Reopen",action:model.installAndReopen).buttonStyle(PaperKey(emphasized:true)).disabled(model.blocked)
-            case .reconnect:
-                Button("Sign In",action:model.requestSignIn)
-                Button("Try Again") { model.check() }.buttonStyle(PaperKey(emphasized:true))
-            case .help:
+            case .reconnect, .help:
                 Button("Try Again") { model.check() }.buttonStyle(PaperKey(emphasized:true))
             default: EmptyView()
             }
@@ -190,14 +170,13 @@ struct UpdateSheet: View {
     }
     private var simplified: Bool {
         switch model.phase {
-        case .setup, .installGuide, .authorizing: return true
+        case .setup, .installGuide: return true
         default: return false
         }
     }
     private var cancelTitle: String {
         switch model.phase {
         case .setup: return "Not Now"
-        case .authorizing: return "Cancel"
         case .ready,.available: return "Later"
         case .downloading, .checking: return "Hide"
         default: return "Done"

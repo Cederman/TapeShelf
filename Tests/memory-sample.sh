@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Report only the local viewfinder and this project's synthetic soak test.
 # macOS ps provides rolling %CPU and instantaneous resident kilobytes.
 # Use parent pid to avoid counting any unrelated media tools.

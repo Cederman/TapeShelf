@@ -80,30 +80,24 @@ extension InterfaceTests {
         updates.fixture(.current)
         updates.preference = .notify
         precondition(TapeUpdates(studio:studio,defaults:defaults).preference == .notify)
-        updates.fixture(.signIn)
-        precondition(window.titlebarAccessoryViewControllers.count == 1)
-        updates.preference = .manual
-        precondition(window.titlebarAccessoryViewControllers.isEmpty)
-        updates.preference = .notify
-        precondition(window.titlebarAccessoryViewControllers.count == 1)
         try checkOnDemand(updates,defaults:defaults,screen:screen)
         updates.fixture(.current)
         let before = window.contentView!.frame
         let states: [(String,TapeUpdates.Phase)] = [
             ("install-guide",.installGuide),
-            ("setup",.setup), ("current",.current),("sign-in",.signIn),("code",.authorizing("DEMO-CODE")),
+            ("setup",.setup), ("current",.current),
             ("local-ahead",.local(.init(reason:.higherBuild,version:"0.23",build:26))),
             ("local-changes",.local(.init(reason:.changes,version:"0.24",build:27))),
             ("local-different",.local(.init(reason:.different,version:"0.24",build:27))),
             ("local-unknown",.local(.init(reason:.unknown,version:"0.24",build:27))),
             ("updates",.available("0.25",78_390_000)), ("downloading",.downloading(0.54)),
             ("ready",.ready("0.25")), ("update-help",.help(UpdateInstall.locationIssue.reason)),
-            ("reconnect",.reconnect("Check your internet connection and try again. If your GitHub session expired, sign in again."))]
+            ("reconnect",.reconnect("Check your internet connection and try again."))]
         for (name,phase) in states {
             updates.fixture(phase)
             if name == "ready" { updates.preference = .install }
             window.layoutIfNeeded()
-            let visible = ["ready","updates","sign-in","local-ahead","local-changes"].contains(name)
+            let visible = ["ready","updates","local-ahead","local-changes"].contains(name)
             precondition(menu.items.first?.title == "Check for Updates…" && menu.items.first?.target === updates)
             precondition(window.titlebarAccessoryViewControllers.count == (visible ? 1 : 0))
             precondition(window.contentView!.frame == before && window.attachedSheet == nil)
@@ -202,8 +196,13 @@ extension InterfaceTests {
         updates.simulatedCheck = .success(.available(latest))
         updates.check()
         precondition(updates.phase == .available(item.version,item.bytes) && !updates.blocked)
-        updates.simulatedCheck = .failure(GitHubIssue.signIn)
+        for failure in [GitHubIssue.unavailable,.limited,.timeout] {
+            updates.simulatedCheck = .failure(failure)
+            updates.check()
+            guard case .reconnect = updates.phase else { preconditionFailure("Missing public update retry.") }
+        }
+        updates.simulatedCheck = .failure(GitHubIssue.access)
         updates.check()
-        precondition(updates.phase == .signIn)
+        guard case .help = updates.phase else { preconditionFailure("Missing repository warning.") }
     }
 }

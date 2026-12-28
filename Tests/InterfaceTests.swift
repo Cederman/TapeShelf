@@ -290,7 +290,8 @@ import SwiftUI
         precondition(fields[1].value == """
             ### What happened?
 
-            <!-- Tell us what you were trying to do and what happened. -->
+            <!-- This report will be public. Leave out personal footage, file paths and credentials. -->
+            <!-- What did you try, and what happened? -->
 
             ### Versions
 

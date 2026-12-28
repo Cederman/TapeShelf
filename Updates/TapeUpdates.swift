@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor final class TapeUpdates: NSObject, ObservableObject, NSMenuItemValidation {
     enum Phase: Equatable {
-        case idle, setup, installGuide, checking, signIn, authorizing(String?), available(String,Int), downloading(Double)
+        case idle, setup, installGuide, checking, available(String,Int), downloading(Double)
         case current, local(UpdateInstall.Difference), ready(String), help(String), reconnect(String)
     }
     enum Preference: String, CaseIterable {
@@ -17,7 +17,6 @@ import SwiftUI
     static let releaseKey = "TapeShelf.lastSignedRelease"
     private var needsComparison = false
     static let releases = URL(string:"https://github.com/" + SignedRelease.repository + "/releases/latest")!
-    static let authorize = URL(string:"https://github.com/login/device")!
     private let studio: StudioState
     private let distribution: UpdateInstall?
     private weak var panel: NSWindow?
@@ -25,9 +24,8 @@ import SwiftUI
     private var notice: NSTitlebarAccessoryViewController?
     private weak var menuItem: NSMenuItem?
     private var offer: UpdateInstall.Offer?
-    private var client: PrivateGitHub?
+    private var client: PublicGitHub?
     private var timer: Timer?
-    private var codeClipboard: Int?
     private var pending: UpdateInstall.Pending?
     private var requestedRestart = false
     private var quitting = false
@@ -36,7 +34,6 @@ import SwiftUI
     @Published private(set) var phase: Phase = .idle {
         didSet {
             if phase != oldValue {
-                if case .authorizing = oldValue { forgetCode() }
                 reflectStatus()
             }
         }
@@ -47,7 +44,7 @@ import SwiftUI
         didSet {
             guard preference != oldValue else { return }
             defaults.set(preference.rawValue,forKey:Self.preferenceKey)
-            if phase == .signIn || phase == .idle { reflectStatus() }
+            if phase == .idle { reflectStatus() }
             if preference == .install, case .available = phase { download() }
             else if preference != .manual, phase == .idle { check() }
         }
@@ -150,32 +147,6 @@ import SwiftUI
         preference = .install
         check()
     }
-    func requestSignIn() {
-        guard client == nil, pending == nil else { return }
-        phase = .signIn
-    }
-    func openAuthorization() {
-        guard case .authorizing(let code?) = phase else { return }
-        let board = NSPasteboard.general
-        board.prepareForNewContents(with:.currentHostOnly)
-        let item = NSPasteboardItem()
-        item.setString(code,forType:.string)
-        item.setData(Data(),forType:.init("org.nspasteboard.ConcealedType"))
-        item.setData(Data(),forType:.init("org.nspasteboard.TransientType"))
-        if board.writeObjects([item]) {
-            let change = board.changeCount
-            codeClipboard = change
-            DispatchQueue.main.asyncAfter(deadline:.now()+90) { [weak self] in
-                if self?.codeClipboard == change { self?.forgetCode() }
-            }
-        }
-        NSWorkspace.shared.open(Self.authorize)
-    }
-    private func forgetCode() {
-        guard let change = codeClipboard else { return }
-        codeClipboard = nil
-        if NSPasteboard.general.changeCount == change { NSPasteboard.general.clearContents() }
-    }
     // A titlebar accessory leaves the preview, navigation and record controls
     // in the same place. It never replaces the recording status or takes focus.
     private func reflectStatus() {
@@ -188,8 +159,6 @@ import SwiftUI
         case (false, .ready(let v)): version = v; symbol = "checkmark.circle.fill"; label = "Update ready"
         case (false, .local(let difference)) where difference.ahead:
             version = ""; symbol = "arrow.up.circle"; label = "Local build ahead"
-        case (false, .signIn) where preference != .manual:
-            version = ""; symbol = "person.crop.circle"; label = "Connect GitHub"
         case (false, .idle) where needsSetup && distribution != nil:
             version = ""; symbol = "person.crop.circle"; label = "Set up updates"
         default:
@@ -243,7 +212,7 @@ import SwiftUI
         }
         switch phase {
         case .idle, .current: check()
-        case .local, .available, .ready, .signIn, .reconnect:
+        case .local, .available, .ready, .reconnect:
             if checkImmediately { check() }
         case .help:
             if defaults.string(forKey:UpdateInstall.problem) != nil {
@@ -257,7 +226,6 @@ import SwiftUI
             defaults.set(Preference.manual.rawValue,forKey:Self.preferenceKey)
             phase = .idle
         }
-        if case .authorizing = phase { client?.cancel(); client = nil; phase = .signIn }
         if let sheet { panel?.endSheet(sheet) }
     }
     func openReleases() { NSWorkspace.shared.open(Self.releases) }
@@ -265,27 +233,27 @@ import SwiftUI
         guard phase == .installGuide, let distribution else { return }
         NSWorkspace.shared.activateFileViewerSelecting([distribution.app])
     }
-    func check(signIn: Bool = false) {
-        start(signIn:signIn,download:nil)
+    func check() {
+        start(download:nil)
     }
     func download() {
         guard let offer else { return }
-        start(signIn:false,download:offer)
+        start(download:offer)
     }
     private enum Response {
         case checked(UpdateInstall.Selection,Data?)
         case ready(UpdateInstall.Pending)
     }
-    private func start(signIn: Bool, download: UpdateInstall.Offer?) {
+    private func start(download: UpdateInstall.Offer?) {
         guard !isClosing, client == nil,
-              pending == nil || (!signIn && download == nil) else { return }
+              pending == nil || download == nil else { return }
         blocked = !Self.canUpdate(studio)
         guard download == nil || !blocked else { return }
         checkNote = nil
         #if PREVIEW_TEST
         if let simulatedCheck, download == nil {
             phase = .checking
-            complete(simulatedCheck.map { .checked($0,nil) },signIn:signIn)
+            complete(simulatedCheck.map { .checked($0,nil) })
             return
         }
         #endif
@@ -295,22 +263,11 @@ import SwiftUI
         }
         do { try distribution.checkLocation() }
         catch { phase = .installGuide; return }
-        let job = PrivateGitHub(tool:distribution.helper)
+        let job = PublicGitHub()
         client = job
-        phase = download != nil ? .downloading(0) : signIn ? .authorizing(nil) : .checking
+        phase = download != nil ? .downloading(0) : .checking
         DispatchQueue.global(qos:.utility).async { [self] in
             let result = Result<Response,Error> {
-                if signIn {
-                    try job.signIn { code in
-                        DispatchQueue.main.async { [weak self] in
-                            guard let self, self.client === job, self.sheet != nil, !self.quitting else { return }
-                            self.phase = .authorizing(code)
-                        }
-                    }
-                    DispatchQueue.main.async { [weak self] in
-                        if self?.client === job { self?.phase = .checking }
-                    }
-                }
                 guard let download else {
                     let (selection,metadata) = try distribution.check(job)
                     return .checked(selection,metadata)
@@ -328,11 +285,11 @@ import SwiftUI
                     return
                 }
                 self.client = nil
-                self.complete(result,signIn:signIn)
+                self.complete(result)
             }
         }
     }
-    private func complete(_ result: Result<Response,Error>, signIn: Bool) {
+    private func complete(_ result: Result<Response,Error>) {
         blocked = !Self.canUpdate(studio)
         offer = nil
         if case .failure = result, let pending {
@@ -358,7 +315,7 @@ import SwiftUI
             switch selection {
             case .available(let latest):
                 offer = latest
-                if automatic, !blocked { start(signIn:false,download:latest) }
+                if automatic, !blocked { start(download:latest) }
                 else { phase = .available(latest.item.version,latest.item.bytes) }
             case .current: phase = .current
             case .local(let difference): phase = .local(difference)
@@ -366,14 +323,16 @@ import SwiftUI
         case .success(.ready(let ready)):
             pending = ready
             phase = .ready(ready.release.version)
-        case .failure(GitHubIssue.signIn), .failure(GitHubIssue.login), .failure(GitHubIssue.cancelled):
-            phase = .signIn
         case .failure(GitHubIssue.access):
-            phase = .reconnect("Accept the invitation to TapeShelf on GitHub, then try again. Sign in with the account that received it.")
-        case .failure(GitHubIssue.offline):
-            phase = .reconnect("Check your internet connection and try again. If your GitHub session expired, sign in again.")
-        case .failure(GitHubIssue.timeout) where signIn:
-            phase = .reconnect("The code expired. Sign in again to get a new code.")
+            phase = .help("The GitHub repository didn’t match Tape Shelf. No update was downloaded.")
+        case .failure(GitHubIssue.unavailable):
+            phase = .reconnect("No public release is available yet. Try again later.")
+        case .failure(GitHubIssue.limited):
+            phase = .reconnect("GitHub is limiting requests. Try again in an hour.")
+        case .failure(GitHubIssue.offline), .failure(GitHubIssue.timeout):
+            phase = .reconnect("Check your internet connection and try again.")
+        case .failure(GitHubIssue.cancelled):
+            phase = .idle
         case .failure(let issue as UpdateIssue): phase = .help(issue.reason)
         case .failure: phase = .help("Tape Shelf couldn’t finish the download. Check your connection and available space, then try again.")
         }
@@ -399,7 +358,6 @@ import SwiftUI
     func closing() {
         guard !quitting else { return }
         quitting = true
-        forgetCode()
         if let client {
             client.cancel()
             self.client = nil

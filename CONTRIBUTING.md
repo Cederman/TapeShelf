@@ -8,6 +8,8 @@ A good pull request lets someone reproduce the problem and check the fix in a fe
 2. Branch from the latest `main`. Keep the fix, its tests and any instructions it changes together. Split out unrelated cleanup, formatting and refactors.
 3. Reuse an existing control, parser or test fixture where possible. If a dependency is necessary, explain what it replaces, the cost to the app and how it’s licensed. Leave out switches and abstractions that have no current use.
 
+Please submit only work you have the right to share under [GPL-2.0-or-later](LICENSE). Keep third-party notices and identify any other terms that apply. Follow the [name and logo policy](BRANDING.md) when sharing independent builds. Issues and PRs are public. Use generated examples and remove paths, credentials and personal video from attachments.
+
 ## Build on a Mac
 
 Use an Apple silicon Mac with macOS 26 or later, the Xcode command line tools, Python 3.11 or later and libusb. The media tests also need FFmpeg and FFprobe. With Homebrew installed, start here.
@@ -26,7 +28,9 @@ make personal-app
 cat .build/prepared-path
 ```
 
-This build needs network access the first time. It downloads verified tools and stages a copy without replacing the installed app. Launching the full app can claim a USB adapter and open your archive. Use Interface Lab for UI work.
+The first build from Git downloads the [pinned sources](Packaging/dependencies.py) and checks their SHA-256 digests. The release asset `TapeShelf-sources.tar.gz` already contains them. Extract it into an empty folder to build offline. The automatic GitHub source snapshots need the same downloads as a Git checkout.
+
+`make personal-app` builds FFmpeg, FFprobe, x264 and libusb for Apple silicon, then stages an app without replacing the installed copy. Allow several minutes for the first build. See [component notices](Packaging/Notices.md) for a compatible libusb replacement. Launching the full app can claim a USB adapter and open your archive. Use Interface Lab for UI work.
 
 ## Choose a check that can fail
 
@@ -48,6 +52,7 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | Recording folders or Finder | `make test-projects test-recorder test-reconnect` | Check one Archive entry after a move, explicit relinking for copies, missing media, project saves and recovery. |
 | Lossless MKV | `make test-mkv test-projects` | Check the chapter structure, PNGs, packet times, decoded picture and sound, cancellation and replacement. Check seeking in two players separately. |
 | Performance | `make test-responsiveness` | Use the same Mac, window size and fixture. Report median and p95 before and after. |
+| Bundled dependencies | `make test-release-media personal-app` | Use the pinned helpers for synthetic preview, lossless MKV, MP4 and AirPlay. Check the app’s notices and library paths. |
 | Installation or updates | `make test-updates test-install test-publisher test-quit` | Check cancellation during capture, verification, save failure, retry and restart. The last test needs a logged-in Mac session. |
 | Documentation | Check links, commands and control names against the app. | Say which instructions you followed. |
 

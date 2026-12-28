@@ -1,4 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 LIBUSB ?= /opt/homebrew/opt/libusb
+APP_LIBUSB ?= .build/portable
 .DEFAULT_GOAL := monitor
 DRIVER := Vendor/libevc
 BUILD := .build
@@ -9,7 +11,7 @@ CAPTURE += Diagnostics/AVFoundationCapture.swift Diagnostics/CaptureDevices.swif
 CAPTURE += Diagnostics/CameraMovie.swift Diagnostics/CameraRecording.swift
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
-.PHONY: test-updates test-publisher release version
+.PHONY: test-updates test-publisher prepare-release release version
 test-updates: $(BUILD)/update-tests
 	$(BUILD)/update-tests
 
@@ -23,6 +25,9 @@ test-publisher:
 
 version:
 	python3 -B Packaging/publish.py version "$(VERSION)"
+
+prepare-release: test-publisher test-quit
+	python3 -B Packaging/publish.py prepare
 
 release: test-publisher test-quit
 	python3 -B Packaging/publish.py release
@@ -55,10 +60,10 @@ $(BUILD)/live-sample.o: Diagnostics/Sample.c $(DRIVER)/evc.h
 
 $(BUILD)/evc-live: $(CAPTURE) Diagnostics/LiveSample.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o $(BUILD)/live-sample.o Diagnostics/LiveSample.h
 	swiftc -O -D PREVIEW -D PREVIEW_TEST -module-cache-path $(BUILD)/module-cache -import-objc-header Diagnostics/LiveSample.h \
-		$(filter-out %.h,$^) -L$(LIBUSB)/lib -lusb-1.0 -o $@
+		$(filter-out %.h,$^) -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 $(BUILD)/evc-sample: Diagnostics/Sample.c $(BUILD)/evc.o
-	$(CC) -std=c11 -O2 -Wall -Wextra -I$(DRIVER) $^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
+	$(CC) -std=c11 -O2 -Wall -Wextra -I$(DRIVER) $^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 check-app: $(BUILD)/evc-check Diagnostics/Info.plist
 	mkdir -p "$(BUILD)/VHS Playback Check.app/Contents/MacOS"
@@ -68,22 +73,22 @@ check-app: $(BUILD)/evc-check Diagnostics/Info.plist
 
 $(BUILD)/evc-check: Diagnostics/Monitor.swift Diagnostics/Signal.swift Diagnostics/PlaybackCheck.swift $(BUILD)/evc.o
 	swiftc -O -D PLAYBACK_CHECK -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
-		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
+		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 # The viewfinder may own an active recording. Never replace its bundle in place.
 diagnostic-app: personal-app
 
 $(BUILD)/evc.o: $(DRIVER)/evc.c $(DRIVER)/evc.h
 	mkdir -p $(BUILD)
-	$(CC) -std=c11 -O2 -Wall -Wextra -I$(LIBUSB)/include/libusb-1.0 -c $< -o $@
+	$(CC) -std=c11 -O2 -Wall -Wextra -I"$(LIBUSB)/include/libusb-1.0" -c $< -o $@
 
 $(BUILD)/evc-monitor: Diagnostics/Monitor.swift Diagnostics/Signal.swift $(BUILD)/evc.o
 	swiftc -O -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
-		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
+		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 $(BUILD)/evc-preview: $(CAPTURE) $(PANEL) $(ARCHIVE) $(UPDATES) $(BUILD)/evc.o
 	swiftc -j 4 -O -D PREVIEW -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
-		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
+		$^ "$(LIBUSB)/lib/libusb-1.0.0.dylib" -o $@
 
 test-preview: $(BUILD)/preview-tests $(BUILD)/VHS.icns
 	$(BUILD)/preview-tests
@@ -139,15 +144,15 @@ test-navigation: $(BUILD)/navigation-tests
 
 $(BUILD)/navigation-tests: $(INTERFACE_SRC)
 	swiftc -j 4 -O -D PREVIEW -D PREVIEW_TEST -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
-		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
+		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 $(BUILD)/interface-tests: $(INTERFACE_SRC)
 	swiftc -j 4 -D PREVIEW -D PREVIEW_TEST -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
-		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
+		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 $(BUILD)/preview-tests: $(CAPTURE) Diagnostics/PlaybackCheck.swift Tests/PreviewTests.swift Tests/ScreenProof.swift Tests/ArchiveTests.swift Tests/LogTests.swift Tests/JoinPreviewTests.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 	swiftc -D PREVIEW -D PREVIEW_TEST -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
-		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
+		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 test: $(BUILD)/signal-tests $(BUILD)/parser-tests $(BUILD)/timing-tests $(BUILD)/clock-tests
 	$(BUILD)/signal-tests
@@ -165,11 +170,11 @@ $(BUILD)/clock-tests: Recorder/Matroska.swift Recorder/AudioLimits.swift Recorde
 
 $(BUILD)/timing-tests: Tests/TimingTests.c $(DRIVER)/evc.c $(DRIVER)/evc.h
 	mkdir -p $(BUILD)
-	$(CC) -std=c11 -O2 -Wall -Wextra -I$(LIBUSB)/include/libusb-1.0 $< -L$(LIBUSB)/lib -lusb-1.0 -o $@
+	$(CC) -std=c11 -O2 -Wall -Wextra -I"$(LIBUSB)/include/libusb-1.0" $< -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 $(BUILD)/parser-tests: Tests/ParserTests.c $(DRIVER)/evc.c $(DRIVER)/evc.h
 	mkdir -p $(BUILD)
-	$(CC) -std=c11 -O2 -Wall -Wextra -I$(LIBUSB)/include/libusb-1.0 $< -L$(LIBUSB)/lib -lusb-1.0 -o $@
+	$(CC) -std=c11 -O2 -Wall -Wextra -I"$(LIBUSB)/include/libusb-1.0" $< -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 $(BUILD)/signal-tests: Diagnostics/Signal.swift Tests/SignalTests.swift
 	mkdir -p $(BUILD)
@@ -199,7 +204,7 @@ test-source-soak: $(BUILD)/source-tests
 
 $(BUILD)/source-tests: $(ARCHIVE) Library/MasterReader.swift Library/MasterSamples.swift Tests/SourceTests.swift
 	mkdir -p $(BUILD)
-	swiftc -j 4 -O -module-cache-path $(BUILD)/module-cache $^ -o $@
+	swiftc -D RECORDER_TEST -j 4 -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 
 .PHONY: test-recorder test-review-export test-mkv test-projects
 test-projects: $(BUILD)/recorder-tests
@@ -216,7 +221,7 @@ test-recorder: $(BUILD)/recorder-tests
 
 $(BUILD)/recorder-tests: $(ARCHIVE) Tests/RecorderTests.swift Tests/StorageTests.swift Tests/CatalogTests.swift Tests/RestartTests.swift Tests/CutExportTests.swift Tests/TapeActivityTests.swift Tests/ChapterExportTests.swift Tests/TapeScenesTests.swift Tests/TapeScannerTests.swift Tests/TapeEditTests.swift Tests/FullReviewTests.swift Tests/MKVTests.swift Tests/ProjectTests.swift
 	mkdir -p $(BUILD)
-	swiftc -O -module-cache-path $(BUILD)/module-cache $^ -o $@
+	swiftc -D RECORDER_TEST -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 
 .PHONY: test-airplay test-airplay-audio test-airplay-samples
 test-airplay-audio: $(BUILD)/air-samples
@@ -263,7 +268,7 @@ test-airplay-player: $(BUILD)/air-tests
 
 $(BUILD)/preview-stress: $(CAPTURE) Tests/Endurance.swift Tests/PreviewStress.swift Tests/CaptureFixture.swift Tests/FixtureShelf.swift Tests/StressNavigation.swift Tests/StressReconnect.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 	swiftc -O -D PREVIEW -D PREVIEW_TEST -D PREVIEW_STRESS -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
-		$^ -L$(LIBUSB)/lib -lusb-1.0 -o $@
+		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
 test-timer: $(BUILD)/endurance-tests
 	$(BUILD)/endurance-tests 12 --timed
@@ -301,5 +306,14 @@ test-install:
 	mkdir -p $(BUILD)
 	python3 -B Tests/InstallTests.py
 
-personal-app: preview Diagnostics/Info.plist Packaging/build-mac.sh Packaging/build_info.py $(BUILD)/VHS.icns Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png Artwork/crt_warmup_bloom.wav Artwork/crt_collapse_short.wav
-	LIBUSB="$(LIBUSB)" sh Packaging/build-mac.sh
+.PHONY: dependencies test-release-media
+dependencies:
+	python3 -B Packaging/dependencies.py
+
+test-release-media: dependencies
+	TAPESHELF_TEST_HELPERS="$(CURDIR)/.build/portable/bin" $(MAKE) test-preview test-mkv test-review-export test-airplay
+
+# Keep local preview objects and any alternate libusb build separate.
+personal-app: dependencies Diagnostics/Info.plist Packaging/build-mac.sh Packaging/build_info.py $(BUILD)/VHS.icns Artwork/Summer.png Artwork/Studio.png Artwork/Evening.png Artwork/crt_warmup_bloom.wav Artwork/crt_collapse_short.wav
+	$(MAKE) -B BUILD=.build/package LIBUSB="$(APP_LIBUSB)" .build/package/evc-preview
+	LIBUSB="$(APP_LIBUSB)" sh Packaging/build-mac.sh

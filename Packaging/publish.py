@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Prepare versions and publish reviewed private releases from the release Mac."""
+"""Prepare a local candidate or publish a reviewed build to the public repository."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import plistlib
@@ -11,6 +12,7 @@ import tarfile
 import tempfile
 
 import build_info
+import dependencies
 import installer_image
 import personal_backup as backup
 
@@ -25,10 +27,7 @@ METADATA = 'TapeShelf-update.json'
 SOURCES = 'TapeShelf-sources.tar.gz'
 CHECKSUM = 'SHA256SUMS.txt'
 VERSION = re.compile(r'[0-9]{1,5}\.[0-9]{1,5}(?:\.[0-9]{1,5})?\Z')
-SOURCE_FILES = {
-    'jellyfin-ffmpeg-8.1.3-1.tar.gz': '87bedcefc860cd234cdeddbebdcd3ce45aeedc81d0fbb258ed839ff778be3140',
-    'libusb-1.0.30.tar.bz2': 'fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf',
-}
+SOURCE_FILES = {name: pin for name, (_, pin) in dependencies.SOURCES.items()}
 
 
 def require(condition, message):
@@ -49,7 +48,7 @@ def info(path=PLIST):
 
 def version(value, path=None):
     path = path or PLIST
-    require(bool(VERSION.fullmatch(value)), 'Use a version such as 0.22 or 0.22.1.')
+    require(bool(VERSION.fullmatch(value)), 'Use a version such as 1.1 or 1.1.1.')
     data = path.read_bytes()
     current = plistlib.loads(data)
     previous = current['CFBundleShortVersionString']
@@ -73,15 +72,15 @@ def gh_api(endpoint):
     return json.loads(run('gh', 'api', '--hostname', 'github.com', endpoint))
 
 
-def private_repo():
+def public_repo():
     require(gh_api('user').get('login') == 'Cederman', 'Sign in to GitHub CLI as the owner of the release key.')
     repo = gh_api('repos/' + REPO)
-    require(repo.get('private') is True and repo.get('full_name') == REPO and
+    require(repo.get('private') is False and repo.get('visibility') == 'public' and repo.get('full_name') == REPO and
             repo.get('node_id') == 'R_kgDOWhMXjw' and repo.get('permissions', {}).get('admin') is True and
-            repo.get('owner', {}).get('login') == 'Cederman', 'Repository identity or privacy does not match.')
+            repo.get('owner', {}).get('login') == 'Cederman', 'Publication requires the public Tape Shelf repository and owner access. Use make prepare-release for a local candidate.')
 
 
-def preflight():
+def reviewed():
     require(run('git', 'branch', '--show-current') == 'main', 'Release requires main.')
     require(not run('git', 'status', '--porcelain=v1', '--untracked-files=all'), 'Commit or remove all changes before releasing.')
     require(run('git', 'remote', 'get-url', '--all', 'origin') == REMOTE, 'Origin must be ' + REMOTE)
@@ -92,11 +91,18 @@ def preflight():
     v = app.get('CFBundleShortVersionString', '')
     require(bool(VERSION.fullmatch(v)) and str(app.get('CFBundleVersion', '')).isdigit(), 'Invalid app version.')
     require(app.get('CFBundleIdentifier') == 'local.vhscapture.signalmonitor', 'Unexpected app identity.')
-    private_repo()
+    require(int(v.split('.')[0]) >= 1 and int(app['CFBundleVersion']) >= 35, 'The public series starts at 1.0, build 35.')
+    return commit, 'v' + v, app
+
+
+def preflight():
+    commit, tag, app = reviewed()
+    public_repo()
     # Slurp makes all paginated responses one JSON array. Errors never mean absent.
     tags = json.loads(run('gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp', 'repos/' + REPO + '/tags?per_page=100'))
     releases = json.loads(run('gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp', 'repos/' + REPO + '/releases?per_page=100'))
-    tag = 'v' + v
+    if tag == 'v1.0':
+        require(not any(tags) and not any(releases), 'Check the release and tag history before the first public release.')
     require(not any(row.get('name') == tag for page in tags for row in page), 'Tag already exists.')
     require(not any(row.get('tag_name') == tag for page in releases for row in page), 'Release already exists.')
     return commit, tag, app
@@ -124,6 +130,35 @@ def source_bundle(target, commit, work):
                 dest.addfile(entry, stream)
 
 
+def verify_sources(target, commit):
+    # git archive can omit or transform files through export attributes.
+    # Compare the finished download with the Git objects, including file modes.
+    tree = subprocess.check_output(['git', 'ls-tree', '-rz', commit], cwd=ROOT)
+    expected = {}
+    for row in tree.rstrip(b'\0').split(b'\0'):
+        fields, path = row.split(b'\t', 1)
+        mode, kind, oid = fields.split()
+        require(kind == b'blob' and mode in (b'100644', b'100755'), 'Unexpected source file type.')
+        expected[path.decode()] = (oid.decode(), mode == b'100755')
+    deps = {'third-party-sources/' + name: pin for name, pin in SOURCE_FILES.items()}
+    with tarfile.open(target, 'r:gz') as package:
+        for item in package:
+            if item.isdir():
+                continue
+            require(item.isfile(), 'Unexpected item in source download.')
+            with package.extractfile(item) as stream:
+                if item.name in deps:
+                    require(hashlib.file_digest(stream, 'sha256').hexdigest() == deps.pop(item.name),
+                            'Dependency source mismatch: ' + item.name)
+                else:
+                    require(item.name in expected, 'Unexpected source: ' + item.name)
+                    oid, executable = expected.pop(item.name)
+                    blob = b'blob %d\0' % item.size + stream.read()
+                    require(hashlib.sha1(blob, usedforsecurity=False).hexdigest() == oid and
+                            bool(item.mode & 0o111) == executable, 'Changed source: ' + item.name)
+    require(not expected and not deps, 'Incomplete source download.')
+
+
 def draft(tag, commit):
     # GitHub's "by tag" lookup is for published releases. A draft can exist
     # without any Git ref, and is only visible here to an authorised writer.
@@ -142,21 +177,26 @@ def check_assets(release, files):
                 for a in assets), 'An uploaded file failed its size or checksum check.')
 
 
-def release():
-    commit, tag, app_info = preflight()
+def release(*, prepare=False):
+    check = reviewed if prepare else preflight
+    commit, tag, app_info = check()
+    candidate = BUILD / 'candidates' / (tag + '-' + commit)
+    if prepare:
+        require(not candidate.exists(), 'A candidate for this commit already exists at ' + str(candidate))
     notes = ROOT / 'RELEASE-NOTES.md'
     require(notes.is_file() and not notes.is_symlink() and notes.stat().st_size > 0, 'Add RELEASE-NOTES.md before publishing.')
     content = notes.read_text().strip()
     require(run('git', 'show', commit + ':RELEASE-NOTES.md') == content, 'Release notes must match the reviewed commit.')
     require('https://github.com/' + REPO + '/releases/download/' + tag + '/' + INSTALLER in content and
+            'https://github.com/' + REPO + '/releases/download/' + tag + '/' + SOURCES in content and
             'https://github.com/' + REPO + '/blob/' + tag + '/README.md#install-on-a-mac' in content,
             'Update the download link in RELEASE-NOTES.md for ' + tag + '.')
-    run('make', 'test-updates', 'test-install', capture=False)
-    run('make', '-B', 'personal-app', '.build/release-signer', 'TAPESHELF_RELEASE_COMMIT=' + commit, capture=False)
+    run('make', '-B', 'test-updates', 'test-install', '.build/release-signer', capture=False)
     signer = BUILD / 'release-signer'
     require(run(signer, 'public') == app_info.get('TapeShelfUpdatePublicKey'), 'Publisher key does not match the app.')
-    run('python3', '-B', 'Packaging/fetch-tools.py', '--sources', capture=False)
-    pointer = (BUILD / 'prepared-path').read_text().strip()
+    run('python3', '-B', 'Packaging/dependencies.py', '--rebuild', capture=False)
+    run('make', '-B', 'personal-app', 'APP_LIBUSB=.build/portable', 'TAPESHELF_RELEASE_COMMIT=' + commit, capture=False)
+    pointer = (BUILD / 'release-path').read_text().strip()
     stage = (ROOT / pointer).resolve()
     require(stage.is_relative_to(BUILD.resolve()) and stage.name == 'Tape Shelf.app' and stage.is_dir(), 'Invalid prepared app.')
     expected = {**app_info, build_info.SOURCE: {'release': True, 'commit': commit}}
@@ -177,23 +217,35 @@ def release():
         run(signer, 'sign', stage / 'Contents/Info.plist', archive, commit, meta, capture=False)
         source = work / SOURCES
         source_bundle(source, commit, work)
+        verify_sources(source, commit)
         installer = work / INSTALLER
         installer_image.create(stage, installer)
         files = [installer, archive, meta, source]
         sums = work / CHECKSUM
         sums.write_text(''.join(backup.digest(p) + '  ' + p.name + '\n' for p in files))
         files.append(sums)
-        # Recheck the worktree, push URLs, release names and privacy after the build.
-        require(preflight() == (commit, tag, app_info), 'Source changed during build.')
+        run(BUILD / 'update-tests', '--verify-candidate', work, commit, capture=False)
+        require(check() == (commit, tag, app_info), 'Source changed during build.')
+        if prepare:
+            # Only the five checked deliverables leave this temporary directory.
+            ready = work / 'candidate'
+            ready.mkdir(mode=0o700)
+            for path in files:
+                path.rename(ready / path.name)
+            candidate.parent.mkdir(exist_ok=True)
+            ready.rename(candidate)
+            print('Prepared locally at', candidate)
+            return
+        # The public command checks GitHub again after building, before any push.
         run('git', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
-            'push', 'origin', commit + ':refs/heads/main', capture=False)
+            'push', '--no-follow-tags', 'origin', commit + ':refs/heads/main', capture=False)
         require(gh_api('repos/' + REPO + '/git/ref/heads/main').get('object', {}).get('sha') == commit,
                 'Remote main differs from reviewed commit.')
         run('gh', 'release', 'create', tag, '--repo', 'github.com/' + REPO, '--target', commit,
             '--draft', '--title', 'Tape Shelf ' + tag[1:], '--notes-file', notes, *files, capture=False)
         release_info = draft(tag, commit)
         check_assets(release_info, files)
-        private_repo()
+        public_repo()
         require(gh_api('repos/' + REPO + '/git/ref/heads/main').get('object', {}).get('sha') == commit, 'Remote main changed before publication.')
         require(run('git', 'rev-parse', 'HEAD') == commit and not run('git', 'status', '--porcelain=v1', '--untracked-files=all'), 'Source changed before publication.')
         # With no pre-existing tag, publishing a GitHub draft creates the
@@ -217,6 +269,7 @@ def release():
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('prepare')
     commands.add_parser('release')
     v = commands.add_parser('version')
     v.add_argument('value')
@@ -224,7 +277,7 @@ def main():
     if args.command == 'version':
         version(args.value)
     else:
-        release()
+        release(prepare=args.command == 'prepare')
 
 
 if __name__ == '__main__':

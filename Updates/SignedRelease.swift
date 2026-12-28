@@ -8,8 +8,7 @@ struct UpdateIssue: LocalizedError {
     var errorDescription: String? { reason }
 }
 
-// The GitHub account controls access, not trust. Only the publisher can
-// authorize exact archive bytes and the build number that goes with them.
+// The publisher signs the exact archive bytes and build number.
 struct SignedRelease: Codable {
     static let repository = "Cederman/TapeShelf"
     static let identifier = "local.vhscapture.signalmonitor"
