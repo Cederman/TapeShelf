@@ -188,9 +188,21 @@ An app pause closes the gap on the saved timeline and marks the join. A paused o
 
 **Automatic chapters.** After a successful video write, keep the intact picture nearest the middle of each second. A utility queue can hold two more pictures. Skip work when the writer is under pressure and break comparisons across missing seconds or pauses. At Stop, check candidates against the finished signal log. Save up to 254 in the project. The optional `automatic` flag identifies untouched chapters. Older projects lack the flag, so removing a batch leaves their chapters alone. The recording must still save if detection fails.
 
-**Find Scenes.** The full scan verifies and streams the original parts at utility priority. Inspect the two fields separately for mixed pictures and brief losses. Preserve the journal clock and wait for a stable return. Compare clean pictures on both sides over several time scales with on-device Vision features. Look inside the surrounding chapters before splitting a continuing event. Recorded sound levels can support a change. Missing readings stay unknown. Keep this pass off the writer queue. Chapter detection reads measurements independently of Smart Trim. It never writes cuts or classifies a section as blank.
+**Find Scenes.** The full scan verifies and streams the original parts at utility priority, off the writer queue. Inspect both fields for brief losses and mixed pictures. Compare clean views on each side with on-device Vision features. Check the surrounding activity over several shots. Once a new event holds, place the start on its first complete frame using the journal clock. Sound can help confirm a change. Missing readings stay unknown.
 
-**Chapter review.** Derive one opening from the first available source time when a nonempty list has no marker there. The reviewed MP4 uses its first retained frame. The opening cover can be later. Projects may store optional title provenance (`numbered`), a reason and before time (`evidence`), and tentative or dismissed starts (`possible`). Only approved starts count in exports, search and edit protection. Rescans refine untouched generated starts and preserve moves, names, dismissals and work in progress. Test reloading old projects, undoing a rescan, and a return to the same activity after a dropout. The paused timeline inset and the player must use the same picture even when nearby overview samples disagree.
+**Chapter review.** Derive one opening at the first available source time if a nonempty list lacks one. A reviewed MP4 starts at its first retained frame. The cover can come later. Preserve optional title provenance (`numbered`), the reason and preceding picture time (`evidence`) and tentative or dismissed starts (`possible`). Rescans can refine untouched automatic starts. Check old projects, edits in progress and Undo. Only approved starts count in search and exports.
+
+Chapter detection reads the measurements independently of Smart Trim. It never writes cuts or classifies a section as blank. A saved chapter can [protect nearby footage from batch trimming](SMART-TRIM.md#review-a-cut).
+
+Run `make test-recorder test-review-export` with [the test dependencies](../CONTRIBUTING.md#run-the-first-tests). These cases use generated pictures and sound.
+
+| Case | Expected result |
+| --- | --- |
+| [A blue field, a dropout and a damaged return](../Tests/TapeScenesTests.swift) | Detect only 20 s and 62 s. Keep the same scene together when it resumes at 42 s. A missing frame at 62.160 s leaves the 62 s start intact. The blue tail adds no chapter. |
+| [Rescan shifted by one PAL frame](../Tests/TapeEditTests.swift) | Keep the moved chapter’s ID, title and time. A dismissed suggestion stays dismissed. |
+| [Reviewed MP4](../Tests/FullReviewTests.swift) | Removing 22–41 s from 92 s leaves 73 s. The chapter at 64 s moves to 45 s. The original masters keep their hashes. |
+
+Use [Interface Lab](#rehearse-in-interface-lab) for flag hints, keyboard focus and selection. Hovering leaves the playhead alone. The lab has no player. For [transition previews](SMART-TRIM.md#check-a-transition), open a generated recording in Archive. At both zoom levels, pause and step across the break. The inset and player must agree on the frame or gap even when the overview tile shows a different sample.
 
 ### Playback, Replay and AirPlay
 

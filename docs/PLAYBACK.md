@@ -54,26 +54,19 @@ Open **Diagnostics**. Start with **Neutral** for an unfamiliar tape. Check a bri
 
 **Tape limits** counts only samples from stable PAL intervals with the VCR flag set within the past minute. The seconds alongside it show how much qualified. **Tape peak · white** shows the loudest sample on the white input over those intervals. Picture or timing adjustments clear the history. Check by eye as well. If the screen says **Last live frame**, the image is stale.
 
-**What playback tests taught us**
-
-- A blue start can lead to a usable picture elsewhere on the tape. Check a short playable section before troubleshooting hardware.
-- Test timing straightened a severe diagonal slant on one source. Noise already present in an earlier copy remained visible.
-- Colour can look correct with the decoder’s colour-lock flag off. Check the picture itself.
-
-**[Save and review a recording](RECORDING.md)**. The Mac controls its files. The Panasonic controls the cassette. While stopped, the Panasonic can show its lens view. A manual recording includes everything arriving from the camera.
+Before you [start recording](RECORDING.md#start-a-transfer), check the scene in Viewfinder. The Mac saves whatever the Panasonic sends, including a live lens view or a counter over black.
 
 ## How to read the result
 
 | Mac viewfinder | Meaning and next check |
 |---|---|
-| Lens view with quiet audio | This appeared while stopped. Stable PAL alone cannot confirm tape playback. |
-| Changing colour scene and left audio | The recording plays at this position. The working path gave 25 fps at 720 × 576 with mono sound. |
+| Lens view or a counter over black | Both arrived at 25 fps in tests. Compare the Mac picture with the camera eyepiece. Check for movement in the scene beyond the counter. |
+| Recognizable moving scene and left audio | This section plays. The tested path gave 720 × 576 at 25 fps with mono sound. A clear colour scene reached the Mac even with the decoder’s colour-lock flag off. |
 | Picture with noise bands | Try a small tracking adjustment around FIX during playback. Return to centre if it does not help. |
-| Picture leans diagonally, with rainbow stripes | On the Mac open **Diagnostics** and try **Test timing** before recording. If the button says **Restore timing**, the test setting is already active. Compare the picture by eye. **Restore timing** returns both settings to their original values. |
-| Blue idle screen | The Elgato has no usable picture. Its idle frames can also arrive at 25 fps. A faint unchanging meter reading alone cannot identify recorded sound. |
+| Picture leans diagonally, with rainbow stripes | Before recording, open **Diagnostics** and try **Test timing**. Compare the picture by eye. In one test the picture straightened but some noise remained. If the button says **Restore timing**, the test setting is active. Click it to restore both original values. |
+| Blue idle screen | The Elgato can send 25 idle frames per second while the audio meters move. Look for an identifiable scene and check a known passage with sound. A blue stretch can have more footage on either side. |
 | Likely blank section / Possible end of recording | With the Panasonic pattern observed here, 15 seconds of idle blue and quiet, steady audio after confirmed playback can flag a gap. At 45 seconds it can suggest an end. The Mac cannot detect whether you ejected a cassette or tell what follows. It keeps recording unless a separate limit or stop rule applies. |
 | No recorded picture detected here | The input looks idle without enough earlier playback to suggest an end. Check that the cassette is in the Panasonic and that PLAY is active. The app keeps this separate from a quiet, stable camera view. |
-| Blue where loaded, picture after rewind | A recording can be playable elsewhere. Check geometry and colour by eye, even with 25 fps and no USB errors. |
 | No usable scene after a position check | Set the cassette aside. Both this Panasonic and the Hitachi VT-MX905EVPS specify SP playback only. A known working PAL SP/LP deck with a speed indicator is the next comparison. A sleeve marked E-180 gives capacity only. |
 
 [Supported devices](HARDWARE.md) · [Review a recording](ARCHIVE.md)

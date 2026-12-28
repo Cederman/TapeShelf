@@ -38,18 +38,28 @@ If footage repeats, mark the repeated section with **New Cut…**. Compare **Ori
 
 ## Find chapters
 
-**Chapter 1** begins with the recording. On a recovered recording it starts at the first available source time. The cover can come from later in the chapter if the tape opens on black or blue. The time on the card tells you where playback starts. If there are no chapters, choose **Start chapters** to name the opening, or leave the list empty.
+Open **Chapters** (⌥⌘3). Choose **Find Scenes** or **Scan Again** to check the original footage on your Mac. During recording, Tape Shelf samples about once a second and skips checks when busy. A full scan examines both fields around a break and compares the surrounding scenes. Cancelling keeps your saved chapters.
 
-1. Open **Chapters** (⌥⌘3). To check an older recording or look for missed scenes, choose **Find Scenes** or **Scan Again**. This reads the originals on your Mac and can take a while. Cancelling keeps your saved chapters.
-2. Each card shows the time it covers. Choose **At playhead** or **Playing** to find the current chapter. Click a title to rename it. **Tab** saves and moves to the next title. **Shift-Tab** goes back. **Return** saves and takes you to the controls.
-3. Use **Preview** to watch up to 2.4 seconds before the chapter start and 2.4 seconds after it. Playback returns to the start shown on the card. For a detected chapter, the information button opens **Why here?** to compare the pictures before and after the change. You can step one frame at a time, compare both ends of a long interruption or **Merge** with the preceding chapter. For a hollow flag, choose **Check start**, then **Add chapter** or **Dismiss**. Possible chapters stay out of the count, search and exports until you add them. All these actions keep the footage. Choose any cuts separately in Smart Trim.
-4. Drag the playhead to a scene and choose **Add at Playhead**. To move an existing chapter, open the sliders on its card and choose **Move to Playhead** or **Adjust Time…**. The latter lets you step one frame at a time.
-5. Click the bin to remove a false break. **⌘Z** restores it. While typing, **⌘Z** undoes text changes. After you save, it undoes one edit at a time. The detected chapters are your starting point.
-6. To clear the automatic chapters, open the count above the cards, for example **2 detected**, and choose **Remove 2 detected chapters**. Chapters you added, renamed or moved stay put. **⌘Z** undoes the removal. **Scan Again** respects removals. Choose **Restore** or **Restore Removed Suggestions** to bring back removed suggestions outside your cuts without another scan.
+**Chapter 1** starts at the beginning of the recording, or at the first available source time after recovery. If the tape opens on black or blue, the cover can show a later picture. If the list is empty, choose **Start chapters** to name the opening.
 
-Archive search includes saved chapter titles. With large text the cards appear in one column. Use the chapter menu to jump to a distant scene. On long lists the menu groups chapters by number.
+### Check a transition
 
-During capture Tape Shelf samples about once a second and skips work when the recorder is busy. A full scan can find changes the quick pass missed. It looks at the fields around a break, then compares the footage on both sides over seconds and minutes. A beach followed by a living room makes a good chapter. Several camera angles at the same gathering can belong together. A flash of blue can separate events even when the sound continues. Check short scenes, gradual transitions and similar settings yourself. Only you know which moments belong together.
+**Preview** plays up to 2.4 seconds on each side of the start, then returns to the time on the card. To go straight to the saved start, click its solid flag.
+
+| What you see | What to do |
+| --- | --- |
+| A blue flash, then a different event | Sound can continue across the change. Open **Why here?** with the card’s info button. For a long gap, choose **Compare both ends**. To adjust the start, step to the first complete picture of the new event and choose **Move to Playhead**. |
+| The same activity resumes after a dropout or a change of angle | Choose **Merge** to join a detected chapter to the preceding one. |
+| A hollow flag | Choose **Check start**, then **Add chapter** or **Dismiss**. The suggestion stays out of the count, search and exports until you add it. |
+
+Chapter flags never select cuts. A dropout can mark a new scene even when you keep every frame. [Review cuts separately in Smart Trim](#review-a-cut).
+
+### Edit the list
+
+- **Find or name a chapter.** Choose **At playhead** or **Playing** to reveal the current card. The chapter menu groups long lists by number. With large text, cards appear in one column. Click a title to rename it. **Tab** saves and advances, **Shift-Tab** goes back and **Return** takes you to the controls. Archive searches saved titles.
+- **Add or move a start.** Drag the playhead to a scene and choose **Add at Playhead**. The sliders on a card offer **Move to Playhead** and **Adjust Time…** for frame steps.
+- **Remove a start.** Click the bin. To clear automatic starts, open the count above the cards and choose **Remove 2 detected chapters** if there are two. Chapters you added, renamed or moved stay put.
+- **Undo or restore.** **⌘Z** undoes typing while editing a title and one chapter edit at a time afterward. **Scan Again** respects removals. **Restore** or **Restore Removed Suggestions** brings back suggestions outside your cuts without another scan.
 
 ## Export the full recording as MKV
 
