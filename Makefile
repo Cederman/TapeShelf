@@ -11,13 +11,16 @@ CAPTURE += Diagnostics/AVFoundationCapture.swift Diagnostics/CaptureDevices.swif
 CAPTURE += Diagnostics/CameraMovie.swift Diagnostics/CameraRecording.swift
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
-.PHONY: test-updates test-publisher prepare-release release version
+.PHONY: test-updates test-docs test-publisher prepare-release release version
 test-updates: $(BUILD)/update-tests
 	$(BUILD)/update-tests
 
 $(BUILD)/update-tests: Updates/SignedRelease.swift Updates/GitHub.swift Updates/UpdateInstall.swift Tests/UpdateTests.swift
 	mkdir -p $(BUILD)
 	swiftc -D UPDATE_TESTS -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache $^ -o $@
+
+test-docs:
+	python3 -B Tests/DocumentationTests.py
 
 test-publisher:
 	python3 -B Tests/PublisherTests.py

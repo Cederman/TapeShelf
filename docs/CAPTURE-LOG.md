@@ -13,11 +13,11 @@
 | Possible end of recording | The same pattern has continued for at least 45 seconds. The Mac keeps saving. Check later for more scenes. |
 | Saved · check playback | The files verified but the recording lacks evidence of tape playback. A stopped or empty Panasonic can send its lens view with quiet sound. |
 
-The capture device cannot read the cassette compartment or transport position. Ejection, a lost signal, a bad section and blank tape can look alike. A clear return cancels the alert. A dropout or an unreliable measurement also ends the streak. [End watch](RECORDING.md#blank-sections-and-logs) has separate timers. The optional **No video** timer can continue through sound that clears a blank warning.
+The capture device cannot read the cassette compartment or transport position. Ejection, a lost signal, a bad section and blank tape can look alike. A clear return cancels the alert. A dropout or an unreliable measurement also ends the streak. [End watch](#end-watch) has separate timers. The optional **No video** timer can continue through sound that clears a blank warning.
 
 ## Use the local reader
 
-The optional [Python 3 reader](Tools/read_capture_log.py) uses the standard library only. Run these commands from the directory containing this guide. Pass the recording folder, its `Capture/` subfolder or the log itself. Each command reads metadata only and prints to the terminal. Use a new destination if redirecting the output.
+The optional `Tools/read_capture_log.py` reader uses the Python 3 standard library. In the app, run these commands from the `Recording Log` folder that contains this guide. In a source checkout, run them from the folder containing `Makefile`. Pass the recording folder, its `Capture/` subfolder or the log itself. Each command reads metadata only and prints to the terminal. Use a new destination if redirecting the output.
 
 ```sh
 python3 Tools/read_capture_log.py "/path/to/VHS recording"

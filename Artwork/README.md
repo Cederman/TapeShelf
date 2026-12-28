@@ -8,7 +8,7 @@ These three original illustrations were generated for Tape Shelf with OpenAI Ima
 | Studio.png | Tape guide and waiting for USB | An analog camcorder and a quiet workspace in the same evening light. Keep the subject out from under the heading. |
 | Evening.png | Exports and waiting for video | A cottage living room and CRT television. The three stripes show export progress. |
 
-The project owner supplied and owns both switch sounds, `crt_warmup_bloom.wav` and `crt_collapse_short.wav`. The sounds, three illustrations, app icon and [README banner](../.github/readme-banner.webp) are available under [GPL-2.0-or-later](../LICENSE) to the extent the project holds rights. See the [name and logo policy](../BRANDING.md).
+The project owner supplied and owns both switch sounds, `crt_warmup_bloom.wav` and `crt_collapse_short.wav`. The sounds, three illustrations, app icon and [README banner](../.github/readme-banner.webp) are available under [GPL-2.0-or-later](../LICENSE) to the extent the project holds rights. See the [name and logo policy](../docs/BRANDING.md).
 
 **Tape Shelf → CRT Sound Effects** is off by default. The effects respect the Mac’s interface sound setting. Monitoring, playback and recording take priority. There’s no background hum.
 

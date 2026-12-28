@@ -33,7 +33,8 @@ def source(root, release_commit=None):
     # Git or sends local commits, paths or filenames to GitHub.
     changes = git('status', '--porcelain', '--untracked-files=all', '--',
                   'Diagnostics', 'Library', 'Recorder', 'Updates', 'Vendor',
-                  'Packaging', 'Artwork', 'Tools/read_capture_log.py', 'CAPTURE-LOG.md', 'Makefile')
+                  'Packaging', 'Artwork', 'Tools/read_capture_log.py', 'Makefile',
+                  'docs/CAPTURE-LOG.md', 'docs/BRANDING.md')
     return {'release': False, 'commit': history[0], 'modified': bool(changes), 'ancestors': history[1:]}
 
 

@@ -16,6 +16,7 @@ Choose **Viewfinder** (⌘1). The three lights track the USB connection, incomin
 | **Waiting for tape video** | Check the selected socket and the cable from the player. **Show input** reveals what the adapter sends. **Back to connection help** restores the illustration. |
 | **Stable PAL sync** | Check the actual scene and audio meters. A lens view or menu can also have stable sync. |
 | **Waiting for video to return** or **Recording without video** | Check the player and cable. If the recording clock is running, the Mac is still saving the input. |
+| **Playback looks paused** | Check the player. A quiet black scene can also trigger this message. Recording continues. |
 | **Last live frame** | The image has stopped updating. Wait for fresh frames before judging the picture. |
 | **Recording paused** after USB loss | Stop the player, reconnect the capture adapter and check the picture and settings. **Ready to resume** means the picture is back and the original settings match. Select **Resume** to continue unless you enabled automatic resumption. |
 | **Different adapter**, **Different input** or **Restore settings** | Reconnect the original adapter on the same socket and restore the picture settings. To change inputs, finish this recording first. |
@@ -55,7 +56,7 @@ During recording, Tape Shelf stops at the safety threshold and tries to finish s
 
 ## Start a transfer
 
-**Be kind, rewind. Catch the whole tape.** For a complete pass, rewind on the player first. Record works immediately wherever the tape is.
+Check the tape’s current position. **Record** starts saving immediately. For a complete pass, cue the player to the beginning and start recording on the Mac before you press Play.
 
 1. **On the Panasonic**, use the [playback checks](PLAYBACK.md) for your cassette. Check its write protection. Keep **REC** and **AUDIO DUB** untouched. Position the tape where you want it and hide the camera's counter.
 2. **On the Mac**, press **Record** (⌘R). Saving starts immediately with a date and time for the title. No naming dialog opens. The default destination is **Movies**, or the local folder you selected in this session. Hover over Record to see the path. For a different disk or a timer, open Plan beside Record (⇧⌘R) first.
@@ -121,9 +122,9 @@ Changing the setting starts a fresh timer. **Timer remaining** shows how long un
 
 **Stop the player separately.** Tape Shelf cannot read the cassette position, see whether a second scene lies ahead or stop the motor.
 
-Choose **Log** during capture or **Report → Show Log** afterward. Each new recording has a local [CaptureLog.jsonl](CAPTURE-LOG.md) containing one reading per second of connected input, recording events and frame references. Keep the whole recording folder. **Report → Log Guide** shows a field reference and a Python reader for checking or converting the data. A recording made before 0.7 keeps its original indexes.
+Choose **Log** during capture or **Report → Show Log** afterward. Each new recording has a local [CaptureLog.jsonl](CAPTURE-LOG.md) containing one reading per second of connected input, recording events and frame references. Keep the whole recording folder. **Report → Log Guide** shows a field reference and a [Python reader](../Tools/read_capture_log.py) for checking or converting the data. A recording made before 0.7 keeps its original indexes.
 
-The [JSON Schema](Tools/CaptureLog-v1.schema.json) describes each log entry for other apps. Apply it line by line. Use the reader to check sequence numbers, checksums and frame references across files.
+The [JSON Schema](../Tools/CaptureLog-v1.schema.json) describes each log entry for other apps. Apply it line by line. Use the reader to check sequence numbers, checksums and frame references across files.
 
 ## Pause, resume and inspect a join
 

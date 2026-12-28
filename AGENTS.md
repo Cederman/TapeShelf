@@ -1,20 +1,16 @@
 # Working on Tape Shelf
 
-## Pick up a task
+## Start
 
-1. Run `git status --short --branch` and `git log -3 --oneline`. Keep other people's edits intact. Check the linked issue and any work already in progress.
-2. Read the relevant section of [the engineering guide](DEVELOPMENT.md). Find the owning code and a test that can reproduce the problem. State what the user should see when the fix works.
-3. Use [the test matrix](CONTRIBUTING.md#choose-a-check-that-can-fail). On a new Mac, start with `make test`. It uses generated input. For hands-on UI checks, use [Interface Lab](DEVELOPMENT.md#rehearse-in-interface-lab).
+- Run `git status --short --branch` and `git log -3 --oneline`. Preserve existing work. Check the linked issue.
+- Find the relevant code in the [engineering guide](docs/DEVELOPMENT.md#where-to-start). State the expected result and choose a [test that can fail](CONTRIBUTING.md#choose-a-check-that-can-fail). On a new Mac, start with `make test`.
 
-## Protect the recording
+## Protect recordings
 
-- Use synthetic media and a temporary catalog. Keep recordings, screenshots, logs, local paths and credentials out of commits. Never assume a cassette's identity, position or remaining content.
-- Never quit or restart Tape Shelf during an active or paused take, verification, recovery or export. Avoid starting a second USB client. Use a disposable fixture to test interruption, quit or recovery.
-- Leave version changes, publishing, live installations and repository access to explicitly requested release or administration tasks. [Prepare a candidate](RELEASING.md#prepare-a-candidate) with `make prepare-release`. Only `make release` publishes. Never change visibility as part of a build.
-- Keep private archives, old tags, credentials and the separate website out of release pushes. Include matching source, licenses and notices for shipped dependencies.
+- Use generated media, a temporary catalog and [Interface Lab](docs/DEVELOPMENT.md#rehearse-in-interface-lab). Use [private fixtures](docs/DEVELOPMENT.md#local-fixtures) only with permission. Keep recordings, screenshots, logs, local paths and credentials out of Git. Put private notes in the ignored `docs/local/` folder.
+- Never quit or restart during an active or paused take, verification, recovery or export. Use disposable fixtures for interruptions. Avoid a second USB client. Never assume cassette identity, position or remaining content.
 
-## Hand off the work
+## Finish
 
-- Keep one purpose per change. Review the full diff. Remove incidental formatting and unused helpers. Explain any new dependency or storage format.
-- Record what changed, the commands you ran, observed results and the next check. Separate synthetic results, physical observations and untested assumptions. For UI changes compare fresh, matched before-and-after renders.
-- Update the relevant guide if behaviour or a test command changed. Put task-specific results in [the PR template](.github/pull_request_template.md) or your handoff. Link evidence and identify anything a human still needs to verify.
+- `make personal-app` stages a local build. Follow the [release guide](docs/RELEASING.md) for candidates. Only `make release` publishes. Installation, version changes, publication and access changes each require authorization. Keep private branches, old tags and the website out of release pushes.
+- Review the diff and update affected guides. Follow the [PR template](.github/pull_request_template.md) in your handoff. Report commands, results, gaps and next checks. Separate simulated and device results. For UI changes, compare [fresh, matched renders](CONTRIBUTING.md#show-the-same-scene-twice).

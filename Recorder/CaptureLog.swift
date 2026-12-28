@@ -2,7 +2,7 @@
 import Foundation
 import CryptoKit
 
-// Public on-disk contract in CAPTURE-LOG.md. The signal measurements are
+// Public on-disk contract in docs/CAPTURE-LOG.md. The signal measurements are
 // independent of frame integrity. A non-finite dB value is omitted.
 struct CaptureReading: Codable, Sendable {
     var endHostNS: String

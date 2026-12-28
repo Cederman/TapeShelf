@@ -1,33 +1,34 @@
-# Working on Tape Shelf
+# Engineering guide
 
-Start with [the build and test matrix](CONTRIBUTING.md#build-on-a-mac). The [Makefile](Makefile) builds each Swift executable directly with `swiftc`. Plain `make` builds the command-line monitor. Run `make test` for the first checks or `make preview` to compile the app executable without opening the USB device.
+Run commands from the repository root. Start with [the build instructions](../CONTRIBUTING.md#build-on-a-mac) and [test matrix](../CONTRIBUTING.md#choose-a-check-that-can-fail). The [Makefile](../Makefile) builds each Swift executable directly with `swiftc`. Plain `make` builds the command-line monitor. Run `make test` for the first checks or `make preview` to compile the app executable without opening the USB device.
 
 ## Where to start
 
 | Symptom | Start here | Check the result |
 | --- | --- | --- |
-| The adapter appears but there’s no picture | [USB arrival](Library/CaptureDeviceArrival.swift), [driver and callbacks](Diagnostics/Monitor.swift), [signal state](Library/ViewfinderSignal.swift) | [Hardware](HARDWARE.md) and [playback](PLAYBACK.md) |
-| A macOS source is missing or delivers a different format | [Discovery and sessions](Diagnostics/AVFoundationCapture.swift), [input state](Diagnostics/CameraPreview.swift), [sample probe](Diagnostics/CameraSamples.swift) | [Preview build](#try-a-macos-video-input) |
-| The meters move but the Mac is silent | [Screen](Diagnostics/Preview.swift), [monitor output](Diagnostics/LiveAudio.swift), [connection tests](Tests/ConnectionTests.swift) | [Interface Lab](#rehearse-in-interface-lab) |
-| A tab lags or a shortcut fires twice | [Page hosts](Library/Studio.swift), [focus and menus](Library/ReadingStyle.swift), [interaction tests](Tests/InteractionTests.swift) | `make test-interface test-responsiveness` |
-| A control or announcement is hard to follow | [Accessibility](Library/Accessibility.swift), [motion](Library/Motion.swift), [record button](Library/RecordKey.swift) | [UI comparisons](CONTRIBUTING.md#show-the-same-scene-twice) |
-| The illustrated TV shows the wrong state | [Setup](Library/WaitingScene.swift), [export](Library/ArchiveExport.swift), [bar](Library/ExportStatus.swift), [reels](Library/ExportReels.swift), [glass](Library/TubeGlass.swift), [power](Library/TubePower.swift), [sound](Library/TubeSound.swift) | `make test-interface test-motion` |
-| A recording pauses, drops frames or runs low on disk | [Intake](Recorder/Writer.swift), [clock](Recorder/Packets.swift), [space](Recorder/Storage.swift), [recovery](Recorder/Recovery.swift) | [Recording](RECORDING.md) and [log format](CAPTURE-LOG.md) |
-| Plan predicts an unexpected file size | [Archive measurements](Recorder/RecordingFootprint.swift), [estimate and budget](Recorder/Storage.swift), [storage panel](Library/RecordingSpace.swift) | [Plan storage](RECORDING.md#plan-storage-before-a-transfer) and `make test-recorder test-interface` |
-| A blank warning, cut or chapter looks wrong | [Detector](Diagnostics/Signal.swift), [end watch](Recorder/EndWatch.swift), [activity](Recorder/TapeActivity.swift), [scenes](Recorder/TapeScenes.swift), [edit decisions](Recorder/TapeEdits.swift) | [Smart Trim and chapters](SMART-TRIM.md) |
-| A new recording opens without chapters | [Live sampling](Recorder/CaptureScenes.swift), [writer](Recorder/Writer.swift), [project](Recorder/RecordingProject.swift), [full scan](Recorder/TapeScanner.swift) | `make test-review-export` |
-| Undo changes the wrong chapter | [Title field](Library/ChapterName.swift), [Edit menu](Library/StudioMenu.swift), [history](Library/ReviewDesk.swift), [chapter controls](Library/ChapterReview.swift) | [Interface Lab](#rehearse-in-interface-lab) |
-| A take is missing or a label won’t stick | [Catalog](Recorder/CatalogStore.swift), [shelf state](Library/ShelfModel.swift) | [Archive and backups](ARCHIVE.md) |
-| The finish screen disappears | [Recording summary](Library/RecordingSummary.swift), [writer updates](Diagnostics/CapturePanel.swift), [Archive scan](Library/ShelfModel.swift) | [Finish and watch](RECORDING.md#finish-and-watch) |
-| An export or handoff to Concat fails | [Movie export](Recorder/Review.swift), [editor handoff](Library/EditorHandoff.swift) | [Export checks](SMART-TRIM.md#check-the-exported-movie) |
-| A project opens the wrong recording | [Project format](Recorder/RecordingProject.swift), [Finder and Archive](Recorder/ProjectOpening.swift), [relocation tests](Tests/ProjectTests.swift) | `make test-projects` |
-| The MKV has missing chapters, pictures or sound | [Stream copy](Recorder/LosslessExport.swift), [chapters](Recorder/MatroskaChapters.swift), [thumbnails](Recorder/ChapterPictures.swift) | `make test-mkv` |
-| Scrubbing or playback stalls between parts | [Player](Library/FamilyPlayer.swift), [reader](Library/MasterReader.swift), [presentation clock](Library/MasterPlayback.swift) | `make test-preview test-long-review test-responsiveness` |
-| AirPlay takes several clicks or the TV stays black | [Picker and live player](Library/AirPlayback.swift), [TV card](Library/AirPlayCard.swift), [route](Library/ArchiveTV.swift) | `make test-preview test-combined` checks the decoded waiting card, picture return, early selection and disconnect. Check [Live and both Archive playback orders](ARCHIVE.md#watch-on-an-airplay-tv) on a TV. |
-| An AirPlay TV stays blank when you choose it in Archive | [TV route](Library/ArchiveTV.swift), [stream](Library/ArchiveStream.swift), [playback tests](Tests/JoinPreviewTests.swift) | `make test-preview` simulates the route change. Check [both playback orders](ARCHIVE.md#watch-on-an-airplay-tv) on a TV. |
-| Replay jumps or the TV loses the timeline | [Viewfinder controls](Library/ViewfinderReplay.swift), [recorded packets](Recorder/RecordedMedia.swift), [Replay tests](Tests/ReplayTests.swift) | `make test-replay` uses generated input and a muted loopback receiver. |
-| The TV sounds late | [Playback route](Library/AirPlayback.swift), [timing](Library/AirTiming.swift), [media](Library/AirMedia.swift) | [TV playback](ARCHIVE.md#watch-on-an-airplay-tv) |
-| Update or quit hangs | [Update checks](Updates/TapeUpdates.swift), [installer](Updates/UpdateInstall.swift), `StudioQuit` in [Preview](Diagnostics/Preview.swift), [quit tests](Tests/QuitTests.swift) | `make test-updates test-install test-quit` |
+| The adapter appears but there’s no picture | [USB arrival](../Library/CaptureDeviceArrival.swift), [driver and callbacks](../Diagnostics/Monitor.swift), [signal state](../Library/ViewfinderSignal.swift) | [Hardware](HARDWARE.md) and [playback](PLAYBACK.md) |
+| A macOS source is missing or delivers a different format | [Discovery and sessions](../Diagnostics/AVFoundationCapture.swift), [input state](../Diagnostics/CameraPreview.swift), [sample probe](../Diagnostics/CameraSamples.swift) | [Preview build](#try-a-macos-video-input) |
+| The meters move but the Mac is silent | [Screen](../Diagnostics/Preview.swift), [monitor output](../Diagnostics/LiveAudio.swift), [connection tests](../Tests/ConnectionTests.swift) | [Interface Lab](#rehearse-in-interface-lab) |
+| A tab lags or a shortcut fires twice | [Page hosts](../Library/Studio.swift), [focus and menus](../Library/ReadingStyle.swift), [interaction tests](../Tests/InteractionTests.swift) | `make test-interface test-responsiveness` |
+| A control or announcement is hard to follow | [Accessibility](../Library/Accessibility.swift), [motion](../Library/Motion.swift), [record button](../Library/RecordKey.swift) | [UI comparisons](../CONTRIBUTING.md#show-the-same-scene-twice) |
+| The illustrated TV shows the wrong state | [Setup](../Library/WaitingScene.swift), [export](../Library/ArchiveExport.swift), [bar](../Library/ExportStatus.swift), [reels](../Library/ExportReels.swift), [glass](../Library/TubeGlass.swift), [power](../Library/TubePower.swift), [sound](../Library/TubeSound.swift) | `make test-interface test-motion` |
+| A recording pauses, drops frames or runs low on disk | [Intake](../Recorder/Writer.swift), [clock](../Recorder/Packets.swift), [space](../Recorder/Storage.swift), [recovery](../Recorder/Recovery.swift) | [Recording](RECORDING.md) and [log format](CAPTURE-LOG.md) |
+| Plan predicts an unexpected file size | [Archive measurements](../Recorder/RecordingFootprint.swift), [estimate and budget](../Recorder/Storage.swift), [storage panel](../Library/RecordingSpace.swift) | [Plan storage](RECORDING.md#plan-storage-before-a-transfer) and `make test-recorder test-interface` |
+| A blank warning or cut looks wrong | [Detector](../Diagnostics/Signal.swift), [end watch](../Recorder/EndWatch.swift), [activity](../Recorder/TapeActivity.swift), [edit decisions](../Recorder/TapeEdits.swift) | [Smart Trim and chapters](SMART-TRIM.md) |
+| A chapter starts late or a scene change is missing | [Frame analysis](../Recorder/ChapterScan.swift), [scene comparison](../Recorder/TapeScenes.swift), [full scan](../Recorder/TapeScanner.swift) | [Chapter detection and review](#chapter-detection-and-review) and `make test-recorder test-review-export` |
+| A flag or playhead picture is hard to follow | [Flags](../Library/ChapterFlags.swift), [comparison](../Library/ChapterInspection.swift), [paused picture](../Library/PlayheadFrame.swift) | [Interface Lab](#rehearse-in-interface-lab) and [snapshots](#snapshot-names) |
+| A new recording opens without chapters | [Live sampling](../Recorder/CaptureScenes.swift), [writer](../Recorder/Writer.swift), [project](../Recorder/RecordingProject.swift), [full scan](../Recorder/TapeScanner.swift) | `make test-review-export` |
+| Undo changes the wrong chapter | [Title field](../Library/ChapterName.swift), [Edit menu](../Library/StudioMenu.swift), [history](../Library/ReviewDesk.swift), [chapter controls](../Library/ChapterReview.swift) | [Interface Lab](#rehearse-in-interface-lab) |
+| A take is missing or a label won’t stick | [Catalog](../Recorder/CatalogStore.swift), [shelf state](../Library/ShelfModel.swift) | [Archive and backups](ARCHIVE.md) |
+| The finish screen disappears | [Recording summary](../Library/RecordingSummary.swift), [writer updates](../Diagnostics/CapturePanel.swift), [Archive scan](../Library/ShelfModel.swift) | [Finish and watch](RECORDING.md#finish-and-watch) |
+| An export or handoff to Concat fails | [Movie export](../Recorder/Review.swift), [editor handoff](../Library/EditorHandoff.swift) | [Export checks](SMART-TRIM.md#check-the-exported-movie) |
+| A project opens the wrong recording | [Project format](../Recorder/RecordingProject.swift), [Finder and Archive](../Recorder/ProjectOpening.swift), [relocation tests](../Tests/ProjectTests.swift) | `make test-projects` |
+| The MKV has missing chapters, pictures or sound | [Stream copy](../Recorder/LosslessExport.swift), [chapters](../Recorder/MatroskaChapters.swift), [thumbnails](../Recorder/ChapterPictures.swift) | `make test-mkv` |
+| Scrubbing or playback stalls between parts | [Player](../Library/FamilyPlayer.swift), [reader](../Library/MasterReader.swift), [presentation clock](../Library/MasterPlayback.swift) | `make test-preview test-long-review test-responsiveness` |
+| AirPlay takes several clicks or the TV stays black | [Player](../Library/AirPlayback.swift), [TV card](../Library/AirPlayCard.swift), [Archive route](../Library/ArchiveTV.swift), [stream](../Library/ArchiveStream.swift), [playback tests](../Tests/JoinPreviewTests.swift) | `make test-preview test-combined` simulates route changes. Check [Live and both Archive playback orders](ARCHIVE.md#watch-on-an-airplay-tv) on a TV. |
+| Replay jumps or the TV loses the timeline | [Viewfinder controls](../Library/ViewfinderReplay.swift), [recorded packets](../Recorder/RecordedMedia.swift), [Replay tests](../Tests/ReplayTests.swift) | `make test-replay` uses generated input and a muted loopback receiver. |
+| The TV sounds late | [Playback route](../Library/AirPlayback.swift), [timing](../Library/AirTiming.swift), [media](../Library/AirMedia.swift) | [TV playback](ARCHIVE.md#watch-on-an-airplay-tv) |
+| Update or quit hangs | [Update checks](../Updates/TapeUpdates.swift), [installer](../Updates/UpdateInstall.swift), `StudioQuit` in [Preview](../Diagnostics/Preview.swift), [quit tests](../Tests/QuitTests.swift) | `make test-updates test-install test-quit` |
 
 ## Rehearse in Interface Lab
 
@@ -59,19 +60,41 @@ Look for **Interface Lab · Studio** in the window title. This separate test app
 | Background and cancel | Try **Review While Exporting**, then **Show Export**. Choose **Cancel Export** and press ⌘9 once more. | The original stays at the same time. Cancellation freezes progress. The result offers no file actions. |
 | Export from the shelf | Start another export. At 51% press Esc twice. Choose **Show Export**, then **Browse While Exporting**. Press ⌘9 twice and choose **Show Summary**. | The same job reaches 91% and completes. The summary shows the original chapter count including the opening. **Back to Archive** returns to the shelf. |
 
-The [lab](Tests/InterfaceLab.swift) keeps mute in memory for one session. `make test-interface` uses isolated preferences to check that a new session remembers mute. For repeatable screenshots follow [the comparison steps](CONTRIBUTING.md#show-the-same-scene-twice). A motion proof checks the picture area during a transition. It can’t verify a real display, audible output or a spoken accessibility announcement.
+The [lab](../Tests/InterfaceLab.swift) keeps mute in memory for one session. `make test-interface` uses isolated preferences to check that a new session remembers mute. For repeatable screenshots follow [the comparison steps](../CONTRIBUTING.md#show-the-same-scene-twice). A motion proof checks the picture area during a transition. It can’t verify a real display, audible output or a spoken accessibility announcement.
+
+### Snapshot names
+
+| What to inspect | Set `TAPESHELF_SNAPSHOTS` to |
+| --- | --- |
+| File size, disk budget and measured totals | `ui-plan,ui-plan-short,ui-plan-history,ui-plan-extra,ui-plan-extra-large,ui-plan-details,ui-plan-details-large,ui-disk-details,ui-disk-details-large,ui-disk-checked` |
+| Sound during video loss | `ui-plan-video-normal,ui-plan-video,ui-watch-sound,ui-watch-sound-large,ui-watch-video,ui-watch-video-large,ui-stop-video,ui-video-finished` |
+| Record page in Guide | `ui-guide-Record,ui-guide-record-full,ui-guide-record-large` |
+| Recording finished | `ui-finished-manual,ui-finished-disconnected,ui-finished-small,ui-finished-full,ui-finished-guide,ui-finished-sidebar` |
+| Video sources | `ui-inputs-missing,ui-inputs-missing-small,ui-camera-choose,ui-camera-choose-large,ui-camera-wait,ui-camera-wait-small,ui-camera-pal,ui-camera-pal-small,ui-camera-live,ui-camera-live-small,ui-camera-missing,ui-camera-denied,ui-camera-muted,ui-camera-unsupported,ui-camera-details` |
+| Frame rate and export limits in Archive | `ui-review-regular,ui-source-review,ui-review-large,ui-source-review-large,ui-source-trim,ui-source-trim-large,ui-chapter-dialog,ui-source-chapter-dialog,ui-source-chapter-dialog-large` |
+| Missing recording folders and the last known location | `ui-folders,ui-folders-Shelf,ui-folders-Sleeves,ui-folders-Catalog,ui-folder-detail,ui-folder-detail-large` |
+| Chapter titles and the detected count | `ui-chapters,ui-chapters-large,ui-chapter-detected-large,ui-chapter-medium,ui-chapter-long-large` |
+| Review a possible chapter and the playhead picture | `ui-chapter-possible,ui-chapter-possible-large,ui-chapter-zoom` |
+| A saved MKV, changed chapters or a missing original | `ui-chapter-mkv,ui-chapter-stale,ui-chapter-missing` |
+| The three export passes and the TV at different widths | `ui-tv-1,ui-tv-2,ui-tv-3,ui-tv-detail,ui-tv-tall,ui-tv-wide` |
+| Export, cancellation and return | `ui-flow-writing,ui-flow-checking,ui-flow-ready,ui-flow-mp4,ui-flow-cancelled,ui-flow-failed` and their `-small` variants |
+| Cassette and top bar | `ui-reels-start,ui-reels-half,ui-reels-full,ui-reels-return,ui-reels-park,ui-pass-line` |
+| Saved files from `make test-preview` | `archive-exported-real,archive-exported-real-small,archive-exported-mkv` |
+| Power, progress and cancellation on the TV | `ui-tube-off,ui-tube-warm,ui-tube-first,ui-tube-stalled,ui-tube-cancel,ui-tube-published,ui-tube-line,ui-tube-spot,ui-tube-tail,ui-tube-end` |
+
+See [the review fixtures](../Tests/ReviewDeskTests.swift). For other screens, find the relevant `as:` name in [the interface tests](../Tests/InterfaceTests.swift) and add the `ui-` prefix. The motion test writes `.build/Viewfinder-Motion.mp4`.
 
 ## Try a macOS video input
 
-Viewfinder starts [discovery](Diagnostics/CaptureDevices.swift) alongside the Elgato driver. AVFoundation supplies connected inputs. Core Media I/O and Core Audio can identify more endpoints, which must also resolve through AVFoundation. Device IDs stay in memory. Audio pairing uses a shared endpoint, [physical links](https://developer.apple.com/documentation/avfoundation/avcapturedevice/linkeddevices) in either direction or a driver’s linked audio ID. The app never pairs by name or by list position.
+Viewfinder starts [discovery](../Diagnostics/CaptureDevices.swift) alongside the Elgato driver. AVFoundation supplies connected inputs. Core Media I/O and Core Audio can identify more endpoints, which must also resolve through AVFoundation. Device IDs stay in memory. Audio pairing uses a shared endpoint, [physical links](https://developer.apple.com/documentation/avfoundation/avcapturedevice/linkeddevices) in either direction or a driver’s linked audio ID. The app never pairs by name or by list position.
 
-In the standard app, open **Video source** or click the Elgato name. Select a camera, then open **Video → Elgato Video Capture** to return. The [synthetic test](Tests/CameraTests.swift) delays the first open and release, checks that the two drivers never overlap, simulates a failed release and copies an input report to a private pasteboard.
+In the standard app, open **Video source** or click the Elgato name. Select a camera, then open **Video → Elgato Video Capture** to return. The [synthetic test](../Tests/CameraTests.swift) delays the first open and release, checks that the two drivers never overlap, simulates a failed release and copies an input report to a private pasteboard.
 
-The standard app also offers [experimental QuickTime recording](HARDWARE.md#record-a-test-movie). Only the selected inputs feed the [movie writer](Diagnostics/CameraMovie.swift). It receives the original sample buffers before RGB preview rendering. Video passes through to a local MOV. PCM is interleaved at the delivered rate and precision. A selected audio input needs live meters and a session clock. Choose **No audio selected** for a silent movie. There is no separate-device drift correction.
+The standard app also offers [experimental QuickTime recording](HARDWARE.md#record-a-test-movie). Only the selected inputs feed the [movie writer](../Diagnostics/CameraMovie.swift). It receives the original sample buffers before RGB preview rendering. Video passes through to a local MOV. PCM is interleaved at the delivered rate and precision. A selected audio input needs live meters and a session clock. Choose **No audio selected** for a silent movie. There is no separate-device drift correction.
 
-The [admission check](Diagnostics/CameraRecording.swift) compares the generation and formats again after folder selection. The writer holds at most 48 buffers and 96 MB awaiting append. A format change, clock reset, missing input, queue overrun or low disk space ends the file. The app checks duration and reads each track before offering **Show in Finder**. These files stay outside the catalog and have no archive recovery journal.
+The [admission check](../Diagnostics/CameraRecording.swift) compares the generation and formats again after folder selection. The writer holds at most 48 buffers and 96 MB awaiting append. A format change, clock reset, missing input, queue overrun or low disk space ends the file. The app checks duration and reads each track before offering **Show in Finder**. These files stay outside the catalog and have no archive recovery journal.
 
-Run `make test-camera` in a logged-in session with at least 3 GB free. The [movie checks](Tests/CameraMovieTests.swift) write generated samples to a temporary directory, decode all pictures, verify timing and stereo levels and exercise Quit and input loss. For a matched comparison use
+Run `make test-camera` in a logged-in session with at least 3 GB free. The [movie checks](../Tests/CameraMovieTests.swift) write generated samples to a temporary directory, decode all pictures, verify timing and stereo levels and exercise Quit and input loss. For a matched comparison use
 
 ```sh
 TAPESHELF_SNAPSHOTS=ui-camera-live,ui-movie-ready,ui-camera-live-small,ui-movie-ready-small,ui-movie-rolling-small,ui-movie-saved,ui-movie-problem make test-camera
@@ -88,7 +111,7 @@ In **Interface Lab · Video Sources**, the Elgato is absent. Choose **USB Video*
 
 In **Interface Lab · Camera Preview**, press ⌘7 for a test card and synthetic meters. Try ⌘5 for a disconnect, ⌘6 for no frames, ⌘8 for an unsupported format and ⌘4 for denied access. The lab’s **Open System Settings** action simulates a grant. Tab to **Video**, press Space, then Esc. Focus should stay on the menu. Try ⌘D for details. With VoiceOver enabled, check that an interruption or a return to live video is announced once. Changes to meters should stay quiet. ⌘R and ⇧⌘R must never start a recording or open Plan.
 
-The [synthetic checks](Tests/CameraTests.swift) use generated Core Media buffers, including distinct markers on alternating lines. Use a logged-in Mac for Core Image and window checks. `make test-interface` includes the camera checks. `make test-replay` also checks an Archive still using a disposable recording. For [matched renders](CONTRIBUTING.md#show-the-same-scene-twice), compare `ui-camera-pal` and `ui-camera-live`, then repeat with the `-small` suffix for large text in a narrow window. Both show the same card and audio levels before recording.
+The [synthetic checks](../Tests/CameraTests.swift) use generated Core Media buffers, including distinct markers on alternating lines. Use a logged-in Mac for Core Image and window checks. `make test-interface` includes the camera checks. `make test-replay` also checks an Archive still using a disposable recording. For [matched renders](../CONTRIBUTING.md#show-the-same-scene-twice), compare `ui-camera-pal` and `ui-camera-live`, then repeat with the `-small` suffix for large text in a narrow window. Both show the same card and audio levels before recording.
 
 For an isolated permission check with a real device, build and launch the optional preview app
 
@@ -99,7 +122,7 @@ open "$(cat .build/capture-prototype-path)"
 
 The target stages the shared executable under a separate bundle ID and checks its ad hoc signature, camera and audio input entitlements, usage descriptions and launch settings. The app creates a fresh temporary catalog and media folder on each launch. It has no document registration, update checks, installer or automatic USB claim.
 
-Live preview needs no media helpers. Archive playback and stills use the [local FFmpeg and FFprobe installation](CONTRIBUTING.md#build-on-a-mac). Use disposable files in Archive. Edits to a project you add yourself can still affect that project.
+Live preview needs no media helpers. Archive playback and stills use the [local FFmpeg and FFprobe installation](../CONTRIBUTING.md#build-on-a-mac). Use disposable files in Archive. Edits to a project you add yourself can still affect that project.
 
 1. Start with **Choose source**. Connect a [test device](HARDWARE.md#preview-a-macos-video-source). The menus refresh on arrival and removal. Choose **Refresh** to retry. If macOS hides devices until you grant access, use **Allow Camera Access** in the Video menu.
 2. Select a source and try denying camera access. Open System Settings from Viewfinder, grant access and return. Replay the check with microphone access denied. Video should continue. Tape Shelf prefers linked audio only when macOS identifies it. Otherwise choose **Audio** explicitly or leave it off.
@@ -109,7 +132,7 @@ Live preview needs no media helpers. Archive playback and stills use the [local 
 
 ## Check a source clock
 
-Run `make test-source` with FFmpeg and FFprobe on a logged-in Mac. [The fixture](Tests/SourceTests.swift) supplies Core Media buffers directly to the recorder. It opens no device. The separate preview app still has no recording route.
+Run `make test-source` with FFmpeg and FFprobe on a logged-in Mac. [The fixture](../Tests/SourceTests.swift) supplies Core Media buffers directly to the recorder. It opens no device. The separate preview app still has no recording route.
 
 The generated format is 720 × 480 UYVY at 30000/1001 frames/s, bottom field first, with 8∶9 sample aspect and interleaved stereo PCM at 48 kHz. A moving bar marks each field. A flash coincides with a different pulse on each sound channel. The short recording includes a 250 ms gap. The checks cover the original packet times, decoded samples, field order, Archive seeks, Replay from an open part, a still, bookmarks, recovery from a torn index and a chaptered MKV.
 
@@ -121,7 +144,7 @@ For a full-length check, run `make test-source-soak` with over 25 GB free. It se
 
 Existing Elgato recordings use version 1 of `Capture.json` and the original seven-column packet index. They retain the USB arrival clock and oscillator correction. The editable `.tapeshelf` document stays at version 1 for both layouts.
 
-For session timestamps, the recorder saves [the negotiated format](Recorder/RecordingFormat.swift) in version 2 of `Capture.json` and the first line of each part’s CSV. It syncs the first header before accepting media. Each row keeps the source presentation timestamp, timescale, epoch, duration and position in the take. Three billion ticks per second represent nanoseconds, 48 kHz samples and 30000/1001 frames exactly. The packet index also records the rounded millisecond timestamps used by Matroska.
+For session timestamps, the recorder saves [the negotiated format](../Recorder/RecordingFormat.swift) in version 2 of `Capture.json` and the first line of each part’s CSV. It syncs the first header before accepting media. Each row keeps the source presentation timestamp, timescale, epoch, duration and position in the take. Three billion ticks per second represent nanoseconds, 48 kHz samples and 30000/1001 frames exactly. The packet index also records the rounded millisecond timestamps used by Matroska.
 
 A manual pause joins the next packet to the previous end. A loss leaves a gap. Resume needs the same source pair, the same format and a fresh generation. A different layout or a clock reset after loss interrupts the take before that packet can enter. Local endpoint IDs stay in memory. Recovery writes a separate project and stops at the last complete, consistent packet.
 
@@ -129,15 +152,21 @@ A real recording mode still requires [hardware evidence](HARDWARE.md#preview-a-m
 
 ## What the tests need to protect
 
-**Input ownership.** Run `make monitor preview` to build the standalone diagnostic and the app without starting either. The app opens the selected socket through [CaptureCoordinator](Diagnostics/CaptureBackend.swift). Each attempt gets its own output and stop signal. The output checks its generation under the same lock that admits packets or suspends and resumes the writer. Loss closes admission immediately. Only the completed stop releases ownership. A failed drain blocks retries.
+[Input](#input-and-monitoring) · [Capture](#capture-and-storage) · [Updates](#updates-and-restart) · [Chapters](#chapter-detection-and-review) · [Playback](#playback-replay-and-airplay) · [End watch](#end-watch-and-recording-checks) · [Export](#projects-and-export) · [Interaction](#motion-and-interaction)
 
-Run `make test test-interface test-recorder test-reconnect test-capture-navigation test-quit` in a logged-in Mac session. [The connection fixture](Tests/CaptureBackendTests.swift) replays callbacks from a previous socket and disconnects during Resume. The reconnect test checks three gaps and four verified parts of 50 frames and 96,000 PCM frames each. The navigation test keeps recording while switching pages. Quit must wait even if the driver is still opening or already stopping. For a physical check, use one [tested Elgato](HARDWARE.md), a temporary catalog and a disposable PAL source. Check an existing recording separately.
+### Input and monitoring
 
-**Picture and sound.** USB arrival, an open stream, a stable signal and a recording on tape are separate observations. The tested decoder can send 25 blue frames per second with no recording visible. A menu or live lens view can be stable PAL. A stopped player can send black. A real colour picture can arrive while a colour flag is unset. Look for an identifiable scene and check both audio meters. Rewind found content on one cassette. Neither a sleeve nor a relative counter establishes the position or recording speed.
+**Input ownership.** Run `make monitor preview` to build the standalone diagnostic and the app without starting either. The app opens the selected socket through [CaptureCoordinator](../Diagnostics/CaptureBackend.swift). Each attempt gets its own output and stop signal. The output checks its generation under the same lock that admits packets or suspends and resumes the writer. Loss closes admission immediately. Only the completed stop releases ownership. A failed drain blocks retries.
+
+Run `make test test-interface test-recorder test-reconnect test-capture-navigation test-quit` in a logged-in Mac session. [The connection fixture](../Tests/CaptureBackendTests.swift) replays callbacks from a previous socket and disconnects during Resume. The reconnect test checks three gaps and four verified parts of 50 frames and 96,000 PCM frames each. The navigation test keeps recording while switching pages. Quit must wait even if the driver is still opening or already stopping. For a physical check, use one [tested Elgato](HARDWARE.md), a temporary catalog and a disposable PAL source. Check an existing recording separately.
+
+**Picture and sound.** USB arrival, an open stream, a stable signal and a recording on tape are separate observations. The tested decoder can send 25 blue frames per second with no recording visible. A menu or live lens view can be stable PAL. A stopped player can send black. A real colour picture can arrive while a colour flag is unset. Look for an identifiable scene and check both audio meters. Neither a sleeve nor a relative counter establishes the position or recording speed.
 
 The Mac starts listening to the white input when audio arrives unless the user muted it. The button names the next action. Review and external playback can temporarily take over sound. Keep that separate from the saved mute choice and the stereo master. Test delayed output startup as well as a clean reconnect. An old callback must never re-enable a stale route.
 
 For a pitch or drift report, run `make test-airplay-audio`. It compares ten windows of generated audio through the monitor at 44.1 and 48 kHz and checks the encoded sound at 0, ±20 and ±300 ms. The Archive check compares decoded sound across a fragment boundary and a cut. A constant offset points to a delay. A changing offset suggests a rate mismatch. The test can’t measure the player’s speed or a TV’s latency. Adjusting delay won’t correct pitch.
+
+### Capture and storage
 
 **Capture.** Keep driver callbacks short. Copy temporary buffers into bounded queues. Preserve both fields of the 720 × 576 PAL picture, the original 48 kHz stereo PCM and their shared monotonic timestamps. The [hardware contract](HARDWARE.md#adding-a-capture-adapter) covers field layout, clock and device limits. A verified file can still contain a bad incoming picture. The preview and the TV waiting screen use Accelerate for BT.601 conversion. The colour bar check in `make test-interface` also checks that the original bytes are unchanged.
 
@@ -149,15 +178,21 @@ Each recording uses one FFV1 coder. Keep `Capture.json.ffv1Coder` optional for o
 
 An app pause closes the gap on the saved timeline and marks the join. A paused or searching player may send repeats or noise. USB loss interrupts the take. Resume is manual by default. Automatic resume requires opt-in, a matching input and qualifying playback. Keep confirmation for a user stop and protect the disk reserve. On Quit, ask before stopping an active, paused or armed take. Wait for file verification, pending archive writes and input shutdown. Keep the window open on save failure. The optional `review` entry in `Shelf.json` remembers local review state for the matching recording. Restore it paused when Archive opens. A second optional `replay` position preserves the newly recorded tape when a different tape is open for editing.
 
+### Updates and restart
+
 **Public updates.** `make test-updates` uses a local HTTP fixture to check anonymous requests, repository identity, signature verification, response sizes, cancellation and rollback. `make test-publisher` checks the owner and visibility rules with mock commands. A private repository has no anonymous release to install. See [the release guide](RELEASING.md) to verify a local candidate without publishing.
 
 **Update & Reopen.** The restart case in `make test-quit` uses the real update sheet and a temporary 125-tape catalog. It blocks the first save, checks that the update controls return, then reopens the sheet and verifies that the retry saves the catalog before exit. Set `TAPESHELF_SNAPSHOTS=ui-update-restart` to capture the title bar after requesting a restart.
+
+### Chapter detection and review
 
 **Automatic chapters.** After a successful video write, keep the intact picture nearest the middle of each second. A utility queue can hold two more pictures. Skip work when the writer is under pressure and break comparisons across missing seconds or pauses. At Stop, check candidates against the finished signal log. Save up to 254 in the project. The optional `automatic` flag identifies untouched chapters. Older projects lack the flag, so removing a batch leaves their chapters alone. The recording must still save if detection fails.
 
 **Find Scenes.** The full scan verifies and streams the original parts at utility priority. Inspect the two fields separately for mixed pictures and brief losses. Preserve the journal clock and wait for a stable return. Compare clean pictures on both sides over several time scales with on-device Vision features. Look inside the surrounding chapters before splitting a continuing event. Recorded sound levels can support a change. Missing readings stay unknown. Keep this pass off the writer queue. Chapter detection reads measurements independently of Smart Trim. It never writes cuts or classifies a section as blank.
 
 **Chapter review.** Derive one opening from the first available source time when a nonempty list has no marker there. The reviewed MP4 uses its first retained frame. The opening cover can be later. Projects may store optional title provenance (`numbered`), a reason and before time (`evidence`), and tentative or dismissed starts (`possible`). Only approved starts count in exports, search and edit protection. Rescans refine untouched generated starts and preserve moves, names, dismissals and work in progress. Test reloading old projects, undoing a rescan, and a return to the same activity after a dropout. The paused timeline inset and the player must use the same picture even when nearby overview samples disagree.
+
+### Playback, Replay and AirPlay
 
 **Playback.** Read the verified FFV1 and PCM parts with the bundled decoder. PAL uses the same 40 ms grid as MP4 export. A timestamped recording uses each picture’s start and duration. Both paths present two fields per picture. Keep picture, sound, scrubbing, cut previews and TV playback on the original timeline. Only an explicit export should save another movie.
 
@@ -167,15 +202,21 @@ An app pause closes the gap on the saved timeline and marks the join. A paused o
 
 The USB callback admits packets to the recorder first. Live playback can reuse the immutable payload on its own bounded queue. Yield to capture at a quarter of the recorder queue limit. Archive and Replay serve requested fragments from memory on a separate worker. A growing playlist uses 960 ms segments of 48 PAL fields and 45 AAC packets. Set the starting position in the playlist as well as seeking the player. A seek to zero can otherwise land near Live. Hold a paused frame on a fixed playlist while the latest footage enters the seekable range. Fixed playlists use 1.92 s segments to reduce encoder starts. Reuse the routed player on Go Live and let the growing stream play to its end on Finish. Test targets bind only to loopback and disable external playback.
 
+### End watch and recording checks
+
 **End watch.** After moving playback with sound, idle blue can prompt a hint at 15 seconds and a Dock alert at 45 seconds. The default is **Alert only**. Track continuous decoder blue separately from steady low sound. Only an explicit **No video** choice can finish while sound continues. Keep the warning detector and Smart Trim independent. See [the control events](CAPTURE-LOG.md#end-watch).
 
 **Recording finished.** Only a completed recording with all parts verified and no save failure can show this summary. Keep input warnings separate. Save only its UUID in the `TapeShelfPendingRecording` preference. On launch or refresh, use the normal Archive scan to match the ID and check the files. A missing drive, different recording or unfinished take must never open another clip in its place. Wait for the user to request playback.
 
 **Review.** Never infer the physical end of a tape from silence. Protect a quiet still scene and a return to playback after a long gap in regression tests. Keep proposed cuts and chapter candidates reversible. Export to a new file. Recovery also writes a separate copy.
 
+### Projects and export
+
 **Recording folders.** The version 1 `.tapeshelf` JSON document owns the editable data for a new recording. Resolve managed paths relative to its folder. Keep the UUID and verified media identity in sync with `Capture/Capture.json`. The catalog tracks locations and grouping. It still owns edits for older captures. Test Finder opens in a disposable catalog with synthetic recordings. Check both a cold launch and an open window.
 
 **Lossless export.** Use packet indexes on the original timeline. Rebase at the first part’s start and preserve gaps between parts. Compare the resulting packet times, decoded frames and PCM samples before publishing. Verify native chapter times in nanoseconds independently of player seeks. A compatible player may seek to a nearby frame. The TV displays the same three measured passes as the status bar.
+
+### Motion and interaction
 
 **Illustrated TV.** Draw inside the glass on the original painting before cropping. When a job ends on the same recording, keep its last reading just long enough for the line and spot to fade. A picture takes over immediately. Changing recordings, reopening an active job and Reduce Motion skip the transition. A steady export needs no animation clock. Keep test builds silent and use the export status for VoiceOver.
 
@@ -184,6 +225,6 @@ The USB callback admits packets to the recorder first. Live playback can reuse t
 ## Local fixtures
 
 - A clean checkout generates its own signal and log data. `make test-log-reader` uses the preview tests to generate `.build/test-log07` when the optional standalone example is absent. If `Examples/SignalLog.zip` exists, the reader also checks the packaged guide, schema, script and outputs.
-- `make test-signal-replay` needs measurements under `Validation/`. Use it only where those logs are available. `make test-arrivals` and `make test-airplay-samples` read local captures. Use them only with permission for that material. The standard checks in [Contributing](CONTRIBUTING.md#choose-a-check-that-can-fail) need none of those files.
-- If a media test can’t find FFmpeg, check both executables in the same folder. [MediaTools.locate()](Recorder/Media.swift) checks specific locations including `/opt/homebrew/bin` and `/usr/local/bin`. Shell `PATH` alone won’t select a helper.
+- `make test-signal-replay` needs measurements under `Validation/`. Use it only where those logs are available. `make test-arrivals` and `make test-airplay-samples` read local captures. Use them only with permission for that material. The standard checks in [Contributing](../CONTRIBUTING.md#choose-a-check-that-can-fail) need none of those files.
+- If a media test can’t find FFmpeg, check both executables in the same folder. [MediaTools.locate()](../Recorder/Media.swift) checks specific locations including `/opt/homebrew/bin` and `/usr/local/bin`. Shell `PATH` alone won’t select a helper.
 - For a reproducible failure, record the commit, OS, command, input and first failing assertion. List what a real device still needs to confirm. Keep private media, paths, device logs and screenshots of personal footage on the original Mac.

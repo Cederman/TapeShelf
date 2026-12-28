@@ -2,13 +2,11 @@
 
 Press **⌘2**, open a tape and select a recording. The timeline always uses the original recording’s clock. Choose **Smart Trim** (⌥⌘2) to review sections you might leave out, or **Chapters** (⌥⌘3) to make scenes easy to find. Both tools leave the original files intact.
 
+[Read the timeline](#read-the-recording) · [Find chapters](#find-chapters) · [Review a cut](#review-a-cut) · [Choose an export](ARCHIVE.md#export-a-movie)
+
 ## Decide when to stop
 
-During a transfer, open **End watch** in the [viewfinder](RECORDING.md#blank-sections-and-logs). Leave **Alert only** selected when the cassette is unfamiliar. A player can output a steady blue picture between scenes, at the end of recorded material or when its input is disconnected. A stationary image with quiet audio can still be a meaningful recording.
-
-Once Tape Shelf sees moving video with sound, it prompts you to check playback after 45 seconds of idle video and low sound. A quiet camera view can prompt a check after two minutes.
-
-Both automatic timers wait for the adapter’s blue screen after playback. **Finish after … idle** also requires steady low sound. **No video** can stop the recording while sound continues. Your choice leaves Smart Trim’s rules for finding blanks unchanged. Choose 2, 5, 10 or 20 minutes. The final 30 seconds give you a chance to **Keep Recording**. Stop the player separately. More scenes can follow a long gap.
+During capture, leave **Alert only** selected for an unfamiliar tape. More scenes can follow a long blue screen. [End watch](RECORDING.md#blank-sections-and-logs) controls when the Mac stops recording. It leaves the player, chapter markers and Smart Trim decisions alone.
 
 ## Read the recording
 

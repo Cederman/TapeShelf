@@ -10,6 +10,7 @@ __pycache__/
 # Keep recordings, captures and the on-device investigation private.
 /LocalMedia/
 /Validation/
+/docs/local/
 /VALIDATION.md
 /VHS-CAPTURE-PLAN.md
 /prototype/

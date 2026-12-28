@@ -183,14 +183,15 @@ def release(*, prepare=False):
     candidate = BUILD / 'candidates' / (tag + '-' + commit)
     if prepare:
         require(not candidate.exists(), 'A candidate for this commit already exists at ' + str(candidate))
-    notes = ROOT / 'RELEASE-NOTES.md'
-    require(notes.is_file() and not notes.is_symlink() and notes.stat().st_size > 0, 'Add RELEASE-NOTES.md before publishing.')
+    notes_path = 'docs/RELEASE-NOTES.md'
+    notes = ROOT / notes_path
+    require(notes.is_file() and not notes.is_symlink() and notes.stat().st_size > 0, f'Add {notes_path} before publishing.')
     content = notes.read_text().strip()
-    require(run('git', 'show', commit + ':RELEASE-NOTES.md') == content, 'Release notes must match the reviewed commit.')
+    require(run('git', 'show', commit + ':' + notes_path) == content, 'Release notes must match the reviewed commit.')
     require('https://github.com/' + REPO + '/releases/download/' + tag + '/' + INSTALLER in content and
             'https://github.com/' + REPO + '/releases/download/' + tag + '/' + SOURCES in content and
             'https://github.com/' + REPO + '/blob/' + tag + '/README.md#install-on-a-mac' in content,
-            'Update the download link in RELEASE-NOTES.md for ' + tag + '.')
+            f'Update the download link in {notes_path} for {tag}.')
     run('make', '-B', 'test-updates', 'test-install', '.build/release-signer', capture=False)
     signer = BUILD / 'release-signer'
     require(run(signer, 'public') == app_info.get('TapeShelfUpdatePublicKey'), 'Publisher key does not match the app.')

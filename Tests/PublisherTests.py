@@ -97,6 +97,17 @@ class PublisherTests(unittest.TestCase):
         base = git('rev-parse', 'HEAD')
         self.assertEqual(source(self.root, base), {'release': True, 'commit': base})
         self.assertEqual(source(self.root), {'release': False, 'commit': base, 'modified': False, 'ancestors': []})
+        guides = self.root / 'docs'
+        guides.mkdir()
+        (guides / 'RECORDING.md').write_text('Web guide')
+        self.assertFalse(source(self.root)['modified'])
+        for name in ('BRANDING.md', 'CAPTURE-LOG.md'):
+            with self.subTest(guide=name):
+                manual = guides / name
+                manual.write_text('Bundled guide')
+                self.assertTrue(source(self.root)['modified'])
+                manual.unlink()
+        (guides / 'RECORDING.md').unlink()
         folder = self.root / 'Library'
         folder.mkdir()
         self.assertEqual(source(folder), {'release': False})
@@ -209,7 +220,9 @@ class PublisherTests(unittest.TestCase):
         notes = ('https://github.com/Cederman/TapeShelf/releases/download/v1.0/TapeShelf.dmg\n'
                  'https://github.com/Cederman/TapeShelf/releases/download/v1.0/TapeShelf-sources.tar.gz\n'
                  'https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#install-on-a-mac')
-        (self.root / 'RELEASE-NOTES.md').write_text(notes)
+        (self.root / 'docs').mkdir()
+        notes_path = self.root / 'docs/RELEASE-NOTES.md'
+        notes_path.write_text(notes)
         calls = []
         uploaded = {}
         broken = [False]
@@ -224,10 +237,12 @@ class PublisherTests(unittest.TestCase):
                 pass
             elif args[:3] == ('gh', 'release', 'create'):
                 self.assertEqual(args[args.index('--repo')+1], 'github.com/Cederman/TapeShelf')
+                self.assertEqual(args[args.index('--notes-file')+1], str(notes_path))
                 for name in (publisher.INSTALLER, publisher.ARCHIVE, publisher.METADATA, publisher.SOURCES, publisher.CHECKSUM):
                     path = next(Path(a) for a in args if Path(a).name == name)
                     uploaded[name] = (path.stat().st_size, 'sha256:' + publisher.backup.digest(path))
             elif args[:2] == ('git', 'show'):
+                self.assertEqual(args[2], commit + ':docs/RELEASE-NOTES.md')
                 return notes
             elif args[:3] == ('git', 'rev-parse', 'HEAD'):
                 return commit

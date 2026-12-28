@@ -1,8 +1,8 @@
 # Tape Shelf licenses and source
 
-Tape Shelf’s own code, documentation and original assets are available under the GNU General Public License, version 2 or any later version, to the extent the contributors hold rights. Tape Shelf comes without warranty. See `LICENSE` and `BRANDING.md` in this folder for the terms and name and logo policy.
+Tape Shelf’s own code, documentation and original assets are available under the GNU General Public License, version 2 or any later version, to the extent the contributors hold rights. Tape Shelf comes without warranty. The app includes `LICENSE` and `BRANDING.md` in its Notices folder. In the source tree, see `LICENSE` and `docs/BRANDING.md`.
 
-Download `TapeShelf-sources.tar.gz` from the [release matching your version](https://github.com/Cederman/TapeShelf/releases). It includes the app, modified driver, build scripts and the exact dependency source archives in `third-party-sources/`. The automatic GitHub source snapshots omit those archives. See `CONTRIBUTING.md` for build instructions.
+Download `TapeShelf-sources.tar.gz` from the [release matching your version](https://github.com/Cederman/TapeShelf/releases). It includes the app, modified driver, build scripts and the exact dependency source archives in `third-party-sources/`. The automatic GitHub source snapshots omit those archives. See `CONTRIBUTING.md` in the source tree for build instructions.
 
 ## What ships in the app
 

@@ -48,7 +48,7 @@ if package.is_file():
         for name in ["Capture.json", "CaptureLog.jsonl"] + [f"Part-{i:05d}.csv" for i in range(1, 5)]:
             (sample / name).write_bytes(archive.read("SignalLog/Example/" + name))
         assert archive.read("SignalLog/Tools/read_capture_log.py") == reader.read_bytes()
-        assert archive.read("SignalLog/CAPTURE-LOG.md") == Path("CAPTURE-LOG.md").read_bytes()
+        assert archive.read("SignalLog/CAPTURE-LOG.md") == Path("docs/CAPTURE-LOG.md").read_bytes()
         assert archive.read("SignalLog/Tools/CaptureLog-v1.schema.json") == schema
         check_schema(sample)
         for output, options in [("Summary.json", []), ("Samples.csv", ["--csv"]), ("Events.jsonl", ["--events"])]:

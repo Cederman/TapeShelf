@@ -111,12 +111,16 @@ Both modes use a short memory buffer and a temporary, unencrypted link on the se
 
 ## Export a movie
 
-For a single lossless file, choose **Chapters → Export MKV**. The count includes any opening chapter. The three steps cover the source and thumbnails, copying the tracks, then checking and saving the movie. See [chapters and thumbnails](SMART-TRIM.md#export-the-full-recording-as-mkv).
+| What to save | Choose | Chapters and cuts |
+| --- | --- | --- |
+| The full lossless recording | [Chapters → Export MKV](SMART-TRIM.md#export-the-full-recording-as-mkv) | Includes saved chapters and the opening when present. Keeps all footage. |
+| A smaller movie with your edits | [Export MP4…](SMART-TRIM.md#check-the-exported-movie) in Smart Trim or Chapters | Applies selected cuts and moves chapter times to match. |
+| A range, highlight or several clips | **Export Range…**, **Highlight…** or **Export Selected…** | Leaves out chapter and Smart Trim edits. |
 
 To share an MP4 or edit it in another app, follow these steps.
 
 1. For a favourite scene, choose **Highlight…** beside a star. For a longer excerpt use **Set In**, **Set Out** or **Edit Range…**. Choose **Save Range** to keep your In and Out points or **Cancel** to keep the previous range. Finish this choice before going back. If the drive disconnects, reconnect it and choose **Refresh** to keep editing.
-2. Choose **Export MP4…** in **Smart Trim** or **Chapters** to apply your cuts and chapter titles to the full clip. **Export Range…**, **Highlight…** and **Export Selected…** leave out those edits. To combine several captures, tick the clips on **Tape**, choose **Export Selected…** and use the arrows to order them. You can apply their saved ranges. The movie joins the clips directly.
+2. To combine several captures, tick the clips on **Tape**, choose **Export Selected…** and use the arrows to order them. You can apply their saved ranges. The movie joins the clips directly.
 3. Start with **4∶3**, **Top field first**, **White input · mono** and **Keep elapsed time** for the tested Panasonic setup. Use **16∶9** only for an anamorphic wide recording. Compare the other field order on a short moving scene if motion judders. These choices affect the exported movie.
 4. **Keep elapsed time** uses black or silence only on the missing track. **Cut missing sections** removes both tracks in each affected 40 ms interval, so valid sound or picture may be lost. Actual blue video or snow received from the player can remain in either version.
 5. Choose a destination and **Export MP4**. **Show in Finder** reveals the result. The app builds from the checked masters and saves a timing summary next to the movie. Keep the JSON with the export for its timing details. Archive continues to play the original. Cancellation leaves previous copies and masters intact.
@@ -124,6 +128,8 @@ To share an MP4 or edit it in another app, follow these steps.
 The top bar shows overall progress. Each of the three steps fills a third of the bar. They may take different amounts of time. For an MP4, Tape Shelf measures the source time, checks playback, then verifies the original parts and saves the movie with its timing notes.
 
 The illustrated TV warms up before it shows the three steps. The cassette winds forward, then rewinds during the checks. The graphics follow the digital export and pause when it stalls. A connected player runs independently. Reduce Motion keeps the progress bar and skips the winding and power effects.
+
+To hear the TV switch on and off, choose **Tape Shelf → CRT Sound Effects**. The sounds are off by default and stay out of recordings and exports.
 
 When the TV switches off, check the movie name, folder, duration and chapter count. **Show in Finder** selects the file. **Back to Review** or **Esc** returns to the paused recording.
 

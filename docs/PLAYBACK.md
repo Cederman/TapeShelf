@@ -39,7 +39,7 @@ During picture search, the Canon mutes the sound. Tape Shelf may show missing or
 
 ## Check one cassette
 
-Use the label on the cassette itself to identify it. Several sleeves say E-180. Give an unlabelled tape a number in your notes and keep it with its own sleeve.
+Use the label on the cassette itself. E-180 on a sleeve describes capacity. Give an unlabelled tape a number in your notes and keep it with its own sleeve.
 
 1. With the windows facing you and the hinged edge on top, most tape on the left suggests the beginning. Most on the right suggests the end. Neither identifies where the recording starts.
 2. Check from the current position first if appropriate. To return to the start on a sound cassette, stop first, clear any **M** with **MEMORY/DISPLAY**, then press **REW** once and let it stop. The four digits are relative. Avoid repeated winding.
@@ -69,7 +69,7 @@ Open **Diagnostics**. Start with **Neutral** for an unfamiliar tape. Check a bri
 | Lens view with quiet audio | This appeared while stopped. Stable PAL alone cannot confirm tape playback. |
 | Changing colour scene and left audio | The recording plays at this position. The working path gave 25 fps at 720 × 576 with mono sound. |
 | Picture with noise bands | Try a small tracking adjustment around FIX during playback. Return to centre if it does not help. |
-| Picture leans diagonally, with rainbow stripes | On the Mac open **Diagnostics** and try **Test timing** before recording. If the button says **Restore timing**, the test setting is already active. On the TDK this helped the picture straighten. Compare by eye. **Restore timing** returns both settings to their original values. |
+| Picture leans diagonally, with rainbow stripes | On the Mac open **Diagnostics** and try **Test timing** before recording. If the button says **Restore timing**, the test setting is already active. Compare the picture by eye. **Restore timing** returns both settings to their original values. |
 | Blue idle screen | The Elgato has no usable picture. Its idle frames can also arrive at 25 fps. A faint unchanging meter reading alone cannot identify recorded sound. |
 | Likely blank section / Possible end of recording | With the Panasonic pattern observed here, 15 seconds of idle blue and quiet, steady audio after confirmed playback can flag a gap. At 45 seconds it can suggest an end. The Mac cannot detect whether you ejected a cassette or tell what follows. It keeps recording unless a separate limit or stop rule applies. |
 | No recorded picture detected here | The input looks idle without enough earlier playback to suggest an end. Check that the cassette is in the Panasonic and that PLAY is active. The app keeps this separate from a quiet, stable camera view. |
