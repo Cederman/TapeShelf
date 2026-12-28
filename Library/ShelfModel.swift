@@ -609,6 +609,14 @@ import Combine
         } catch { notice = error.localizedDescription; return false }
     }
 
+    var canReviewOriginal: Bool { !fileBusy && ready?.state.canReview == true }
+
+    // Chapter placement uses the frame at the playhead, including at the end.
+    func chapterPoint(_ ms: Int, in clip: TakeLink) -> Int {
+        let time = max(0,min(clip.duration-1,ms))
+        return ready?.session?.media.clock == .sessionPTS ? time : time/40*40
+    }
+
     var canEditRange: Bool {
         guard inReview, !showingExport, let take, take.duration > 0, ready?.state.canReview == true,
               ready?.session?.media.playbackLimit == nil else { return false }
@@ -649,7 +657,7 @@ import Combine
             reviewDraft.selectedNote = id
         case .chapter(let row):
             reviewDraft.desk.page = .chapters
-            reviewDraft.desk.select(row,in:self,editTitle:false)
+            reviewDraft.desk.select(row,in:self,action:.seek)
         }
     }
 

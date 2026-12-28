@@ -1,6 +1,40 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import SwiftUI
 
+// Both the chapter card and the inspection panel follow the same playback
+// anchor. Opening the panel does not change what counts as an active preview.
+struct ChapterPreviewButton: View {
+    @ObservedObject var desk: ReviewDesk
+    @ObservedObject var player: FamilyPlayer
+    let time: Int
+    var name: String?
+    let action: () -> Void
+    @Environment(\.readingStyle) private var style
+
+    var body: some View {
+        let playing = player.previewAnchor == time
+        let title = desk.chapterPreviewTitle(at:time)
+        let label = playing ? "Stop preview" : title
+        Button(action:action) {
+            // Reserve room for the longer title so stopping never moves the row.
+            ZStack {
+                Text(title).hidden()
+                Text(label)
+            }
+            .font(style.label.weight(.semibold))
+            .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal:false,vertical:true)
+            .padding(.horizontal,6).padding(.vertical,4).frame(minHeight:29)
+            .background(Enamel.light,in:RoundedRectangle(cornerRadius:8))
+            .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(style.edge,lineWidth:style.stroke))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(playing ? label : label + (name.map { " for " + $0 } ?? ""))
+        .help(playing ? "Stop and return to the chapter start." :
+              time == desk.originMS ? "Play the first few seconds, then return to the start." :
+              "Play both sides of the transition, then return to the chapter start.")
+    }
+}
+
 struct ChapterInspection: View {
     @ObservedObject var desk: ReviewDesk
     @ObservedObject var model: ShelfModel
@@ -22,8 +56,17 @@ struct ChapterInspection: View {
         let format = model.ready?.session?.media ?? .elgatoPAL
         return min(time,before + SourceTime.ms(format.frameTicks))
     }
-    private var ready: Bool {
-        !desk.findingScenes && (desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true))
+    private var canPlay: Bool { desk.canPlayChapter(clip,in:model) }
+
+    private var compareEnds: some View {
+        Button { player.previewChapter(atMS:time,compareFrom:beforeEnd) } label: {
+            if compact { Image(systemName:"forward.end.alt") }
+            else { Text("Compare both ends") }
+        }
+        .buttonStyle(DeckButton(compact:true))
+        .disabled(!canPlay || player.auditioning)
+        .accessibilityLabel("Compare both ends")
+        .help("Compare both ends without playing the whole break.")
     }
 
     var body: some View {
@@ -32,45 +75,32 @@ struct ChapterInspection: View {
                 HStack(spacing:6) {
                     Label(item == nil ? "Why here?" : "Possible chapter",systemImage:item == nil ? "flag.fill" : "flag")
                         .font(style.title).foregroundStyle(Enamel.mint).tapeHeading()
+                        .lineLimit(1).minimumScaleFactor(0.9)
                     Spacer(minLength:0)
+                    Text(Paper.time(time)).font(style.code).fixedSize()
                     Button {
                         if player.auditioning { player.pause() }
                         desk.checkingStart = nil
                     } label: { Image(systemName:"xmark").frame(width:24,height:24) }
                         .buttonStyle(.plain).accessibilityLabel("Close comparison")
                 }
-                Text(Paper.time(time)).font(style.code)
                 Text(reason).font(style.label).fixedSize(horizontal:false,vertical:true)
                 EvidencePair(desk:desk,model:model,clip:clip,before:before,after:time,compact:compact)
+                let longBreak = time-before > AuditionPlan.contextMS
                 HStack(spacing:7) {
-                    Button {
-                        if player.auditioning { player.pause() }
-                        else { player.previewChapter(atMS:time) }
-                    } label: {
-                        Label(player.auditioning ? "Stop" : "Play across",systemImage:player.auditioning ? "stop.fill" : "play.fill")
-                    }
-                    if compact && time-before > 2_400 {
-                        Button { player.previewChapter(atMS:time,compareFrom:beforeEnd) } label: {
-                            Image(systemName:"forward.end.alt")
-                        }
-                        .disabled(player.auditioning)
-                        .accessibilityLabel("Compare both ends")
-                        .help("Compare both ends without playing the whole break.")
-                    }
+                    ChapterPreviewButton(desk:desk,player:player,time:time) {
+                        player.toggleChapterPreview(atMS:time)
+                    }.fixedSize()
+                    if compact && longBreak { compareEnds }
                     Spacer(minLength:0)
                     step(-1)
                     step(1)
                 }
                 .buttonStyle(DeckButton(compact:true))
-                .disabled(!player.available || !ready)
-                if !compact && time-before > 2_400 {
-                    Button("Compare both ends") { player.previewChapter(atMS:time,compareFrom:beforeEnd) }
-                        .buttonStyle(DeckButton(compact:true))
-                        .help("Play a few seconds on each side and return to the start.")
-                        .disabled(!player.available || player.auditioning || !ready)
-                }
+                .disabled(!canPlay)
+                if !compact && longBreak { compareEnds }
                 if !compact {
-                    ChapterDecision(desk:desk,model:model,player:player,time:time,row:row,item:item)
+                    ChapterDecision(desk:desk,model:model,player:player,clip:clip,time:time,row:row,item:item)
                 }
             }
             .padding(compact ? 7 : 10)
@@ -87,7 +117,7 @@ struct ChapterInspection: View {
             return evidence?.kind == .resume ? "The picture changed after a signal break. Did the same event continue?" :
                 "The shot changed. Check whether a new event began."
         }
-        return evidence?.reason ?? "An earlier scan suggested this start. Compare the pictures on each side."
+        return evidence?.kind.reason ?? "An earlier scan suggested this start. Compare the pictures on each side."
     }
 
     private func step(_ delta: Int) -> some View {
@@ -104,16 +134,17 @@ struct ChapterDecision: View {
     @ObservedObject var desk: ReviewDesk
     @ObservedObject var model: ShelfModel
     @ObservedObject var player: FamilyPlayer
+    let clip: TakeLink
     let time: Int
     let row: ChapterChoice?
     let item: TapeEdits.Possible?
     @Environment(\.readingStyle) private var style
 
     var body: some View {
-        let ready = !desk.findingScenes && (desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true))
+        let ready = !desk.findingScenes && desk.canEdit(in:model)
         VStack(alignment:.leading,spacing:6) {
             AtPlayhead(position:player.position) { ms in
-                let point = model.ready?.session?.media.clock == .sessionPTS ? ms : ms/40*40
+                let point = model.chapterPoint(ms,in:clip)
                 HStack(spacing:7) {
                     if let item {
                         Button("Add chapter") { desk.decide(item,at:time,in:model) }
@@ -138,7 +169,7 @@ struct ChapterDecision: View {
                 }
             }
             .disabled(!ready || player.auditioning)
-            Text("Chapters keep the footage. Review cuts in Smart Trim.")
+            Text("Chapters keep all footage. Cut in Smart Trim.")
                 .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
         }
     }

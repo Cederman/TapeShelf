@@ -13,11 +13,19 @@ final class ProgressWatch: @unchecked Sendable {
     private var high = 0
     private var waiting = true
     private var latest = 0
+    private var livePrints = 0
+    var printsWhileRecording: Int { lock.withLock { livePrints } }
     private let start = Date()
     func notice(_ p: CaptureProgress) {
         lock.withLock {
             state = p
             high = max(high,p.backlogBytes)
+            if let scan = p.sceneScan, p.phase == .writing, scan.featurePrints > livePrints,
+               p.receivedMS > scan.throughMS {
+                precondition(p.recorded?.sealed.contains { $0.verified && $0.endMS == scan.throughMS } == true)
+                livePrints = scan.featurePrints
+                print("Vision processed \(livePrints) pictures through \(scan.throughMS) ms while recording.")
+            }
             if waiting && (p.phase == .writing || p.done) {
                 waiting = false
                 ready.signal()
@@ -71,7 +79,8 @@ enum Endurance {
     }
     static func main() throws {
         setbuf(stdout,nil)
-        if CommandLine.arguments.contains("--compare-compression") {
+        let chapters = CommandLine.arguments.contains("--compare-chapters")
+        if chapters || CommandLine.arguments.contains("--compare-compression") {
             // Four 15 s parts from the same fields. Change the noise at
             // 30 and 45 s so the last part is the hardest to compress.
             let patterns = [3,15,63].map { mask in (0..<25).map { image($0,noise:UInt64(mask)) } }
@@ -89,12 +98,20 @@ enum Endurance {
                 }
                 return block
             }
-            let normal = try record(60,timed:false,frames:frames,pcm:stereo,coder:.rice)
-            let extra = try record(60,timed:false,frames:frames,pcm:stereo,coder:.range)
+            let normal = try record(60,timed:false,frames:frames,pcm:stereo,coder:.rice,scan:!chapters)
+            let extra = try record(60,timed:false,frames:frames,pcm:stereo,coder:chapters ? .rice : .range)
             guard let a = normal.completedSession, let b = extra.completedSession else { throw ArchiveError("Missing test recordings.") }
-            precondition(a.ffv1Coder == nil && b.ffv1Coder == .range)
             precondition(a.segments.map(\.pictureSHA256) == b.segments.map(\.pictureSHA256))
             precondition(a.segments.map(\.soundSHA256) == b.segments.map(\.soundSHA256))
+            if chapters {
+                precondition(a.ffv1Coder == b.ffv1Coder && normal.sceneScan == nil)
+                precondition(extra.sceneScan?.phase == .complete && extra.sceneScan?.throughMS == 60_000)
+                precondition(a.segments.map(\.videoFrames) == b.segments.map(\.videoFrames))
+                precondition(a.segments.map(\.soundFrames) == b.segments.map(\.soundFrames))
+                print("PASS Vision off and on. Both runs saved all 1,500 pictures and 2,880,000 stereo PCM frames with identical decoded hashes.")
+                return
+            }
+            precondition(a.ffv1Coder == nil && b.ffv1Coder == .range)
             let change = Double(extra.checkedBytes-normal.checkedBytes)/Double(normal.checkedBytes)*100
             print(String(format:"PASS identical video and PCM. Checked bytes %lld standard, %lld extra (%+.2f%% on this input).",
                          normal.checkedBytes,extra.checkedBytes,change))
@@ -104,18 +121,21 @@ enum Endurance {
         let timed = CommandLine.arguments.contains("--timed")
         guard (12...300).contains(duration) else { throw ArchiveError("Use 12 to 300 seconds") }
         let silence = Data(repeating:0,count:384*4)
-        _ = try record(duration,timed:timed,frames:[(0..<50).map(image)],pcm:[silence],coder:.rice)
+        let coder: FFV1Coder = CommandLine.arguments.contains("--extra") ? .range : .rice
+        _ = try record(duration,timed:timed,frames:[(0..<50).map(image)],pcm:[silence],coder:coder)
     }
 
-    private static func record(_ duration: Int,timed: Bool,frames: [[Data]],pcm: [Data],coder: FFV1Coder) throws -> CaptureProgress {
+    private static func record(_ duration: Int,timed: Bool,frames: [[Data]],pcm: [Data],coder: FFV1Coder,
+                               scan: Bool = true) throws -> CaptureProgress {
         let root = URL(fileURLWithPath:".build",isDirectory:true).appendingPathComponent("endurance-"+UUID().uuidString,isDirectory:true)
         try LocalStore.directory(root)
         defer { try? FileManager.default.removeItem(at:root) }
         guard try LocalStore.free(root) > 10_000_000_000 + Int64(duration)*30_000_000 else { throw ArchiveError("Skipping for space") }
         let progress = ProgressWatch()
         let options = WriteOptions(maximumMS:timed ? duration*1000 : nil,ffv1Coder:coder)
-        let writer = CaptureWriter(destination:root,profile:CaptureProfile(),title:"Synthetic PAL",options:options,update:{ progress.notice($0) })
-        print("SIMULATED PAL · \(duration) seconds in real time · 720×576 UYVY and 48 kHz stereo PCM · FFV1 \(coder.rawValue)")
+        let writer = CaptureWriter(destination:root,profile:CaptureProfile(),title:"Synthetic PAL",options:options,
+                                   sceneScan:scan ? LiveChapterScan() : nil,update:{ progress.notice($0) })
+        print("SIMULATED PAL · \(duration) seconds in real time · 720×576 UYVY and 48 kHz stereo PCM · FFV1 \(coder.rawValue) · Vision \(scan ? "on" : "off")")
         writer.begin()
         _ = try progress.wait(done:false)
         var late = 0.0, latency = 0.0
@@ -141,6 +161,7 @@ enum Endurance {
             latency = max(latency,Double(now()-t)/1_000_000)
         }
         let finish = now()
+        let livePrints = progress.printsWhileRecording
         if !timed { writer.finish() }
         let p = try progress.wait(done:true)
         let elapsed = Double(now()-finish)/1e9
@@ -162,6 +183,12 @@ enum Endurance {
             precondition(result.finished && result.verifiedMS == duration*1000 && p.receivedMS == duration*1000)
             precondition(p.video == duration*25 && p.audio == duration*48000)
             precondition(p.pendingMS == 0)
+            if scan && duration >= 60 {
+                guard livePrints > 0 else { throw ArchiveError("Vision did not run before Finish.") }
+                guard let scan = p.sceneScan, scan.phase == .complete, scan.throughMS == duration*1000 else {
+                    throw ArchiveError("Scene scan stopped early. Saved \(p.video) frames and \(p.audio) PCM frames. \(String(describing:p.sceneScan))")
+                }
+            }
             if duration > 60 { precondition(p.estimatedSeconds != nil) }
         }
         precondition(result.moments.count == duration/20 && result.segments.count == (duration+14)/15)

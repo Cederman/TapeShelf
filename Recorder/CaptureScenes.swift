@@ -3,22 +3,17 @@ import Foundation
 
 // The writer offers a picture only after writing it. Keep the complete
 // packet nearest the middle of each source second, even across part files.
-// The writer owns pending. Only the utility queue touches the detector.
+// The writer owns the sampler. Only the utility queue touches the detector.
 final class CaptureScenes: @unchecked Sendable {
     private let queue = DispatchQueue(label:"vhs.chapters",qos:.utility)
     private let slots = DispatchSemaphore(value:2)
-    private var pending: TimestampedBlock?
+    private var sampler = TapeScenes.Sampler<TimestampedBlock>()
     private var detector = TapeScenes.Detector()
 
     func observe(_ block: TimestampedBlock, available: Bool) {
-        if let prior = pending, block.ms/1000 != prior.ms/1000 {
-            pending = nil
-            if available { submit(prior) }
-        }
-        guard available, block.source.video, block.source.intact,
-              block.source.payload.count == PALTransport.videoSize else { return }
-        if let prior = pending, abs(prior.ms%1000-500) <= abs(block.ms%1000-500) { return }
-        pending = block
+        let usable = available && block.source.video && block.source.intact &&
+            block.source.payload.count == PALTransport.videoSize
+        if let prior = sampler.observe(usable ? block : nil,at:block.ms), available { submit(prior) }
     }
 
     private func submit(_ block: TimestampedBlock) {
@@ -32,16 +27,14 @@ final class CaptureScenes: @unchecked Sendable {
     }
 
     func pause() {
-        pending = nil
+        sampler = .init()
         queue.async { [self] in detector.reset() }
     }
 
     func chapters(activity: TapeActivity) -> [TapeChapter] {
         // Called only at Stop, after the last part has passed verification.
-        // Leave room for Chapter 1 at the start of a reviewed MP4.
-        if let pending { submit(pending) }
-        pending = nil
-        return queue.sync { detector.results(activity:activity,limit:ApprovedChapter.maximumCount-1) }
+        if let last = sampler.finish() { submit(last) }
+        return queue.sync { detector.results(activity:activity) }
     }
 
     // One 15 × 16 area average per pixel. Each UYVY pair shares chroma.

@@ -156,7 +156,13 @@ enum TapeScenesTests {
         var detector = TapeScenes.Detector()
         for frame in overlapping { detector.observe(frame) }
         precondition(detector.results(activity:log) == mixed)
-        precondition(detector.results(activity:log,limit:1) == [mixed[0]])
+        let full = (1..<ApprovedChapter.maximumCount).map {
+            TapeChapter(atMS:$0*12_000,kind:.scene,strength:0.6,detail:"")
+        }
+        let resume = TapeChapter(atMS:4_000_000,kind:.resume,strength:0.5,detail:"")
+        let tentative = TapeChapter(atMS:4_020_000,kind:.scene,strength:1,detail:"",possible:true)
+        precondition(TapeScenes.recordingStarts(full) == full)
+        precondition(TapeScenes.recordingStarts(full + [resume,tentative]) == full.dropLast() + [resume])
 
         // A manual pause can join two very different pictures on adjacent
         // frames. A missed sample can also break the evidence for a scene.
@@ -258,6 +264,17 @@ enum TapeScenesTests {
         let zero = try atOrigin(0), shifted = try atOrigin(12_360)
         precondition(!zero.isEmpty && zero == shifted,"The source origin changed chapter context.")
 
+        // A manual pause can join unrelated pictures at consecutive ticks.
+        // Compare within the new section again after the join.
+        let joined = ChapterScan(media:.elgatoPAL)
+        for t in stride(from:0,to:60_000,by:40) {
+            if t == 20_000 { joined.breakContinuity(at:t) }
+            joined.observe(TapeThumbnail(atMS:t,rgb:(20_000..<40_000).contains(t) ? b : a),complete:true)
+        }
+        let joinedStarts = try joined.results(check:{}).map(\.atMS)
+        precondition(joinedStarts == [40_000])
+        print("PASS a pause breaks chapter comparisons. A later scene change still starts on its first frame.")
+
         let timed = ChapterScan(media:.interlaced480)
         for i in 0..<1_200 {
             let ms = (i*1_001+15)/30
@@ -279,7 +296,20 @@ enum TapeScenesTests {
         print("PASS a flash and an insert returning to the same shot do not split the event.")
     }
 
+    private static func sampling() {
+        var sampler = TapeScenes.Sampler<Int>()
+        precondition(sampler.observe(0,at:0) == nil)
+        precondition(sampler.observe(480,at:480) == nil)
+        precondition(sampler.observe(520,at:520) == nil)
+        precondition(sampler.observe(nil,at:1_000) == 480)
+        precondition(sampler.observe(2_960,at:2_960) == nil)
+        precondition(sampler.observe(3_500,at:3_500) == 2_960)
+        precondition(sampler.finish() == 3_500 && sampler.finish() == nil)
+        print("PASS one picture per second, first on ties, missing pictures and the final sample.")
+    }
+
     static func run() throws {
+        sampling()
         returns()
         visual()
         try fields()

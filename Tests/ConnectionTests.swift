@@ -712,7 +712,7 @@ import SwiftUI
             item.segments.append(part)
         }
         var p = CaptureProgress(phase:.verified,folder:folder,receivedMS:90_000,verifiedMS:90_000,
-                                checked:6,checkedBytes:638_000_000)
+                                checked:6,checkedBytes:638_000_000,sceneScan:.init(phase:.complete,chapters:3))
         func finish() {
             p.completedSession = item
             s.capture = p
@@ -724,6 +724,14 @@ import SwiftUI
         let checking = CaptureSpeech(phase:.finishing)
         precondition(CaptureSpeech.current(s).change(from:checking)?.contains("Recording finished") == true)
         try InterfaceTests.render(MonitorView(screen:s),as:"finished-manual",width:880,height:670)
+        precondition(s.visibleSummary?.sceneScan?.chapters == 3)
+        p.sceneScan = .init(phase:.limited)
+        finish()
+        try InterfaceTests.render(MonitorView(screen:s),as:"finished-quick",width:540,height:460,enhanced:true)
+        p.sceneScan = .init(phase:.complete,possible:1)
+        finish()
+        try InterfaceTests.render(MonitorView(screen:s),as:"finished-possible",width:540,height:460,enhanced:true)
+        p.sceneScan = .init(phase:.complete,chapters:3,possible:1)
         item.segments[2].damaged = 3
         p.phase = .review
         finish()
@@ -865,6 +873,7 @@ import SwiftUI
         try InterfaceTests.render(SpaceReadout(progress:p).breakdown,as:"disk-details-large",width:366,height:460,enhanced:true)
         p.folder = s.destination
         p.logEntries = 100
+        p.sceneScan = .init(throughMS:60_000)
         try checkStorageAndTimer(p)
         s.capture = p
         s.requestStop()
@@ -900,6 +909,13 @@ import SwiftUI
         s.capture = p
         try InterfaceTests.render(MonitorView(screen:s),as:"live",width:880,height:670)
         try InterfaceTests.render(MonitorView(screen:s),as:"live-small",width:540,height:460,enhanced:true)
+        let status = SceneScanLabel(scan:p.sceneScan!)
+        precondition(status.title == "Finding scenes" && status.detail.contains("00:01:00"))
+        s.capture?.sceneScan?.phase = .deferred
+        try InterfaceTests.render(MonitorView(screen:s),as:"scene-wait",width:540,height:460,enhanced:true)
+        s.capture?.sceneScan?.phase = .limited
+        try InterfaceTests.render(MonitorView(screen:s),as:"scene-fallback",width:540,height:460,enhanced:true)
+        s.capture = p
         s.capture?.remainingSeconds = 48
         try InterfaceTests.render(MonitorView(screen:s),as:"protect",width:540,height:460,enhanced:true)
         s.capture?.phase = .paused
@@ -978,6 +994,8 @@ import SwiftUI
         p.verifiedMS = 90_000
         p.checked += 1
         precondition(FileCheckMeter.fraction(p) == 1 && !p.done)
+        s.capture = p
+        try InterfaceTests.render(MonitorView(screen:s),as:"scene-finish",width:540,height:460,enhanced:true)
         p.phase = .verified
         s.capture = p
         try InterfaceTests.render(SpaceReadout(progress:p).breakdown,as:"disk-checked",width:366,height:380,enhanced:true)

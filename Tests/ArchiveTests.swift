@@ -68,6 +68,89 @@ import SwiftUI
 
     }
 
+    private static func chapterPlayback(_ model: ShelfModel) {
+        let desk = model.reviewDraft.desk
+        let player = model.player
+        let row = ChapterChoice(approval:ApprovedChapter(atMS:480,title:"Start"))
+        let clip = model.take!
+        precondition(desk.canPlayChapter(clip,in:model))
+        precondition(model.chapterPoint(519,in:clip) == 480)
+        precondition(model.chapterPoint(clip.duration,in:clip) == (clip.duration-1)/40*40)
+        for action in [ReviewDesk.ChapterAction.seek, .play] {
+            player.seek(0)
+            desk.select(row,in:model,action:action)
+            precondition(player.point == 480 && desk.focus == nil)
+            precondition(player.running == (action == .play))
+            if action == .seek { player.toggle() }
+            precondition(player.running && !player.auditioning)
+            PreviewTests.wait { player.point > 620 }
+            player.pause()
+        }
+        desk.focusChapter(row.id)
+        desk.select(row,in:model,action:.preview)
+        precondition(player.previewAnchor == 480 && player.point == 0 && desk.focus == nil)
+        desk.select(row,in:model,action:.seek)
+        precondition(player.previewAnchor == nil && player.point == 480 && desk.focus == nil)
+        player.toggle()
+        PreviewTests.wait { player.point > 620 }
+        precondition(player.running && !player.auditioning)
+        desk.select(row,in:model,action:.preview)
+        PreviewTests.wait { !player.auditioning && !player.pendingSeek }
+        precondition(desk.focus == nil && player.previewAnchor == nil)
+        precondition(player.point == 480 && player.master?.current?.stamp == 480)
+        precondition(player.auditionIssue == nil && !model.screen.reviewAudio)
+
+        // Start in the inspector and stop from the matching card.
+        player.toggleChapterPreview(atMS:480)
+        precondition(player.previewAnchor == 480)
+        desk.select(row,in:model,action:.preview)
+        PreviewTests.wait { !player.pendingSeek }
+        precondition(!player.running && player.previewAnchor == nil && player.point == 480)
+    }
+
+    private static func scanCovers(_ model: ShelfModel, _ clip: TakeLink) throws {
+        let desk = model.reviewDraft.desk
+        let film = desk.film
+        // A white filmstrip sample covers only the second chapter.
+        desk.film = [TapeThumbnail(atMS:480,rgb:[UInt8](repeating:255,count:160*120*3))]
+        desk.findingScenes = true
+        defer { desk.findingScenes = false; desk.film = film }
+        precondition(desk.canPlayChapter(clip,in:model))
+        let cards = ChapterReview(desk:desk,model:model,player:model.player,clip:clip,compact:false,narrow:false)
+            .tapeAppearance(ReadingStyle(large:false,strong:false))
+            .frame(width:640,height:300,alignment:.top)
+        let host = NSHostingView(rootView:cards)
+        let frame = NSRect(x:0,y:0,width:640,height:300)
+        let window = NSWindow(contentRect:frame,styleMask:.borderless,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x:-30000,y:-30000))
+        window.orderBack(nil)
+        // Sample away from the loading text and controls. The original is grey.
+        func waitForCovers(second: ClosedRange<CGFloat>) {
+            PreviewTests.wait {
+                host.layoutSubtreeIfNeeded()
+                guard let image = host.bitmapImageRepForCachingDisplay(in:frame) else { return false }
+                host.cacheDisplay(in:frame,to:image)
+                let scale = image.pixelsWide / 640
+                func red(_ x: Int) -> CGFloat {
+                    image.colorAt(x:x*scale,y:42*scale)?.usingColorSpace(.sRGB)?.redComponent ?? 0
+                }
+                return (0.3...0.7).contains(red(120)) && second.contains(red(445))
+            }
+        }
+        waitForCovers(second:0.9...1.1)
+        // Replacing the filmstrip leaves both chapters without a sample.
+        desk.film = []
+        waitForCovers(second:0.3...0.7)
+        print("PASS chapter covers load from the original during a scan and when a filmstrip sample disappears.")
+        if let image = host.bitmapImageRepForCachingDisplay(in:frame) {
+            host.cacheDisplay(in:frame,to:image)
+            try ScreenProof.check(image,named:"archive-scan-covers")
+        }
+    }
+
     // Two copies have the same ID and master hashes. A draft belongs
     // to the document we edited and must never leak to its sibling.
     static func resumeCopy(_ take: TakeLink, root: URL) throws {
@@ -252,10 +335,7 @@ import SwiftUI
         try render(model,"watch-minimum",706,522)
         try render(model,"watch-large",706,522,enhanced:true)
         PreviewTests.wait { !model.player.pendingSeek }
-        model.player.previewChapter(atMS:480)
-        PreviewTests.wait { !model.player.auditioning && !model.player.pendingSeek }
-        precondition(model.player.point == 480 && model.player.master?.current?.stamp == 480)
-        precondition(model.player.auditionIssue == nil && !screen.reviewAudio)
+        chapterPlayback(model)
         model.player.prepareTV(on:.loopback)
         PreviewTests.wait { model.player.tvReady || model.player.tvIssue != nil }
         precondition(model.player.tvReady)
@@ -328,6 +408,7 @@ import SwiftUI
         desk.zoomed = true
         desk.page = .chapters
         try render(model,"watch-chapters",980,725,enhanced:true)
+        try scanCovers(model,selected)
         model.makeMovie([request],options:ReviewOptions(destination:root))
         PreviewTests.wait { !model.busy }
         guard let derivative = model.latest, derivative != viewing else {

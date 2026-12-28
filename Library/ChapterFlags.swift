@@ -111,17 +111,22 @@ struct ChapterFlags: View {
             }
         }
         .frame(width:scale.width,height:24,alignment:.topLeading)
-        .focusedValue(\.chapterTools,true)
     }
 
     private func button(_ flag: ChapterFlag) -> some View {
-        Button { choose(flag) } label: {
+        Button {
+            choose(flag)
+            // An accessibility press can leave keyboard focus in the sidebar.
+            // Keep Space on playback after jumping to a confirmed start.
+            if flag.confirmed { focused = flag.id }
+        } label: {
             Image(systemName:flag.icon).font(.system(size:13,weight:.semibold))
                 .foregroundStyle(Enamel.mint)
                 .frame(width:24,height:24).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusable(true).focused($focused,equals:flag.id).tapeFocus(focused == flag.id,radius:5)
+        .focusedValue(\.chapterTools,!flag.confirmed)
         .onKeyPress(.return) { choose(flag); return .handled }
         .accessibilityLabel(flag.spoken)
         .accessibilityHint(flag.action)
@@ -130,8 +135,11 @@ struct ChapterFlags: View {
     private func menu(_ group: FlagGroup) -> some View {
         TapeMenu(name:Spoken.count(group.items.count,"chapter flag"),value:"Choose a start",radius:5) {
             ForEach(group.items) { flag in
-                Button { choose(flag) } label: { Label(flag.label,systemImage:flag.icon) }
-                    .accessibilityLabel(flag.spoken).accessibilityHint(flag.action)
+                Button {
+                    if flag.confirmed { focused = nil }
+                    choose(flag)
+                } label: { Label(flag.label,systemImage:flag.icon) }
+                .accessibilityLabel(flag.spoken).accessibilityHint(flag.action)
             }
         } label: {
             HStack(spacing:2) {
@@ -145,5 +153,6 @@ struct ChapterFlags: View {
             .contentShape(Rectangle())
         }
         .focused($focused,equals:group.id)
+        .focusedValue(\.chapterTools,true)
     }
 }

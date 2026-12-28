@@ -19,7 +19,7 @@ During capture, leave **Alert only** selected for an unfamiliar tape. More scene
 
 Click the timeline to seek. **Z** changes the scale. **⌥⌘←** and **⌥⌘→** visit the previous and next item in the selected tool. Use **←** and **→** to step one frame. The back and forward five-second buttons move the playhead independently of the selected item.
 
-Stars mark moments. Hover over a flag or use the keyboard to focus it. You can read its time and action without moving the playhead. Click a solid flag or press **Return** to jump to that chapter. A hollow flag opens a possible start for review. A number on a group of flags opens a list of the starts. Choose **Sampled pictures** for the timeline key.
+Stars mark moments. Hover over a flag or use the keyboard to focus it. You can read its time and action without moving the playhead. Click a solid flag or press **Return** to jump to that chapter. If a flag shows a number, choose a start from its menu. Press **Space** to play from the selected chapter. A hollow flag opens a possible start for review. Choose **Sampled pictures** for the timeline key.
 
 ## Review a cut
 
@@ -38,13 +38,17 @@ If footage repeats, mark the repeated section with **New Cut…**. Compare **Ori
 
 ## Find chapters
 
-Open **Chapters** (⌥⌘3). Choose **Find Scenes** or **Scan Again** to check the original footage on your Mac. During recording, Tape Shelf samples about once a second and skips checks when busy. A full scan examines both fields around a break and compares the surrounding scenes. Cancelling keeps your saved chapters.
+Open **Chapters** (⌥⌘3) to review the starts Tape Shelf found while recording. The scan follows behind the live picture. It checks each verified part on your Mac, compares the scenes on both sides of a break and looks for the first complete frame of the new scene.
+
+If the recording finished with **Partial scene scan**, or you want to check the whole tape again, choose **Find Scenes** or **Scan Again**. You can play chapters and preview transitions during the scan. Cancelling keeps your saved chapters.
 
 **Chapter 1** starts at the beginning of the recording, or at the first available source time after recovery. If the tape opens on black or blue, the cover can show a later picture. If the list is empty, choose **Start chapters** to name the opening.
 
 ### Check a transition
 
-**Preview** plays up to 2.4 seconds on each side of the start, then returns to the time on the card. To go straight to the saved start, click its solid flag.
+**Preview transition** plays up to 2.4 seconds on either side of the chapter start, then returns to the time on the card. **Preview opening** plays the first few seconds of Chapter 1.
+
+Choose **Play chapter** on the cover to watch from the start and keep playing into the next chapter. On smaller cards, click the play icon. You can also click a solid flag and press **Space**.
 
 | What you see | What to do |
 | --- | --- |

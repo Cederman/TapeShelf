@@ -25,12 +25,7 @@ enum FullReviewTests {
         return bytes
     }
 
-    static func run() throws {
-        let start = Date()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ReviewTape-"+UUID().uuidString)
-        try LocalStore.directory(root)
-        defer { try? FileManager.default.removeItem(at:root) }
-        let tools = try MediaTools.locate()
+    private static func record(_ root: URL, scan: LiveChapterScan) throws -> (URL,CaptureProgress) {
         let fields = (0..<5).map(field)
         let pcm = Data(repeating:0,count:384*4)
         let notices = Reports()
@@ -39,7 +34,8 @@ enum FullReviewTests {
         var options = WriteOptions()
         options.memoryLimit = 160*1024*1024
         options.segmentMS = 50_000
-        let writer = CaptureWriter(destination:root,profile:CaptureProfile(),options:options,update:{ notices.add($0) })
+        let writer = CaptureWriter(destination:root,profile:CaptureProfile(),options:options,sceneScan:scan,
+                                   update:{ notices.add($0) })
         writer.begin()
         var progress = notices.wait(.writing)
         guard let folder = progress.folder else { throw ArchiveError(progress.warning ?? "Missing recording folder") }
@@ -77,10 +73,85 @@ enum FullReviewTests {
         let done = notices.wait()
         // The simulated blue interval is deliberately flagged for review.
         guard done.phase == .review else { throw ArchiveError(done.warning ?? done.phase.rawValue) }
+        precondition(done.video == 2_300 && done.audio == 4_416_000 && done.pendingMS == 0)
+        return (folder,done)
+    }
+
+    private static func pressure(_ part: SegmentInfo, folder: URL, tools: MediaTools) {
+        let priority = RecordingPriority()
+        let worker = DispatchQueue(label:"test.busy.chapters")
+        func offer(_ scan: LiveChapterScan, _ part: SegmentInfo) {
+            scan.offer(part,afterPause:false,folder:folder,tools:tools,priority:priority)
+        }
+
+        let held = LiveChapterScan(worker:worker)
+        priority.protect()
+        offer(held,part)
+        precondition(held.progress(priority).phase == .deferred)
+        held.endInput()
+        worker.sync {}
+        precondition(held.progress(priority).throughMS == part.endMS)
+
+        let unverified = LiveChapterScan(worker:worker)
+        var pending = part
+        pending.verified = false
+        offer(unverified,pending)
+        precondition(unverified.progress(priority).phase == .limited)
+        let failed = LiveChapterScan(worker:worker)
+        pending = part
+        pending.masterSHA256 = String(repeating:"0",count:64)
+        failed.endInput()
+        offer(failed,pending)
+        worker.sync {}
+        precondition(failed.progress(priority).phase == .limited && failed.progress(priority).throughMS == 0)
+
+        let busy = LiveChapterScan(worker:worker)
+        worker.suspend()
+        for _ in 0..<4 { offer(busy,part) }
+        precondition(busy.progress(priority).phase != .limited)
+        offer(busy,part)
+        worker.resume()
+        worker.sync {}
+        precondition(busy.progress(priority).phase == .limited && busy.progress(priority).throughMS == 0)
+        print("PASS the scene scan yields to capture, rejects unverified and changed parts, and stops when its queue fills.")
+    }
+
+    private static func stalled(_ root: URL, original: ArchiveSession, expected: [Int]) throws {
+        // Withhold the worker until after the writer hands back the project.
+        // A late result must never rewrite a recording that can now be edited.
+        let worker = DispatchQueue(label:"test.held.chapters")
+        worker.suspend()
+        let (folder,done) = try {
+            defer { worker.resume() }
+            return try record(root,scan:LiveChapterScan(worker:worker))
+        }()
+        guard let session = done.completedSession, done.sceneScan?.phase == .limited,
+              done.sceneScan?.throughMS == 0, session.finished, session.failure == nil else {
+            throw ArchiveError("A stalled scene scan prevented the quick chapter check.")
+        }
+        let file = folder.deletingLastPathComponent().appendingPathComponent(RecordingFolder.projectName)
+        let project = try RecordingProject.load(file)
+        precondition(project.edits.chapters.map(\.atMS) == expected)
+        worker.sync {}
+        let after = try RecordingProject.load(file)
+        precondition(after == project)
+        precondition(session.segments.map(\.pictureSHA256) == original.segments.map(\.pictureSHA256))
+        precondition(session.segments.map(\.soundSHA256) == original.segments.map(\.soundSHA256))
+        print("PASS stalled scene scan. Finish saved the quick chapters and identical picture and sound. Late work left the project unchanged.")
+    }
+
+    static func run() throws {
+        let start = Date()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ReviewTape-"+UUID().uuidString)
+        try LocalStore.directory(root)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let tools = try MediaTools.locate()
+        let (folder,done) = try record(root,scan:LiveChapterScan())
         let session = try ArchiveSession.read(folder)
         precondition(session.finished && session.lengthMS == 92_000)
         precondition(session.failure == nil && session.events.allSatisfy { $0.code == "idleVideo" || $0.code == "unstableSync" })
         precondition(session.segments.allSatisfy { $0.verified && $0.damaged == 0 && $0.events.isEmpty })
+        pressure(session.segments[0],folder:folder,tools:tools)
         let hashes = session.segments.map(\.masterSHA256)
         let report = try TapeActivity.read(folder:folder,session:session)
         let file = folder.deletingLastPathComponent().appendingPathComponent(RecordingFolder.projectName)
@@ -107,20 +178,24 @@ enum FullReviewTests {
         precondition(scanned.chapterList(origin:0).map(\.atMS) == [0,42_000,64_000])
         precondition(scanned.cuts.isEmpty && scanned.suggestions(report.runs,duration:session.lengthMS).map(\.cut) ==
                      project.edits.suggestions(report.runs,duration:session.lengthMS).map(\.cut))
-        print("Full scan took \(Int(-scanStart.timeIntervalSinceNow*1000)) ms. Capture \(automatic.map(\.atMS)) ms, refined \(starts) ms.")
-        guard automatic.map(\.atMS) == changes.map(\.atMS), automatic.allSatisfy(\.isAutomatic) else {
-            throw ArchiveError("Capture found \(automatic.map(\.atMS)) ms. Find Scenes found \(changes.map(\.atMS)) ms.")
+        print("Full scan took \(Int(-scanStart.timeIntervalSinceNow*1000)) ms. Capture \(automatic.map(\.atMS)) ms, Find Scenes \(starts) ms.")
+        guard automatic.map(\.atMS) == starts, automatic.allSatisfy(\.isAutomatic),
+              done.sceneScan?.phase == .complete, done.sceneScan?.chapters == 3,
+              done.sceneScan?.throughMS == 92_000, let prints = done.sceneScan?.featurePrints, prints > 0 else {
+            throw ArchiveError("Capture found \(automatic.map(\.atMS)) ms. Find Scenes found \(starts) ms. Scan \(String(describing:done.sceneScan)).")
         }
+        precondition(scanned == project.edits)
+        print("PASS \(prints) Vision feature prints. Automatic chapters match Find Scenes, including the first whole frame at 64 s.")
         precondition(project.edits.suggestions(report.runs,duration:session.lengthMS).count == 1)
         let store = CatalogStore(directory:root.appendingPathComponent("Test library",isDirectory:true))
         var catalog = CatalogStore.refresh(FamilyCatalog(),specific:[folder.deletingLastPathComponent()]).catalog
         guard let take = catalog.tapes.first?.takes.first, take.id == session.id,
-              take.edits == project.edits, var named = automatic.first(where:{ $0.atMS == scene.atMS }) else {
+              take.edits == project.edits, var named = automatic.first(where:{ $0.atMS == 64_000 }) else {
             throw ArchiveError("Archive didn’t pick up the detected chapters.")
         }
         var plan = take.edits
         named.title = "Kväll hemma"
-        named.atMS = 64_000
+        named.atMS = 64_040
         try plan.approve(named)
         plan.removeAutomaticChapters()
         plan.removals = plan.suggestions(report.runs,duration:session.lengthMS)
@@ -131,11 +206,15 @@ enum FullReviewTests {
         let reopened = try store.load()
         var saved = reopened.tapes[0].takes[0].edits
         precondition(saved == plan && saved.chapters.count == 1 && !saved.chapters[0].isAutomatic)
-        saved.addScenes(changes)
+        saved.addScenes(detailed.chapters,replacing:true)
         precondition(saved == plan && saved.dismissed == [42_000])
         saved.restoreScenes(origin:project.originMS)
         precondition(saved.chapters.count == 2 && saved.chapters[0].isAutomatic && saved.chapters[1] == plan.chapters[0])
         print("PASS Archive reopened the renamed and moved chapter. A rescan respected removal. Restore brought back the other chapter.")
+        named = plan.chapters[0]
+        named.atMS = 64_000
+        try plan.approve(named)
+        precondition(plan.chapters[0].title == "Kväll hemma")
         let request = MovieSelection(folder,session:session,cuts:plan.cuts,chapters:plan.chapters)
         let copy = try ReviewJob().export(selections:[request],options:ReviewOptions(destination:root))
         try ChapterExportTests.inspect(copy,tools:tools,starts:[0,45_000],names:["Chapter 1","Kväll hemma"],length:73_000)
@@ -144,7 +223,8 @@ enum FullReviewTests {
         precondition(log.sourceMS(at:45_000) == 64_000 && log.movieMS(at:30_000) == nil)
         let after = try ArchiveSession.read(folder)
         precondition(after.segments.map(\.masterSHA256) == hashes && after.moments.count == 2)
-        print("PASS 92 s synthetic PAL, \(sampled) pictures sampled, return 42 s, scene \(scene.atMS) ms, adjusted to 64 s.")
+        try stalled(root,original:session,expected:changes.map(\.atMS))
+        print("PASS 92 s synthetic PAL, \(sampled) pictures sampled, return 42 s, quick estimate \(scene.atMS) ms, live and full scans at 64 s.")
         print("PASS FFprobe audio and video both 73 s, 3,650 pictures, Chapter 1 at 0 and Kväll hemma at 45 s, original references unchanged in \(Int(-start.timeIntervalSinceNow)) s.")
     }
 }

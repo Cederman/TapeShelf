@@ -2,6 +2,14 @@
 import Foundation
 import CoreGraphics
 
+extension ArchiveSession {
+    func resumes(at part: SegmentInfo) -> Bool {
+        guard part.id > 1 else { return false }
+        return manualJoinsMS?.contains(part.startMS) == true ||
+            events.contains { $0.track == "Both" && $0.throughMS == part.startMS }
+    }
+}
+
 struct TapeThumbnail: Sendable {
     let atMS: Int
     let rgb: [UInt8]   // 160 × 120 RGB24 in display proportions
@@ -23,7 +31,6 @@ enum TapeScanner {
         let partID: Int
         let ms: Int
         let pts: Int
-        var distance: Int { abs(ms % 1_000 - 500) }
 
         init(_ packet: PacketInfo, in part: SegmentInfo) {
             partID = part.id
@@ -33,7 +40,7 @@ enum TapeScanner {
     }
 
     // Bound the worst case for out-of-order parts by actual picture count.
-    private static let maxSamples = (256 << 20) / (48 * 36 * 3)
+    static let maxSamples = (256 << 20) / (48 * 36 * 3)
 
     struct Result {
         let thumbnails: [TapeThumbnail]
@@ -52,10 +59,10 @@ enum TapeScanner {
         }
         if let interruption { throw interruption }
         try check()
-        let review = ChapterScan(media:session.media,readings:readings ?? [])
+        let review = ChapterScan(media:session.media)
         let film = try scan(folder:folder,session:session,check:check,review:review,receive:{ _ in },
                             progress:{ progress(0.95 * $0) })
-        let found = try review.results(check:check)
+        let found = try review.results(readings:readings ?? [],check:check)
         try check()
         progress(1)
         return Result(thumbnails:film,chapters:found)
@@ -76,10 +83,10 @@ enum TapeScanner {
             try check()
             for packet in rows where packet.video && packet.complete {
                 let sample = Sample(packet, in: part)
-                let second = sample.ms / 1_000
+                let second = TapeScenes.second(sample.ms)
                 // A second can straddle two parts. Keep the closest original
                 // picture to its midpoint, regardless of how it was segmented.
-                if let old = seconds[second], old.distance <= sample.distance { continue }
+                guard TapeScenes.nearerMidpoint(sample.ms,than:seconds[second]?.ms) else { continue }
                 seconds[second] = sample
                 guard seconds.count <= maxSamples else {
                     throw ArchiveError("This recording is too long to scan in one pass.")
@@ -113,8 +120,8 @@ enum TapeScanner {
                 }
                 if let review {
                     let selected = Set(samples.map(\.ms))
-                    try inspect(tools,folder:folder,part:part,check:check) { packet,tile in
-                        review.observe(tile,complete:packet.complete)
+                    try inspect(tools,folder:folder,part:part,review:review,
+                                afterPause:source.resumes(at:part),check:check) { tile in
                         if selected.contains(tile.atMS) { sample(tile) }
                     }
                 } else {
@@ -265,25 +272,60 @@ enum TapeScanner {
         return result
     }
 
+    enum ScanPhase { case recording, finishing, archive }
+
+    private static func chapterDecoder(_ tools: MediaTools, _ input: MasterInput, _ part: SegmentInfo,
+                                       phase: ScanPhase, skipping count: Int = 0) throws -> MasterDecoder {
+        let media = part.media
+        let skip = count == 0 ? "" : "trim=start_frame=\(count),"
+        let filter = skip + "setpts=N*\(media.frameRateDenominator)/(\(media.frameRate)*TB),scale=160:120:flags=area:interl=1,format=rgb24"
+        // Range coding needs a second low-priority thread to keep up
+        // with noisy input. After Stop, use FFmpeg's normal thread count
+        // for the last part while the user waits for the project.
+        let threads: String
+        switch phase {
+        case .recording: threads = tools.ffv1Coder == .range ? "2" : "1"
+        case .finishing: threads = "0"
+        case .archive: threads = "4"
+        }
+        let args = MediaTools.base + ["-filter_threads","1","-threads:v",threads,"-c:v","ffv1",
+            "-max_pixels",String(media.width*media.height),"-protocol_whitelist","fd","-f","matroska","-i","fd:",
+            "-map","0:v:0","-vf",filter,"-fps_mode:v","passthrough","-threads:v","1","-c:v","rawvideo",
+            "-pix_fmt","rgb24","-f","rawvideo","pipe:1"]
+        let source = count == 0 ? input.source : try input.secondTrack()
+        return try MasterDecoder(tools.ffmpeg,arguments:args,source:source,part:part,
+                                 background:phase != .finishing)
+    }
+
     // Scale even and odd lines separately. The second field can show an
     // entirely different scene. Only journal timestamps identify frames.
     // Reset the pipe clock so rounding never merges two adjacent packets.
-    private static func inspect(_ tools: MediaTools, folder: URL, part: SegmentInfo, check: () throws -> Void,
-                                receive: (PacketInfo,TapeThumbnail) -> Void) throws {
+    static func inspect(_ tools: MediaTools, folder: URL, part: SegmentInfo, review: ChapterScan,
+                        afterPause: Bool, phase: () -> ScanPhase = { .archive }, check: () throws -> Void,
+                        receive: (TapeThumbnail) -> Void = { _ in }) throws {
+        try check()
+        guard part.verified else { throw ArchiveError("Wait for this part to finish verification.") }
+        if afterPause { review.breakContinuity(at:part.startMS) }
         let paths = SegmentPaths(folder,part)
         let input = try MasterInput(paths.master,part:part,check:check)
         if part.videoFrames > 0 {
             let rows = try PacketInfo.checkedRows(paths.journal,part:part)
-            let media = part.media
-            let filter = "setpts=N*\(media.frameRateDenominator)/(\(media.frameRate)*TB),scale=160:120:flags=area:interl=1,format=rgb24"
-            let args = MediaTools.base + ["-filter_threads","1","-threads:v","4","-c:v","ffv1",
-                "-max_pixels",String(media.width*media.height),"-protocol_whitelist","fd","-f","matroska","-i","fd:",
-                "-map","0:v:0","-vf",filter,"-fps_mode:v","passthrough","-threads:v","1","-c:v","rawvideo",
-                "-pix_fmt","rgb24","-f","rawvideo","pipe:1"]
-            let decoder = try MasterDecoder(tools.ffmpeg,arguments:args,source:input.source,part:part,background:true)
-            for packet in rows where packet.video {
+            var mode = phase()
+            var decoder = try chapterDecoder(tools,input,part,phase:mode)
+            for (index,packet) in rows.lazy.filter(\.video).enumerated() {
+                // FFmpeg fixes its thread count at launch. If Stop arrives
+                // mid-part, switch to a faster reader on the same checked
+                // master. Skip exactly the pictures already seen by Vision.
+                // In the last quarter, finishing in place is faster.
+                if mode == .recording && index > 0 && index*4 < part.videoFrames*3 && phase() == .finishing {
+                    try check()
+                    mode = .finishing
+                    decoder = try chapterDecoder(tools,input,part,phase:mode,skipping:index)
+                }
                 let pixels = try decoder.read(160*120*3,check:check)
-                receive(packet,TapeThumbnail(atMS:packet.sessionMS,rgb:Array(pixels)))
+                let tile = TapeThumbnail(atMS:packet.sessionMS,rgb:Array(pixels))
+                review.observe(tile,complete:packet.complete)
+                receive(tile)
             }
             try decoder.finish(check:check)
         }

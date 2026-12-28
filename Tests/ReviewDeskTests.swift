@@ -535,6 +535,8 @@ import AppKit
         precondition(found.map(\.title) == ["Chapter 2","Chapter 3"])
         let rows = desk.chapters(model.take!.edits)
         precondition(rows.map(\.atMS) == [0,42_000,64_000] && rows[0].derived && rows[0].title == "Chapter 1")
+        precondition(rows.map { desk.chapterPreviewTitle(at:$0.atMS) } ==
+                     ["Preview opening","Preview transition","Preview transition"])
         var head = prior
         var cuts = TapeEdits()
         cuts.include(.init(cut:ReviewedCut(startMS:0,endMS:4_000,reason:"Head")))

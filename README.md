@@ -39,7 +39,9 @@ If the warning is about an unverified developer and you trust the download, try 
 
 ## Find a scene again
 
-Open **Archive** (⌘2), choose a recording and open **Chapters**. Choose **Find Scenes** or **Scan Again**. Tape Shelf uses Apple’s Vision framework on your Mac to compare scenes across breaks. The first chapter covers the opening. A solid flag jumps to a chapter. A hollow flag opens a possible start for review. **Preview** plays both sides of the transition.
+While you record, Tape Shelf uses Apple’s Vision framework on your Mac to look for scene changes in each verified part. Open **Archive** (⌘2), choose a recording and open **Chapters**. The first chapter covers the opening. Use **Find Scenes** or **Scan Again** to check the whole tape again.
+
+Choose **Preview transition** to watch both sides of a change. The player returns to the chapter start. To keep watching from there, choose **Play chapter** on the cover or click a solid flag and press **Space**. A hollow flag opens a possible start for review.
 
 Chapters leave the footage intact. Choose **Export MKV** for the full recording. For a shorter **MP4**, choose cuts separately in **Smart Trim**. Chapter times follow the edits.
 

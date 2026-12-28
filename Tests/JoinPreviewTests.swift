@@ -167,6 +167,9 @@ extension PreviewTests {
         precondition(AuditionPlan(length:length,at:440,resume:length)?.ranges == [0..<440])
         precondition(AuditionPlan(length:length,at:length)?.ranges == [5600..<length])
         precondition(AuditionPlan(length:13,at:1)?.ranges == [0..<13])
+        precondition(AuditionPlan(length:length,at:4000,origin:4000)?.ranges == [4000..<6400])
+        precondition(AuditionPlan(length:length,at:4120,origin:4000)?.ranges == [4000..<6520])
+        precondition(AuditionPlan(length:length,at:3999,origin:4000) == nil)
         precondition(AuditionPlan(length:length,at:0,resume:length) == nil)
         precondition(AuditionPlan(length:length,at:-1) == nil)
         precondition(AuditionPlan(length:length,at:5,resume:4) == nil)
@@ -231,6 +234,23 @@ extension PreviewTests {
         subject.toggle()
         wait { !subject.pendingSeek }
         precondition(subject.point == anchor && subject.master?.current?.stamp == anchor)
+        // A chapter at a part boundary must show both parts and return
+        // to the first field of the second, even if the UI falls behind.
+        let boundary = 4000
+        subject.previewChapter(atMS:boundary)
+        precondition(subject.point == boundary-2400)
+        wait { subject.point >= boundary-1600 || !subject.auditioning }
+        precondition(subject.auditioning && subject.master?.playingSample?.location?.part == 1)
+        // Hold the main queue longer than the decoder's 25-field window.
+        Thread.sleep(forTimeInterval:0.65)
+        wait { subject.point >= boundary+400 || !subject.auditioning }
+        precondition(subject.auditioning && subject.master?.playingSample?.location?.part == 2)
+        wait { !subject.auditioning && !subject.pendingSeek }
+        precondition(subject.point == boundary && subject.master?.current?.stamp == boundary)
+        precondition(subject.auditionIssue == nil && !subject.running && !screen.reviewAudio)
+        print("PASS chapter transition crosses original parts after a delayed render and returns to the chapter start.")
+        subject.seek(anchor)
+        wait { !subject.pendingSeek }
         try archiveAirPlay(subject,anchor,cut)
         subject.seek(length-101)
         subject.play()

@@ -45,7 +45,7 @@ struct ChapterFrames {
         for i in stride(from:0,to:tile.rgb.count,by:15) {
             let r = Int(tile.rgb[i]), g = Int(tile.rgb[i+1]), b = Int(tile.rgb[i+2])
             if 3*r+6*g+b > 235 { lit += 1 }
-            if r < 50 && g < 55 && b > 130 { blue += 1 }
+            if TapeScenes.bluePixel(r,g,b) { blue += 1 }
         }
         return lit > 380 && blue < 480
     }

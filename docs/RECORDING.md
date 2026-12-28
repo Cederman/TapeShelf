@@ -69,6 +69,8 @@ Use the **camera** (⇧⌘S) for a [still picture](ARCHIVE.md#save-a-picture). D
 
 As soon as a picture arrives, you can [start AirPlay](ARCHIVE.md#watch-on-an-airplay-tv). The Viewfinder timeline appears when the recorder has saved its first pictures.
 
+**Finding scenes** appears beside the count of verified parts. Hover over the flag to see how far the scan has reached. Tape Shelf uses Apple’s Vision framework on your Mac to compare scenes after each part passes its checks. **Scene scan on hold** means the recorder needs the extra time. The scan resumes automatically.
+
 - Drag back to watch any part of the current recording. The **Replay** badge shows how far you are behind. The red **Recording** clock keeps counting the incoming tape.
 - Press **Space** or use the button beside the timeline to pause or play what you’re watching. Dragging from Live or Play resumes playback when you let go. In Replay, press **←** or **→** to pause and step one frame. Press **←** from Live to start Replay one frame back.
 - **Mark Moment** and **Save Still** use the recorded picture on the Mac. **Go Live** brings the Mac and TV back to the incoming signal. The TV can lag by a few seconds.
@@ -154,6 +156,8 @@ You can unplug the capture adapter once the recording finishes. Leave the record
 Keep the parts, indexes and report together. For a **Recovered copy**, check the ending and any gaps. Keep the original folder. For a separate movie, see [Export a movie](ARCHIVE.md#export-a-movie).
 
 Every attempt gets a separate folder. Inside `Capture/`, Tape Shelf normally closes a part about every 15 seconds. It can check each part while the next one records. After an interruption, recovery can use the completed parts and check what survived in the last one. Keep the numbered FFV1/PCM files with their indexes.
+
+When recording finishes, check the chapter count beside the saved date. If you see **Partial scene scan**, open **Archive → Chapters** and choose **Find Scenes** or **Scan Again** to check the whole recording.
 
 Once checks finish, the folder also contains `Recording.tapeshelf`. Double-click it to review the recording. **Chapters** shows any [scene breaks](SMART-TRIM.md#find-chapters) found during capture. Check the names and positions before exporting. For a single lossless movie with the original interlaced picture and sound, choose **Archive → Chapters → Export MKV**. The movie sits beside the project. [Back up the whole folder](ARCHIVE.md#move-or-back-up).
 

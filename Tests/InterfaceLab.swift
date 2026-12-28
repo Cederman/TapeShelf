@@ -161,7 +161,8 @@ import SwiftUI
         switch screen.capture?.phase {
         case nil:
             screen.originalProfile = screen.profile
-            screen.capture = CaptureProgress(phase:.writing,receivedMS:62100,verifiedMS:60000,video:1552,audio:2_980_800,checked:4,moments:1,pendingMS:2100)
+            screen.capture = CaptureProgress(phase:.writing,receivedMS:62100,verifiedMS:60000,video:1552,audio:2_980_800,checked:4,moments:1,pendingMS:2100,
+                                            sceneScan:.init(throughMS:45_000))
         case .writing: screen.capture?.phase = .interrupted
         case .interrupted: screen.capture?.phase = .verified
         default: screen.capture = nil

@@ -185,7 +185,7 @@ import AVFoundation
         var latencies = [Double](), draw = [Double](), markDelays = [Double]()
         var lastPicture: UInt64 = 0, nextDraw: UInt64 = 0
         var nextMark = start+2_000_000_000
-        var highQueue = 0
+        var highQueue = 0, livePrints = 0
         var pictures = 0
         var playback = 0.0
         var disconnected = false
@@ -205,6 +205,7 @@ import AVFoundation
             }
             guard p?.done == false else { throw ArchiveError(p?.warning ?? "Early finish") }
             highQueue = max(highQueue,p?.backlogBytes ?? 0)
+            livePrints = max(livePrints,p?.sceneScan?.featurePrints ?? 0)
             if let time = screen.pictureHostNS, time != lastPicture, time <= now {
                 lastPicture = time
                 latencies.append(Double(now-time)/1e6)
@@ -298,6 +299,8 @@ import AVFoundation
         print(String(format:"TEST %.1f ms to admission, %.2f s finish, %d rendered, %d incoming, %d bytes largest observed queue.",
                      admission,after,screen.rendered,last.video,highQueue))
         precondition(last.video == duration*25 && last.audio == duration*48000)
+        guard livePrints > 0 else { throw ArchiveError("Vision did not run during capture under UI load.") }
+        print("PASS \(livePrints) Vision feature prints before Finish. Saved all \(last.video) pictures and \(last.audio) PCM frames.")
         precondition(last.pendingMS == 0 && last.verifiedMS == duration*1000 && last.checked == 3)
         precondition(markDelays.count == 8 && saved.moments.count == markDelays.count)
         precondition(saved.moments.allSatisfy { $0.frame != nil && $0.part != nil && $0.uncertain != true })

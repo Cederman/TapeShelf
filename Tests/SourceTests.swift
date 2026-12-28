@@ -182,6 +182,29 @@ private final class SourceProgress: @unchecked Sendable {
         print("PASS 3 h 10.8 s, \(v) frames, \(audioIndex(a)) stereo samples, \(parts) part boundaries and no drift.")
     }
 
+    // Switch the decoder on a known picture. A repeated or skipped frame
+    // would move the chapter even if the final packet count looked right.
+    static func finishMidScan(_ folder: URL, part: SegmentInfo) throws {
+        let tools = try MediaTools.locate()
+        var switched = false
+        func pictures(live: Bool) throws -> [TapeThumbnail] {
+            var output = [TapeThumbnail]()
+            try TapeScanner.inspect(tools,folder:folder,part:part,review:ChapterScan(media:part.media),
+                afterPause:false,phase:{
+                    if !live { return .archive }
+                    if output.count < part.videoFrames/3 { return .recording }
+                    switched = true
+                    return .finishing
+                },check:{}) { output.append($0) }
+            return output
+        }
+        let reference = try pictures(live:false), result = try pictures(live:true)
+        try check(switched && reference.count == part.videoFrames && result.elementsEqual(reference,by:{
+            $0.atMS == $1.atMS && $0.rgb == $1.rgb
+        }),"Finishing the scan changed a picture or its time.")
+        print("PASS Stop during a scan preserves every picture and timestamp across a source gap.")
+    }
+
     static func fixture(_ root: URL, long: Bool) throws {
         let frames = long ? 216_000 : 90
         let reports = SourceProgress()
@@ -227,6 +250,11 @@ private final class SourceProgress: @unchecked Sendable {
         try check(session.clockEvidence == nil && session.captureLog == nil && session.originNS == nil &&
                   end.video == frames && end.audio == audioIndex(frames) && session.segments.count == (long ? 480 : 4),
                   "Wrong part, clock or A/V totals.")
+        if !long {
+            try check(end.sceneScan?.phase == .complete && end.sceneScan?.throughMS == session.segments.last?.endMS,
+                      "The scene scan missed checked source-timed parts without a signal log.")
+            try finishMidScan(folder,part:session.segments[1])
+        }
         let gaps = session.segments.flatMap(\.events)
         try check(gaps.count == (long ? 0 : 2) && gaps.allSatisfy { $0.throughMS == $0.atMS+250 },
                   "Gap moved or was corrected.")
@@ -483,6 +511,8 @@ private final class SourceProgress: @unchecked Sendable {
         }
         try check(session.manualJoinsMS == [534] && done.video == 36 && done.audio == audioIndex(16)+audioIndex(20),
                   "The manual join lost a packet.")
+        try check(session.segments.map { session.resumes(at:$0) } == [false,true,true],
+                  "A pause or reconnection failed to break scene comparisons.")
         var starts = [Int64]()
         for part in session.segments {
             let rows = try PacketInfo.checkedRows(SegmentPaths(folder,part).journal,part:part)

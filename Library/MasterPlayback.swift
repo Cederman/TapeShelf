@@ -255,9 +255,15 @@ private final class MasterFeed: @unchecked Sendable {
             bufferingAt = elapsed
             clock.setRate(0,time:Self.time(elapsed))
         }
-        while scheduled > 0, pending[0].endMS <= elapsed {
-            current = pending.removeFirst()
-            scheduled -= 1
+        // A busy main thread can miss a field before it reaches the renderer.
+        // Release those slots too, or the full queue can block the decoder
+        // while the paused clock waits for more fields.
+        while let first = pending.first, first.endMS <= elapsed {
+            if scheduled > 0 {
+                current = first
+                scheduled -= 1
+            }
+            pending.removeFirst()
             request?.consumed()
         }
         if elapsed >= duration {

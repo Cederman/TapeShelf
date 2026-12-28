@@ -6,9 +6,9 @@ Record PAL tapes on an Apple silicon Mac, replay a scene while recording continu
 
 ## Find your way through a tape
 
-Chapter 1 covers the opening. Use **Find Scenes** or **Scan Again** to look for changes in the recording. Tape Shelf uses Apple’s Vision framework on your Mac to compare scenes, even across a brief blue screen or a dropout.
+Tape Shelf now looks for chapters while you record. Apple’s Vision framework compares scenes on your Mac as each part passes verification. Hover over **Finding scenes** for progress. If the scan falls too far behind, use **Find Scenes** or **Scan Again** in Archive. Chapter 1 covers the opening.
 
-Hover over a flag to see its time and what it does. Solid flags jump to chapters. Hollow flags mark possible starts for you to check. **Preview** plays both sides of the transition. Pause to compare the frame at the white playhead with the player.
+Hover over a flag to see its time and what it does. Hollow flags mark possible starts for you to check. **Preview transition** plays both sides of a change and returns to the chapter start. Choose **Play chapter** on the cover or click a solid flag and press **Space** to watch from there. Pause to compare the frame at the white playhead with the player.
 
 Chapter markers leave the footage intact. **Export MKV** keeps the full lossless recording with embedded chapters. For a smaller MP4, choose any cuts separately in **Smart Trim**. Chapter times follow the edits.
 

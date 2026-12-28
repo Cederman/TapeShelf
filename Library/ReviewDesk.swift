@@ -206,6 +206,13 @@ struct SavedReviewEdit: Identifiable, Equatable {
     func savedEdit(for clip: TakeLink) -> SavedReviewEdit? {
         historyID == clip.id && historyKey == clip.key ? savedEdit : nil
     }
+
+    func canEdit(in model: ShelfModel) -> Bool { fixture || model.canReviewOriginal }
+
+    func canPlayChapter(_ clip: TakeLink, in model: ShelfModel) -> Bool {
+        canEdit(in:model) && model.player.available && model.player.link == clip.id && !model.transferring
+    }
+
     func canUndo(_ clip: TakeLink) -> Bool {
         historyID == clip.id && historyKey == clip.key && !changes.isEmpty
     }
@@ -236,14 +243,30 @@ struct SavedReviewEdit: Identifiable, Equatable {
         }
     }
 
-    func select(_ row: ChapterChoice, in model: ShelfModel, editTitle: Bool = true) {
+    func chapterPreviewTitle(at ms: Int) -> String {
+        ms == originMS ? "Preview opening" : "Preview transition"
+    }
+
+    enum ChapterAction { case editTitle, seek, play, preview }
+
+    func select(_ row: ChapterChoice, in model: ShelfModel, action: ChapterAction = .editTitle) {
         guard saveName(model) else { return }
-        model.player.pause()
+        if action != .editTitle {
+            if let field = titleField, field.currentEditor() != nil { field.window?.makeFirstResponder(nil) }
+            chapterID = row.id
+            focus = nil
+        }
         checkingStart = nil
-        model.player.seek(row.atMS)
         centerMS = row.atMS
-        if editTitle { focusChapter(row.id) }
-        else { chapterID = row.id; focus = nil; flagRequest = UUID() }
+        if action == .preview {
+            model.player.toggleChapterPreview(atMS:row.atMS)
+            return
+        }
+        model.player.pause()
+        model.player.seek(row.atMS)
+        if action == .editTitle { focusChapter(row.id) }
+        else { flagRequest = UUID() }
+        if action == .play { model.player.play() }
     }
 
     func check(_ item: TapeEdits.Possible, in model: ShelfModel) {
@@ -437,7 +460,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
             } catch { issue = error.localizedDescription; return false }
         }
         #endif
-        guard !model.fileBusy, model.ready?.state.canReview == true, let session = model.ready?.session,
+        guard model.canReviewOriginal, let session = model.ready?.session,
               clip.matches(session), clip.key != nil else {
             issue = "Finish any file work and locate the original recording first."
             return false

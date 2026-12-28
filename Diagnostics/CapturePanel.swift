@@ -906,6 +906,7 @@ struct CapturePanel: View {
                 }.buttonStyle(.plain).help(recording(folder).path)
                  .accessibilityLabel("Reveal recording folder")
                  .accessibilityValue(recording(folder).path)
+                 .layoutPriority(-1)
                 if p.logEntries > 0 {
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent(CaptureLogInfo.filename)])
@@ -916,6 +917,10 @@ struct CapturePanel: View {
                 }
             }
             Spacer()
+            if p.phase == .writing, let scan = p.sceneScan {
+                SceneScanLabel(scan:scan)
+                Text("·").accessibilityHidden(true)
+            }
             let parts = Spoken.count(p.checked,"part") + " verified"
             if p.storage != nil, p.checkedBytesPerMinute != nil {
                 // Storage opens the measured rate, checked size and free space.

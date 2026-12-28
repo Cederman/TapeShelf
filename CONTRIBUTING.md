@@ -81,6 +81,7 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | Sound timing | `make test-airplay-audio` | Compare generated audio at 44.1 and 48 kHz and check five live delays and the sound across Archive AirPlay joins. |
 | Replay during recording | `make test-replay` | Check scrubs, marks, stills, pause and resume, TV handoff, a stalled TV encoder, reconnecting AirPlay, final file counts and playback yielding to recording. |
 | AirPlay | `make test-airplay test-airplay-player test-combined` | Check loopback playback, delay changes, TV shutdown under load and recording counts. Measure TV latency separately. |
+| Scene detection while recording | `make test-live-chapters test-review-export` | Compare identical real-time input with Vision off and on. Check frame counts and decoded hashes, automatic starts against Find Scenes, and the fallback if the scan stalls. |
 | Chapters and timeline flags | `make test-recorder test-review-export test-interface` | Check the opening, detected and possible starts, playhead picture and saved edits. Rescan across a dropout and check that Smart Trim stays unchanged. Use `make test-mkv` for embedded chapters. |
 | Review or export | `make test-preview test-review-export test-long-review` | Play and scrub before export. Check cut boundaries, restored drafts and the original media inventory. |
 | Recording folders or Finder | `make test-projects test-recorder test-reconnect` | Check one Archive entry after a move, explicit relinking for copies, missing media, project saves and recovery. |

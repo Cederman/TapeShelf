@@ -11,7 +11,7 @@ struct GapReview: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var changing: TapeEdits.Omission?
     private var plan: TapeEdits { clip.edits }
-    private var enabled: Bool { desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) }
+    private var enabled: Bool { desk.canEdit(in:model) }
     private var proposed: [TapeEdits.Omission] { desk.currentSuggestions(for:clip) }
 
     private func choice(_ row: ReviewSlice) -> TapeEdits.Omission? {

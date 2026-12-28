@@ -75,7 +75,7 @@ struct TapeReview: View {
     private var fromFile: Bool { model.ready?.state.canReview == true }
     private var duration: Int { clip?.duration ?? 0 }
     private var effectiveTrim: ClipRange { draft.changing ? draft.trim : clip?.trim ?? ClipRange() }
-    private var canShow: Bool { fromFile && !model.fileBusy }
+    private var canShow: Bool { model.canReviewOriginal }
 
     private func changeTrim(_ start: Bool) {
         let span = clip?.duration ?? 0
@@ -153,8 +153,9 @@ struct TapeReview: View {
             .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Enamel.rim.opacity(0.64)))
             .overlay(alignment:.topTrailing) { StillReceipt(saver:model.screen.stills) }
             .overlay(alignment:.topLeading) {
-                if player.auditioning {
-                    Label("Preview",systemImage:"play.fill").font(style.label.weight(.semibold))
+                if let anchor = player.previewAnchor {
+                    let title = desk.page == .chapters ? desk.chapterPreviewTitle(at:anchor) : "Preview"
+                    Label(title,systemImage:"play.fill").font(style.label.weight(.semibold))
                         .foregroundStyle(.white).padding(.horizontal,10).padding(.vertical,5)
                         .background(.black.opacity(0.82),in:Capsule()).padding(10)
                         .transition(.opacity)
@@ -273,7 +274,7 @@ struct TapeReview: View {
                 guard !draft.changing, desk.saveName(model) else { return }
                 desk.page = .chapters
                 switch flag {
-                case .start(let row): desk.select(row,in:model,editTitle:false)
+                case .start(let row): desk.select(row,in:model,action:.seek)
                 case .possible(let item): desk.check(item,in:model)
                 }
             }
@@ -674,7 +675,7 @@ struct TapeReview: View {
         let row = desk.chapters(clip.edits).first { $0.atMS == time && !$0.derived }
         let item = clip.edits.pending.first { $0.atMS == time }
         guard row != nil || item != nil else { return nil }
-        return ChapterDecision(desk:desk,model:model,player:player,time:time,row:row,item:item)
+        return ChapterDecision(desk:desk,model:model,player:player,clip:clip,time:time,row:row,item:item)
     }
 
     private func workstation(_ clip: TakeLink,size: CGSize) -> some View {
