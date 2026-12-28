@@ -231,6 +231,23 @@ extension PreviewTests {
         subject.toggle()
         wait { !subject.pendingSeek }
         precondition(subject.point == anchor && subject.master?.current?.stamp == anchor)
+        // A chapter at a part boundary must show both parts and return
+        // to the first field of the second, even if the UI falls behind.
+        let boundary = 4000
+        subject.previewChapter(atMS:boundary)
+        precondition(subject.point == boundary-2400)
+        wait { subject.point >= boundary-1600 || !subject.auditioning }
+        precondition(subject.auditioning && subject.master?.playingSample?.location?.part == 1)
+        // Hold the main queue longer than the decoder's 25-field window.
+        Thread.sleep(forTimeInterval:0.65)
+        wait { subject.point >= boundary+400 || !subject.auditioning }
+        precondition(subject.auditioning && subject.master?.playingSample?.location?.part == 2)
+        wait { !subject.auditioning && !subject.pendingSeek }
+        precondition(subject.point == boundary && subject.master?.current?.stamp == boundary)
+        precondition(subject.auditionIssue == nil && !subject.running && !screen.reviewAudio)
+        print("PASS chapter transition crosses original parts after a delayed render and returns to the chapter start.")
+        subject.seek(anchor)
+        wait { !subject.pendingSeek }
         try archiveAirPlay(subject,anchor,cut)
         subject.seek(length-101)
         subject.play()
