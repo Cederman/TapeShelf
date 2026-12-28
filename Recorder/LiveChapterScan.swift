@@ -41,8 +41,7 @@ final class LiveChapterScan: @unchecked Sendable {
         }
     }
 
-    // Only switch to the normal Find Scenes decoder once the recorder has
-    // stopped accepting input. The final part can be very noisy.
+    // Only give the final decoder more CPU after input admission closes.
     func endInput() {
         draining.store(true,ordering:.relaxed)
     }
@@ -71,7 +70,8 @@ final class LiveChapterScan: @unchecked Sendable {
                 review = scan
                 try autoreleasepool {
                     try TapeScanner.inspect(tools,folder:folder,part:part,review:scan,afterPause:afterPause,
-                                            recording:!draining.load(ordering:.relaxed),check:{ try self.check(priority) })
+                        phase:{ self.draining.load(ordering:.relaxed) ? .finishing : .recording },
+                        check:{ try self.check(priority) })
                 }
                 guard scan.sampleCount <= TapeScanner.maxSamples else { cancel(); return }
                 latest.withLock {

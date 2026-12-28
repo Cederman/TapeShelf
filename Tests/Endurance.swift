@@ -121,7 +121,8 @@ enum Endurance {
         let timed = CommandLine.arguments.contains("--timed")
         guard (12...300).contains(duration) else { throw ArchiveError("Use 12 to 300 seconds") }
         let silence = Data(repeating:0,count:384*4)
-        _ = try record(duration,timed:timed,frames:[(0..<50).map(image)],pcm:[silence],coder:.rice)
+        let coder: FFV1Coder = CommandLine.arguments.contains("--extra") ? .range : .rice
+        _ = try record(duration,timed:timed,frames:[(0..<50).map(image)],pcm:[silence],coder:coder)
     }
 
     private static func record(_ duration: Int,timed: Bool,frames: [[Data]],pcm: [Data],coder: FFV1Coder,

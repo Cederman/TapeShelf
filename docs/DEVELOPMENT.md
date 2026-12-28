@@ -187,7 +187,7 @@ An app pause closes the gap on the saved timeline and marks the join. A paused o
 
 ### Chapter detection and review
 
-**Automatic chapters.** `CaptureWriter` offers each verified part to `LiveChapterScan` without waiting. One utility queue runs the same `TapeScanner.inspect` and `ChapterScan` as Find Scenes for PAL and source-timed 480i. Start with one decoder thread and yield under recording pressure. After input closes, new decoders can use four threads. Keep comparisons across file boundaries and reset them at pauses or reconnects. Score the changes with the finished signal log and write the project once.
+**Automatic chapters.** `CaptureWriter` offers each verified part to `LiveChapterScan` without waiting. One utility queue runs the same `TapeScanner.inspect` and `ChapterScan` as Find Scenes for PAL and source-timed 480i. Use one low-priority decoder thread during capture, or two with Extra lossless compression. Yield under recording pressure. After Stop, use FFmpeg’s normal priority and thread count. If a reader has more than a quarter of its part left, reopen the same checked master and skip the pictures already analyzed. Keep comparisons across file boundaries and reset them at pauses or reconnects. Score the changes with the finished signal log and write the project once.
 
 **Keeping up.** Limit outstanding work to four part descriptions. If the queue fills, a check fails or analysis still needs time three seconds after verification, discard its results. The Elgato PAL writer also samples pictures after writing them. This fallback skips busy periods and holds at most two queued pictures. Both paths use `TapeScenes.Sampler` to choose the intact picture nearest the middle of each second, preferring the first in a tie. Save up to 254 automatic starts so the opening fits in a reviewed MP4. Source-timed recordings skip the PAL fallback. A partial scan can be repeated in Archive.
 
@@ -203,7 +203,7 @@ Run `make test-recorder test-review-export` with [the test dependencies](../CONT
 | --- | --- |
 | [A blue field, a dropout and a damaged return](../Tests/TapeScenesTests.swift) | Detect only 20 s and 62 s. Keep the same scene together when it resumes at 42 s. A missing frame at 62.160 s leaves the 62 s start intact. The blue tail adds no chapter. |
 | [Rescan shifted by one PAL frame](../Tests/TapeEditTests.swift) | Keep the moved chapter’s ID, title and time. A dismissed suggestion stays dismissed. |
-| [Recording with Vision](../Tests/Endurance.swift) | Run `make test-live-chapters` on its own. Both one-minute runs must preserve all 1,500 pictures and 2,880,000 stereo PCM frames with identical decoded hashes. Check that Vision produced features before Stop. |
+| [Recording with Vision](../Tests/Endurance.swift) | Run `make test-live-chapters` on its own. Both one-minute runs must preserve all 1,500 pictures and 2,880,000 stereo PCM frames with identical decoded hashes. Check that Vision produced features before Stop. Run `make test-compression` to compare both FFV1 settings. For steady noise with Extra lossless compression, run `.build/endurance-tests 120 --extra` after that build. Repeat with `67 --extra` to stop partway through a scan. |
 | [Automatic chapters](../Tests/FullReviewTests.swift) | The saved starts match Find Scenes at 42 s and 64 s. A stalled worker leaves the fallback project intact even when the worker resumes. |
 | [Reviewed MP4](../Tests/FullReviewTests.swift) | Removing 22–41 s from 92 s leaves 73 s. The chapter at 64 s moves to 45 s. The original masters keep their hashes. |
 
