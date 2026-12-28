@@ -134,7 +134,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
     @Published var capture: CaptureProgress?
     @Published var stopRequest: StopRequest?
     @MainActor var quitAfterCapture = false
-    @MainActor var stopSheetVisible = false
+    @MainActor @Published var stopSheetVisible = false
     var quitWhenSaved: (@MainActor () -> Void)?
     @Published var storageReserveGB = StoragePreferences.savedGB {
         didSet { StoragePreferences.save(storageReserveGB) }
@@ -171,6 +171,15 @@ final class Screen: ObservableObject, @unchecked Sendable {
     var gate = PlaybackGate()
     var watch = EndWatch()
     @Published var automaticFinish = false
+    // Keep only an identifier in preferences. Archive supplies the title,
+    // location and verification status if the app opens again.
+    private static let summaryKey = "TapeShelfPendingRecording"
+    var pendingRecordingID: UUID? {
+        monitorDefaults?.string(forKey:Self.summaryKey).flatMap(UUID.init(uuidString:))
+    }
+    @Published var recordingSummary: RecordingSummary? {
+        didSet { monitorDefaults?.set(recordingSummary?.id.uuidString,forKey:Self.summaryKey) }
+    }
     @Published var captureTitle = ""
     @Published var archive: ArchiveSession?
     @Published var latestCopy: URL?
@@ -911,7 +920,9 @@ struct MonitorView: View {
             CameraViewfinder(screen:screen,camera:camera)
         } else {
             Group {
-                if screen.fullScreen {
+                if let result = screen.visibleSummary {
+                    RecordingFinishedView(screen:screen,result:result)
+                } else if screen.fullScreen {
                     TheaterView(screen:screen,heading:title,reconnect:reconnect)
                 } else {
                     console
@@ -1315,9 +1326,9 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showArchive() { openShelf(nil) }
 
-    private func navigate(_ page: StudioPage) {
+    private func navigate(_ page: StudioPage, resumeReview: Bool = true) {
         guard let window, window.attachedSheet == nil, !transitioning,
-              studio.select(page) else { return }
+              studio.select(page,resumeReview:resumeReview) else { return }
         window.deminiaturize(nil)
         window.makeKeyAndOrderFront(nil)
     }
@@ -1325,7 +1336,8 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func showTapeGuide() { navigate(.guide) }
 
     private func openShelf(_ folder: URL?) {
-        navigate(.archive)
+        // An explicit recording takes precedence over the last review.
+        navigate(.archive,resumeReview:folder == nil)
         guard studio.page == .archive, let folder else { return }
         library.receive(folder,open:true)
     }

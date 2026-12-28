@@ -55,7 +55,7 @@ import Combine
     @Published private(set) var previousIndex: UUID?
     let player = FamilyPlayer()
     private var listeners = Set<AnyCancellable>()
-    private var pending = [(URL,URL?,Bool)]()
+    private var pending = [(folder:URL,copy:URL?,open:Bool,expectedID:UUID?)]()
     private var locations = [URL]()
     private var documents = [(file:URL, locating:TakeLink?)]()
     // A Finder copy or a project with missing media is its own review
@@ -252,7 +252,7 @@ import Combine
         }
         if booted, let action = pending.first, !busy {
             pending.removeFirst()
-            receive(action.0,copy:action.1,open:action.2)
+            receive(action.folder,copy:action.copy,open:action.open,expectedID:action.expectedID)
         }
         if !busy, !documents.isEmpty {
             let request = documents.removeFirst()
@@ -438,26 +438,33 @@ import Combine
         return reviewDraft.desk.saveName(self)
     }
 
-    func receive(_ folder: URL, copy: URL? = nil, open: Bool = false) {
+    func receive(_ folder: URL, copy: URL? = nil, open: Bool = false, expectedID: UUID? = nil) {
+        // Keep the requested identity even if Archive is still filing the take
+        // and the user leaves the summary before the queued open runs.
+        let summary = screen.recordingSummary
+        let match = open && summary?.folder.standardizedFileURL.path == folder.standardizedFileURL.path
+        let target = expectedID ?? (match ? summary?.id : nil)
         guard booted, !busy else {
-            pending.append((folder,copy,open))
+            pending.append((folder,copy,open,target))
             if !booted { boot() }
             return
         }
         if open && !canReplaceReview() { return }
-        let source = RecordingFolder.capture(in:folder)
+        let source = target == nil ? RecordingFolder.capture(in:folder) : folder
         if open, source != folder, let project = try? FileManager.default.contentsOfDirectory(at:folder,
                 includingPropertiesForKeys:nil,options:[.skipsHiddenFiles]).filter({ $0.pathExtension.lowercased() == "tapeshelf" }),
            project.count == 1 { openProject(project[0]); return }
-        refresh(specific:[source],copy:copy,open:open)
+        refresh(specific:[source],copy:copy,open:open,expectedID:target)
     }
 
     private enum RefreshResult {
         case shelf(ShelfSnapshot,String?)
         case project(URL)
+        case differentRecording
     }
 
-    func refresh(fromDisk: Bool = false, specific: [URL] = [], copy: URL? = nil, open: Bool = false, addRoot: URL? = nil) {
+    func refresh(fromDisk: Bool = false, specific: [URL] = [], copy: URL? = nil, open: Bool = false,
+                 addRoot: URL? = nil, expectedID: UUID? = nil) {
         guard !busy else { return }
         loading = true
         let ignore = screen.hasCapture ? screen.capture?.folder : nil
@@ -473,6 +480,8 @@ import Combine
                     old.roots.append(new.path)
                 }
                 let session = specific.first.flatMap { try? ArchiveSession.read($0) }
+                // A drive can disappear or be replaced while the summary is open.
+                if let expectedID, session?.id != expectedID { return .differentRecording }
                 if open, let url = specific.first, let item = session, item.projectLayout == 1, item.finished,
                    let (i,j) = old.positions(item.id), old.tapes[i].takes[j].path != url.standardizedFileURL.path {
                     // A Finder copy shares its ID with the registered original.
@@ -518,6 +527,8 @@ import Combine
                         self.booted = false
                         self.previousIndex = rescue
                     }
+                case .success(.differentRecording):
+                    self.notice = "The saved recording is missing from this folder. Reconnect its drive or locate it in Archive."
                 case let .success(.project(document)):
                     self.openProject(document)
                 case let .success(.shelf(data,issue)):
@@ -526,6 +537,7 @@ import Combine
                     self.previousIndex = nil
                     self.index = data.catalog
                     self.entries = data.entries
+                    self.restoreRecordingSummary()
                     // Plan can open while Archive is still checking a slow disk.
                     if self.screen.archiveWindow && !self.screen.hasCapture {
                         self.screen.choice.estimate = self.screen.storageEstimate(self.screen.choice.ffv1Coder)
@@ -659,6 +671,10 @@ import Combine
 
     func bindPlayer() {
         let media = ready?.state.canReview == true && ready?.session?.finished == true ? take?.folder : nil
+        if inReview, let result = screen.recordingSummary, take?.id == result.id,
+           media?.standardizedFileURL.path == result.folder.standardizedFileURL.path {
+            screen.dismissSummary(result.id)
+        }
         if take?.id != player.link {
             reviewDraft.desk.cancelIfNeeded()
             reviewDraft = ReviewDraft()

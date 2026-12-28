@@ -137,6 +137,7 @@ import SwiftUI
                 precondition(keptRecording && !screen.hasCapture && screen.activeWriter == nil && screen.activity == nil)
                 precondition(screen.archive?.finished == true && screen.capture?.video == 20)
                 precondition(!screen.stopSheetVisible && testWindow?.attachedSheet == nil)
+                precondition(screen.recordingSummary?.id == screen.archive?.id)
                 recordingID = screen.archive!.id
                 NSApp.terminate(nil)
             }

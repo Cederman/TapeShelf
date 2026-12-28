@@ -108,7 +108,7 @@ enum StudioPage: String, CaseIterable {
         screen.air.stereo = values["tvStereo"] as? Bool ?? false
     }
 
-    @discardableResult func select(_ destination: StudioPage) -> Bool {
+    @discardableResult func select(_ destination: StudioPage, resumeReview: Bool = true) -> Bool {
         guard destination != page else { return true }
         guard !screen.archiveWindow, screen.stopRequest == nil else { return false }
         if page == .live && screen.air.phase == .choose { screen.air.stop() }
@@ -117,7 +117,7 @@ enum StudioPage: String, CaseIterable {
         if leavingArchive {
             library.leaveArchive()
         }
-        if destination == .archive { library.resumeReview() }
+        if destination == .archive && resumeReview { library.resumeReview() }
         return true
     }
 
@@ -449,6 +449,7 @@ private struct InputGlance: View {
         if screen.capture?.phase == .writing && screen.watch.alert { return screen.watchTitle }
         if let p = screen.capture, !p.done { return screen.captureHeading(p.phase) }
         if screen.automaticFinish { return "Stop the player" }
+        if screen.visibleSummary != nil { return "Recording finished" }
         if screen.presentation.waiting { return screen.presentation.shortLabel }
         if screen.lastFrameAge != nil { return "Last live frame" }
         if screen.snapshot == nil { return "Connecting" }
@@ -472,6 +473,7 @@ private struct InputGlance: View {
             if screen.lastFrameAge != nil { return "Last live frame" }
             return ArchiveSession.time(p.receivedMS)
         }
+        if let result = screen.visibleSummary { return "Saved · " + ArchiveSession.time(result.duration) }
         if let model = screen.hardware { return compact ? model.compactName : model.name }
         return screen.connector.rawValue
     }

@@ -64,6 +64,8 @@ struct CaptureProgress: Sendable {
     var stopReason: String?
     static let timeLimitReason = "Selected time limit reached."
     static let videoLossReason = "Ended after sustained video loss. The timer ignored sound. Check for later scenes and stop the player."
+    static let manualReason = "Finished manually."
+    static let idleReason = "Ended after sustained idle video and low sound. Check for later scenes and stop the player."
     var stoppedForTime: Bool { stopReason == Self.timeLimitReason }
     var stoppedForVideoLoss: Bool { stopReason == Self.videoLossReason }
     var checkedBytes: Int64 = 0
@@ -547,7 +549,7 @@ final class CaptureWriter: @unchecked Sendable {
             io.async { [self] in
                 guard !ending else { return }
                 if progress.phase == .armed { disarmed(); return }
-                session.finishReason = note ?? "Finished manually."
+                session.finishReason = note ?? CaptureProgress.manualReason
                 end(reason)
             }
             return true
