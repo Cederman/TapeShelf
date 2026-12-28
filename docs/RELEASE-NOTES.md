@@ -1,25 +1,24 @@
-**[Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/download/v1.0/TapeShelf.dmg)** · [Installation and hardware](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#install-on-a-mac) · [Source and dependencies](https://github.com/Cederman/TapeShelf/releases/download/v1.0/TapeShelf-sources.tar.gz)
+**[Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/download/v1.1/TapeShelf.dmg)** · [Installation and hardware](https://github.com/Cederman/TapeShelf/blob/v1.1/README.md#install-on-a-mac) · [Source and dependencies](https://github.com/Cederman/TapeShelf/releases/download/v1.1/TapeShelf-sources.tar.gz)
 
-## Tape Shelf 1.0 · Build 35
+## Tape Shelf 1.1 · Build 36
 
-Record PAL tapes on an Apple silicon Mac, replay a scene while recording continues and watch on an AirPlay TV.
+Tape Shelf now looks for chapters in the background while you record a PAL tape. After each part passes verification, Tape Shelf uses Apple’s Vision framework on your Mac to compare scenes, just as it does when you choose **Find Scenes**.
 
-## Find your way through a tape
+Hover over **Finding scenes** in Viewfinder to check progress. Recording takes priority. If you see **Partial scene scan** when you finish, open the recording in **Archive → Chapters** and choose **Find Scenes** or **Scan Again**.
 
-Tape Shelf now looks for chapters while you record. Apple’s Vision framework compares scenes on your Mac as each part passes verification. Hover over **Finding scenes** for progress. If the scan falls too far behind, use **Find Scenes** or **Scan Again** in Archive. Chapter 1 covers the opening.
+## Check a transition or watch a chapter
 
-Hover over a flag to see its time and what it does. Hollow flags mark possible starts for you to check. **Preview transition** plays both sides of a change and returns to the chapter start. Choose **Play chapter** on the cover or click a solid flag and press **Space** to watch from there. Pause to compare the frame at the white playhead with the player.
+- **Preview transition** plays the end of one scene and the beginning of the next, then pauses at the new chapter’s start. For Chapter 1, use **Preview opening**.
+- **Play chapter** starts at the time on the card and keeps playing. Click the play icon on the cover, or click a solid timeline flag and press **Space**.
 
-Chapter markers leave the footage intact. **Export MKV** keeps the full lossless recording with embedded chapters. For a smaller MP4, choose any cuts separately in **Smart Trim**. Chapter times follow the edits.
+Chapter thumbnails stay visible during a rescan. This release also fixes a playback stall that could occur when the Mac fell behind while displaying a transition.
 
-## During recording
+## Update or install
 
-A quiet black picture can look like a lost signal. Viewfinder and AirPlay now show **Playback looks paused** when the picture and sound suggest the player has paused. The next picture comes straight through. This message never pauses your recording.
+Tape Shelf requires an Apple silicon Mac running macOS 26 or later. Let recording, verification, recovery and exports finish before you quit.
 
-## Installing
+If you have 1.0, choose **Tape Shelf → Check for Updates…** and click **Check Now**. The app checks the update signature with the project’s public key. You don’t need a GitHub account.
 
-You need an Apple silicon Mac running macOS 26 or later. Check `TapeShelf.dmg` against `SHA256SUMS.txt`, then drag Tape Shelf into Applications. The app uses ad hoc signing without Apple Developer ID or notarization. If macOS blocks the first launch, follow the [installation guide](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#install-on-a-mac).
+For a first installation or an upgrade from 0.x, check the disk image against [SHA256SUMS.txt](https://github.com/Cederman/TapeShelf/releases/download/v1.1/SHA256SUMS.txt), then drag Tape Shelf to Applications. The app uses ad hoc signing without Apple Developer ID or notarization. See the [first-launch instructions](https://github.com/Cederman/TapeShelf/blob/v1.1/README.md#install-on-a-mac).
 
-If you have a 0.x version, wait for any recording, verification, recovery or export to finish. Quit Tape Shelf and install the disk image once. Future update checks work without a GitHub account.
-
-You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.0/README.md#build-from-source) without an Apple developer account.
+You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.1/README.md#build-from-source) using the included dependency archives.
