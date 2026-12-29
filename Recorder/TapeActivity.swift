@@ -35,6 +35,10 @@ struct TapeSample: Equatable, Sendable {
     fileprivate(set) var endMS: Int
     fileprivate(set) var kind: Kind
     fileprivate var picture: Picture = .unverified
+    // Analog noise can register as movement in a black picture. Keep the
+    // motion classification for capture and auto-finish. Only the manual
+    // playback checklist uses this extra observation.
+    fileprivate var darkMotion = false
     var videoLost: Bool { picture == .decoderBlue }
     let rmsDB: Double?
     let peakDB: Double?
@@ -75,6 +79,11 @@ struct TapeSample: Equatable, Sendable {
         if Self.usable(reading,rms:rms) {
             picture = Self.assessPicture(reading,rms:rms,peak:peak)
             kind = Self.classify(reading,rms:rms,peak:peak,picture:picture)
+            if kind == .motion, picture == .moving, !reading.tapeFlag,
+               reading.vcrPolls >= 3, reading.vcr == 0, rms <= -60, peak <= -48,
+               reading.lumaSamples > 0, let lo = reading.lumaP01, let hi = reading.lumaP99 {
+                darkMotion = lo >= 0 && hi >= lo && hi <= 32
+            }
         } else {
             kind = .unknown
         }
@@ -83,6 +92,7 @@ struct TapeSample: Equatable, Sendable {
     fileprivate mutating func exclude() {
         kind = .unknown
         picture = .unverified
+        darkMotion = false
     }
 
     // Missing audio packets or incomplete peak measurements must never be
@@ -161,7 +171,8 @@ struct TapeSample: Equatable, Sendable {
 }
 
 struct TapePlaybackCheck: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case unstable, held }
+    enum Kind: Equatable, Sendable { case unstable, held, darkMotion }
+    static let minimumDarkMS = 60_000
     let kind: Kind
     let interval: Range<Int>
 }
@@ -259,6 +270,14 @@ struct TapeActivity: Equatable, Sendable {
         while index < rows.count {
             let first = index
             index += 1
+            if rows[first].darkMotion {
+                while index < rows.count && rows[index].darkMotion { index += 1 }
+                let interval = rows[first].startMS..<rows[index-1].endMS
+                if interval.count >= TapePlaybackCheck.minimumDarkMS {
+                    checks.append(TapePlaybackCheck(kind:.darkMotion,interval:interval))
+                }
+                continue
+            }
             guard let kind = rows[first].picture.playbackCheck else { continue }
             while index < rows.count && rows[index].picture.playbackCheck == kind { index += 1 }
             let interval = rows[first].startMS..<rows[index-1].endMS

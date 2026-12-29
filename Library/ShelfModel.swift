@@ -187,6 +187,7 @@ import Combine
         let desk = reviewDraft.desk
         desk.page = ReviewPage(rawValue:saved.page) ?? .notes
         desk.zoomed = saved.zoomed
+        desk.zoomMS = min(max(1,clip.duration),max(1_000,saved.visibleMS ?? 60_000))
         desk.centerMS = max(0,min(clip.duration,saved.center))
         desk.chapterID = saved.chapter
         desk.gapID = saved.gap
@@ -218,7 +219,7 @@ import Combine
         let desk = reviewDraft.desk
         index.review = ReviewLocation(clip:clip.id,key:key,path:clip.document?.path ?? clip.path,
             time:player.point,page:desk.page.rawValue,
-            zoomed:desk.zoomed,center:desk.centerMS,chapter:desk.chapterID,gap:desk.gapID,
+            zoomed:desk.zoomed,center:desk.centerMS,visibleMS:desk.zoomMS,chapter:desk.chapterID,gap:desk.gapID,
             note:reviewDraft.selectedNote,notesExpanded:reviewDraft.showNotes,included:picks,
             trimDraft:reviewDraft.changing ? reviewDraft.trim : nil,muted:player.muted,stereo:player.audio == .stereo)
     }

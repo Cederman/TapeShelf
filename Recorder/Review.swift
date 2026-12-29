@@ -2,7 +2,7 @@
 import Foundation
 import Darwin
 
-struct ReviewOptions: Sendable {
+struct ReviewOptions: Equatable, Sendable {
     enum Audio: String, CaseIterable, Sendable {
         case mono = "White input · mono"
         case stereo = "Both inputs · stereo"
@@ -19,6 +19,7 @@ struct ReviewOptions: Sendable {
         case top = "Top field first", bottom = "Bottom field first"
         var filter: String { self == .top ? "tff" : "bff" }
     }
+    static let minimumFree: Int64 = 500_000_000
     var audio = Audio.mono
     var gaps = Gaps.maintain
     var shape = Shape.standard
@@ -26,6 +27,17 @@ struct ReviewOptions: Sendable {
     var destination: URL?
     var fromMS = 0
     var untilMS: Int?
+
+    // Keep storage samples and the final encode on the same quality settings.
+    var mp4Encoding: [String] {
+        let filter = "bwdif=mode=send_field:parity=\(field.filter):deint=all,scale=\(shape.width):576:flags=lanczos,setsar=1,format=yuv420p"
+        var args = ["-map","0:v:0","-map","0:a:0",
+            "-vf",filter,"-fps_mode:v","passthrough","-enc_time_base:v","1/50","-c:v","libx264",
+            "-threads:v","4","-preset","veryfast","-crf","17","-color_range","tv","-colorspace","bt470bg"]
+        if audio == .mono { args += ["-af","pan=mono|c0=c0"] }
+        args += ["-c:a","aac","-b:a",audio == .mono ? "192k" : "256k"]
+        return args
+    }
 }
 
 struct ReviewSpan: Codable {
@@ -144,8 +156,8 @@ struct MovieChapter: Codable, Equatable, Sendable {
         // The uncut MKV and the project can keep source timestamps to
         // the millisecond. MP4 and its cut list still require PAL frames.
         let pal = forMP4 || !cuts.isEmpty
-        let length = pal ? try ReviewedCut.retainedMS(cuts,duration:duration,range:range) : source.count
-        var index = 0, skipped = pal ? source.lowerBound/40*40 : source.lowerBound
+        let timeline = pal ? try ReviewMap(cuts,duration:duration,range:range) : nil
+        let length = timeline?.duration ?? source.count
         var ids = Set<UUID>(), suggestions = Set<Int>()
         var result = [Self]()
         for var chapter in chapters.sorted(by: { $0.atMS < $1.atMS }) {
@@ -159,14 +171,13 @@ struct MovieChapter: Codable, Equatable, Sendable {
                     throw ArchiveError("Check the original chapter suggestions for duplicate or invalid times.")
                 }
             }
-            while index < cuts.count && cuts[index].endMS <= chapter.atMS {
-                skipped += cuts[index].gridEnd-cuts[index].startMS
-                index += 1
-            }
-            guard index == cuts.count || chapter.atMS < cuts[index].startMS else {
-                throw ArchiveError("Move the chapter out of the selected cut or keep that part of the recording.")
-            }
-            let output = chapter.atMS-skipped
+            let output: Int
+            if let timeline {
+                guard let at = timeline.editedMS(at:chapter.atMS) else {
+                    throw ArchiveError("Move the chapter out of the selected cut or keep that part of the recording.")
+                }
+                output = at
+            } else { output = chapter.atMS-source.lowerBound }
             guard ids.insert(chapter.id).inserted, output > (result.last?.movieMS ?? -1), output < length else {
                 throw ArchiveError("Give each chapter its own position in the exported movie.")
             }
@@ -715,19 +726,19 @@ final class ReviewJob: @unchecked Sendable {
         child.waitUntilExit()
         lock.withLock { children.removeAll { $0 === child } }
     }
-    private func input(_ tools: MediaTools, _ args: [String], _ log: FileHandle, read: (FileHandle) throws -> Void) throws {
+    func stream(_ binary: URL, _ args: [String], directory: URL? = nil, log: FileHandle = .nullDevice,
+                failure: String, overflow: String? = nil, consume: (FileHandle) throws -> Void) throws {
         let child = Process(), pipe = Pipe()
-        child.executableURL = tools.ffmpeg
+        child.executableURL = binary
+        child.currentDirectoryURL = directory
         child.arguments = args
         child.standardError = log
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = pipe
         try launch(child)
         do {
-            try read(pipe.fileHandleForReading)
-            guard (try pipe.fileHandleForReading.read(upToCount:1) ?? Data()).isEmpty else {
-                throw ArchiveError("The decoded track is longer than its index.")
-            }
+            try consume(pipe.fileHandleForReading)
+            guard (try pipe.fileHandleForReading.read(upToCount:1) ?? Data()).isEmpty else { throw ArchiveError(overflow ?? failure) }
         } catch {
             try? pipe.fileHandleForReading.close()
             retire(child,abort:true)
@@ -736,7 +747,12 @@ final class ReviewJob: @unchecked Sendable {
         }
         retire(child,abort:false)
         try check()
-        guard child.terminationStatus == 0 else { throw ArchiveError("Could not decode a checked master.") }
+        guard child.terminationStatus == 0 else { throw ArchiveError(failure) }
+    }
+
+    private func input(_ tools: MediaTools, _ args: [String], _ log: FileHandle, read: (FileHandle) throws -> Void) throws {
+        try stream(tools.ffmpeg,args,log:log,failure:"Could not decode a checked master.",
+                   overflow:"The decoded track is longer than its index.",consume:read)
     }
 
     private func exactly(_ count: Int, from handle: FileHandle) throws -> Data {
@@ -857,7 +873,7 @@ final class ReviewJob: @unchecked Sendable {
         let tools = try MediaTools.locate()
         let root = try RecordingFolder.exportDestination(options.destination,capture:first.folder,
             portable:sources[0].projectLayout == 1 && first.folder.lastPathComponent == "Capture")
-        guard try LocalStore.free(root) > 500_000_000 else { throw ArchiveError("Choose a local folder with more free space.") }
+        guard try LocalStore.free(root) > ReviewOptions.minimumFree else { throw ArchiveError("Choose a local folder with more free space.") }
         let id = UUID().uuidString
         let prefix = sources.count == 1 ? "VHS " : "Combined "
         let stem = prefix + sources[0].created.ISO8601Format().replacingOccurrences(of:":",with:"-") + " " + id
@@ -871,7 +887,6 @@ final class ReviewJob: @unchecked Sendable {
             try? FileManager.default.removeItem(at:temp)
         }
         let encoder = Process(), pipe = Pipe()
-        let filter = "bwdif=mode=send_field:parity=\(options.field.filter):deint=all,scale=\(options.shape.width):576:flags=lanczos,setsar=1,format=yuv420p"
         var args = MediaTools.base + ["-f","matroska","-i","pipe:0"]
         var metadataURL: URL?
         defer { if let metadataURL { try? FileManager.default.removeItem(at: metadataURL) } }
@@ -884,11 +899,7 @@ final class ReviewJob: @unchecked Sendable {
             args += ["-protocol_whitelist","file","-f","ffmetadata","-i",path.path,
                      "-map_chapters","1","-force_key_frames:v","chapters"]
         }
-        args += ["-map","0:v:0","-map","0:a:0",
-            "-vf",filter,"-fps_mode:v","passthrough","-enc_time_base:v","1/50","-c:v","libx264",
-            "-threads:v","4","-preset","veryfast","-crf","17","-color_range","tv","-colorspace","bt470bg"]
-        if options.audio == .mono { args += ["-af","pan=mono|c0=c0"] }
-        args += ["-c:a","aac","-b:a",options.audio == .mono ? "192k" : "256k","-movflags","+faststart","-f","mp4",temp.path]
+        args += options.mp4Encoding + ["-movflags","+faststart","-f","mp4",temp.path]
         encoder.executableURL = tools.ffmpeg
         encoder.standardInput = pipe
         encoder.standardOutput = FileHandle.nullDevice

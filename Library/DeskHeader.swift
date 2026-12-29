@@ -10,7 +10,6 @@ struct DeskHeader: View {
     var back: () -> Void
     var label: () -> Void
     @Environment(\.readingStyle) private var style
-    @State private var showStorage = false
 
     private var name: String {
         let title = model.current?.label.name ?? "Tape"
@@ -21,22 +20,21 @@ struct DeskHeader: View {
               let bytes = footprint.bytes, let ms = entry.session?.verifiedMS, ms > 0 else { return nil }
         return Int64(exactly:(Double(bytes)*60_000/Double(ms)).rounded())
     }
-    private var limit: String? { model.ready?.session?.media.playbackLimit }
     private var disabled: Bool {
-        limit != nil || model.showingExport || draft.changing || model.take == nil ||
-          (!desk.fixture && (model.fileBusy || model.ready?.state.canReview != true))
+        model.showingExport || draft.changing || desk.findingScenes || desk.popoverOpen ||
+          desk.trimDrag.preview != nil || model.take == nil ||
+          (!desk.fixture && !model.canReviewOriginal)
     }
-    private var reviewed: Bool { desk.fixture || desk.page != .notes || model.take?.edits.custom == true }
-    private var rangeOnly: Bool { !reviewed && model.take?.trim.trimmed == true }
-    private func export(reviewed: Bool) {
+    private func export() {
         guard desk.saveName(model), let clip = model.take, !disabled else { return }
         model.player.pause()
-        draft.movie = MovieChoices(sources:[clip],reviewed:reviewed)
+        let scope: ExportScope = model.ready?.session?.media.playbackLimit != nil ? .full : .edited
+        draft.movie = MovieChoices(sources:[clip],scope:scope)
     }
 
     private func storage(_ tape: TapeCard) -> some View {
         let total = model.footprint(for:tape)
-        return Button { showStorage.toggle() } label: {
+        return Button { desk.showStorage.toggle() } label: {
             Label(total.bytes == nil ? "Size unavailable" : total.shortSize,systemImage:"internaldrive")
                 .font(style.note.monospacedDigit()).foregroundStyle(Enamel.muted)
                 .lineLimit(1).minimumScaleFactor(0.82)
@@ -46,9 +44,14 @@ struct DeskHeader: View {
         .accessibilityValue(total.sizeDescription)
         .accessibilityHint("Show storage details")
         .help(total.sizeDescription + ". Show storage details.")
-        .popover(isPresented:$showStorage,arrowEdge:.bottom) {
+        .popover(isPresented:$desk.showStorage,arrowEdge:.bottom) {
             VStack(alignment:.leading,spacing:9) {
-                Text("Tape storage").font(style.title).tapeHeading()
+                HStack {
+                    Text("Tape storage").font(style.title).tapeHeading()
+                    Spacer()
+                    Button("Done") { desk.showStorage = false }
+                        .controlSize(.small).keyboardShortcut(.cancelAction)
+                }
                 LabeledContent("Recording files",value:total.shortSize)
                     .accessibilityValue(total.sizeDescription)
                 if tape.takes.count > 1, let clip = model.take {
@@ -64,6 +67,8 @@ struct DeskHeader: View {
                     LabeledContent("Exported MP4",value:entry.viewingCopyBytes.map(StorageText.size) ?? "—")
                         .help("Stored separately from the recording files.")
                 }
+                Text("Cuts change playback and the edited MP4. They keep all original files and free no disk space.")
+                    .font(style.label).fixedSize(horizontal:false,vertical:true)
                 Text(total.bytes == nil ? "Refresh Archive when the recording drive is available." :
                     total.complete ? "This total covers the recording parts and their logs. Exports are separate. The drive may report different disk usage." :
                     "This total covers the files Archive could read. Refresh after reconnecting a drive or finishing a recording.")
@@ -76,9 +81,13 @@ struct DeskHeader: View {
 
     var body: some View {
         HStack(spacing:10) {
-            Button(action:commands { if !model.screen.airPickerOpen { back() } }) {
+            Button(action:commands {
+                if desk.showStorage { desk.showStorage = false; return }
+                if desk.showTV { desk.showTV = false; return }
+                if !model.screen.airPickerOpen && !desk.finishTrim(model,commit:false) { back() }
+            }) {
                 Image(systemName:"chevron.left").font(.body.weight(.semibold)).frame(width:13)
-            }.keyboardShortcut(.cancelAction).buttonStyle(DeckButton(compact:true))
+            }.keyboardShortcut(desk.popoverOpen ? nil : .cancelAction).buttonStyle(DeckButton(compact:true))
                 .disabled(draft.changing)
                 .help(draft.changing ? "Save or cancel the range first." : "Back to the selected tape  Esc")
                 .accessibilityLabel("Back to Archive")
@@ -96,23 +105,17 @@ struct DeskHeader: View {
                 if standalone { Button("Show Viewfinder") { model.live() } }
                 Divider()
                 if let clip = model.take {
-                    Button("Export a Range…") { export(reviewed:false) }
-                        .disabled(disabled || desk.fixture)
                     Button("Show Recording Folder") { NSWorkspace.shared.activateFileViewerSelecting([clip.recordingFolder]) }
                         .disabled((model.ready?.state == .missing && model.alternate == nil) || desk.fixture)
                     Button("Locate Recording…") { model.locate(clip) }.disabled(model.fileBusy || desk.fixture || draft.changing)
                 }
             } label: { Image(systemName:"ellipsis.circle").font(.title3).frame(width:24,height:28) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("More tape actions").help("Show Recording Folder, locate a recording or export a range")
-            Button {
-                guard commands.active else { return }
-                export(reviewed:reviewed)
-            } label: { Text(rangeOnly ? "Export Range…" : "Export MP4…") }
+                .accessibilityLabel("More tape actions").help("Edit the tape label, show its folder or locate a recording")
+            Button("Export…",action:commands(export))
                 .buttonStyle(DeckButton(finish:.primary,compact:true))
-                .accessibilityLabel(rangeOnly ? "Export range as MP4" : "Review MP4 export").keyboardShortcut("e",modifiers:.command)
-                .disabled(disabled).help(limit ?? (reviewed ? "Review the full recording with Smart Trim cuts and chapters  ⌘E" :
-                    "Choose the range to export as MP4  ⌘E"))
+                .keyboardShortcut("e",modifiers:.command)
+                .disabled(disabled).help("Review an edited MP4, an excerpt or a full lossless MKV  ⌘E")
                 .fixedSize()
         }
         .foregroundStyle(Enamel.type).padding(.horizontal,Enamel.gutter).padding(.vertical,11)

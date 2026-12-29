@@ -335,6 +335,7 @@ struct ReviewLocation: Codable, Equatable {
     let page: String
     let zoomed: Bool
     let center: Int
+    var visibleMS: Int? = nil
     let chapter: String?
     let gap: String?
     let note: String?

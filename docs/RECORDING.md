@@ -159,7 +159,7 @@ Every attempt gets a separate folder. Inside `Capture/`, Tape Shelf normally clo
 
 When recording finishes, check the chapter count beside the saved date. If you see **Partial scene scan**, open **Archive → Chapters** and choose **Find Scenes** or **Scan Again** to check the whole recording.
 
-Once checks finish, the folder also contains `Recording.tapeshelf`. Double-click it to review the recording. **Chapters** shows any [scene breaks](SMART-TRIM.md#find-chapters) found during capture. Check the names and positions before exporting. For a single lossless movie with the original interlaced picture and sound, choose **Archive → Chapters → Export MKV**. The movie sits beside the project. [Back up the whole folder](ARCHIVE.md#move-or-back-up).
+Once checks finish, the folder also contains `Recording.tapeshelf`. Double-click it to review the recording. **Chapters** shows any [scene breaks](SMART-TRIM.md#find-chapters) found during capture. Check the names and positions before exporting. For a single lossless movie with the original interlaced picture and sound, choose **Archive → Export… → Full MKV**. The movie sits beside the project. [Back up the whole folder](ARCHIVE.md#move-or-back-up).
 
 By default the MP4 uses 768 × 576 square pixels at 50 frames/s. The top field first assumption matched a short PAL test. Check motion and speech on other tapes before a long transfer. The timing report estimates the difference between the capture clocks. Only watching a recognizable movement with matching sound can establish whether it looks in sync.
 

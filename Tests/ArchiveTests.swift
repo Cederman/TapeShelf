@@ -3,6 +3,97 @@ import AppKit
 import SwiftUI
 
 @MainActor enum ArchiveTests {
+    // Use the playable lab's recording, without needing a capture device,
+    // a personal catalog or space for a full capture spool.
+    static func editor() throws {
+        let root = URL(fileURLWithPath:".build",isDirectory:true).resolvingSymlinksInPath()
+            .appendingPathComponent("editor-fixture-"+UUID().uuidString,isDirectory:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        try EditorFixture.generate(in:root)
+        let model = ShelfModel(screen:Screen(allowsNewRecordings:false),
+                               store:CatalogStore(directory:root.appendingPathComponent("Shelf")),movies:root)
+        let player = model.player
+        defer { player.clear() }
+        player.muted = true
+        model.boot()
+        PreviewTests.wait { !model.busy }
+        func open() throws -> TakeLink {
+            guard let tape = model.visible.first else { throw ArchiveError(model.notice ?? "No editor project.") }
+            model.select(tape)
+            PreviewTests.wait { player.available || player.message != nil }
+            guard player.available, let clip = model.take else { throw ArchiveError(player.message ?? "No player.") }
+            return clip
+        }
+        let original = try open()
+        let files = FileManager.default
+        func inventory() throws -> [String] {
+            try files.subpathsOfDirectory(atPath:original.recordingFolder.path).sorted()
+        }
+        func hashes() throws -> [String:String] {
+            let paths = try files.contentsOfDirectory(at:original.folder,includingPropertiesForKeys:nil)
+            return try Dictionary(uniqueKeysWithValues:paths.map { ($0.lastPathComponent,try LocalStore.hash($0)) })
+        }
+        let before = try inventory(), digests = try hashes()
+        scrub(player)
+        let desk = model.reviewDraft.desk
+        for position in [22_000,41_000] {
+            player.seek(position)
+            desk.split(model)
+        }
+        let pieces = model.take!.edits.sections(duration:original.duration)
+        precondition(pieces.count == 3 && desk.sectionRange == 22_000..<41_000)
+        desk.toggleSection(pieces[1],in:model)
+        player.seek(64_000)
+        desk.addChapter(model)
+        guard let marker = model.take?.edits.chapters.first else { throw ArchiveError(desk.issue ?? "Missing chapter.") }
+        desk.pendingName = (marker.id,"Lakeside")
+        precondition(desk.saveName(model))
+        model.back()
+        let saved = try open()
+        let document = try RecordingProject.load(saved.document!)
+        precondition(document.edits == saved.edits && document.edits.splits == [22_000,41_000])
+        let session = model.ready!.session!
+        let request = try MoviePreflight.request(saved,current:model.take,session:session)
+        let map = try ReviewMap(request.cuts,duration:saved.duration)
+        precondition(map.duration == 73_000 && map.editedMS(at:64_000) == 45_000)
+        player.setEdited(map)
+        player.seek(21_960)
+        precondition(player.stepFrame(1))
+        PreviewTests.wait { !player.pendingSeek }
+        precondition(player.point == 41_000 && player.master?.current?.stamp == 41_000)
+        // Offscreen views don't run the window's .task. Exercise the same
+        // thumbnail load explicitly so the timeline uses the actual parts.
+        let reopened = model.reviewDraft.desk
+        let source = DeskSource(clip:saved.id,path:saved.path,key:saved.key,
+                                marks:saved.moments.map(\.atMS),ready:true)
+        Task { await reopened.load(source,clip:saved,session:session) }
+        PreviewTests.wait { !reopened.tiles.isEmpty || reopened.scanIssue != nil }
+        precondition(reopened.tiles.count == 14,reopened.scanIssue ?? "Incomplete timeline previews.")
+        try render(model,"editor-kept",1060,784)
+        try render(model,"editor-kept-large",706,522,enhanced:true)
+        let samples = MovieSize.samples(in:map,parts:session.segments)
+        precondition(samples.count == 3 && samples.allSatisfy {
+            $0.range.count <= 3_000 && !$0.range.overlaps(22_000..<41_000)
+        })
+        let options = ReviewOptions(destination:saved.exports)
+        let estimate = try MovieSize.estimate(request,session:session,options:options,job:ReviewJob())
+        let cancelled = ReviewJob()
+        cancelled.cancel()
+        precondition((try? MovieSize.estimate(request,session:session,options:options,job:cancelled)) == nil)
+        let after = try inventory(), checked = try hashes()
+        precondition(estimate > 0 && before == after && digests == checked)
+        print("PASS real editor, split twice, exclude, name and reopen. Frame 21.960 to 41.000. Sampled \(estimate) bytes projected. No new files. \(checked.count) original files unchanged.")
+        model.makeMovie([request],options:options)
+        PreviewTests.wait { !model.busy }
+        guard let movie = model.latest else { throw ArchiveError(model.notice ?? "No MP4.") }
+        try ChapterExportTests.inspect(movie,tools:MediaTools.locate(),starts:[0,45_000],
+                                       names:["Chapter 1","Lakeside"],length:73_000)
+        let final = try hashes()
+        precondition(final == digests)
+        let bytes = try movie.resourceValues(forKeys:[.fileSizeKey]).fileSize!
+        print("PASS verified \(bytes)-byte edited MP4. 73 seconds of audio and video, chapter at 45, source unchanged.")
+    }
+
     // Exercise the real, muted local decoder. The layout rehearsal uses a
     // synthetic timeline and cannot catch excessive work on drag.
     static func scrub(_ source: FamilyPlayer) {
@@ -356,6 +447,14 @@ import SwiftUI
             precondition(master == part.masterSHA256 && packets == part.indexSHA256)
         }
         print("PASS open, scrub, still, play, chapter preview and TV setup before any export. Original digests and media inventory unchanged.")
+        let opened = model.take!
+        let quote = try ExportSpace.check(opened,session:saved,folder:root,lossless:true,free:{ _ in 50_000_000_000 })
+        precondition(quote.enough && quote.existing == nil && (quote.mkv?.movie ?? 0) > 0)
+        let short = try ExportSpace.check(opened,session:saved,folder:root,lossless:true,free:{ _ in quote.minimum })
+        let mp4 = try ExportSpace.check(opened,session:saved,folder:root,lossless:false,free:{ _ in ReviewOptions.minimumFree })
+        precondition(!short.enough && !mp4.enough)
+        let inspected = try inventory()
+        precondition(inspected == after)
         let single = model.options(for:tape.takes,useEdits:false)
         model.makeMovie(single,options:ReviewOptions(destination:root))
         precondition(!screen.mayQuit() && !screen.canStart)
@@ -398,6 +497,10 @@ import SwiftUI
         precondition((try? MoviePreflight.request(base,current:selected,session:saved)) == nil)
         let request = try MoviePreflight.request(selected,current:model.take,session:saved)
         precondition(!request.range.trimmed && request.cuts == [cut.cut] && request.chapters == [chapter])
+        let selection = try MoviePreflight.request(selected,current:model.take,session:saved,excerpt:selected.trim)
+        precondition(selection.range == selected.trim && selection.cuts.isEmpty && selection.chapters.isEmpty)
+        let invalid = ClipRange(start:selected.duration)
+        precondition((try? MoviePreflight.request(selected,current:model.take,session:saved,excerpt:invalid)) == nil)
         let excerpt = model.options(for:[selected],useEdits:true)
         precondition(excerpt.count == 1 && excerpt[0].range == selected.trim && excerpt[0].range.trimmed)
         precondition(excerpt[0].cuts.isEmpty && excerpt[0].chapters.isEmpty)
@@ -426,6 +529,9 @@ import SwiftUI
         precondition(CaptureSpeech.current(screen).change(from:exporting) == "MKV export complete.")
         try finished(lossless.destination,chapters:lossless.markers.count,cuts:0,length:lossless.duration)
         precondition(model.take?.lastExport?.chapters == lossless.markers)
+        let replace = try ExportSpace.check(model.take!,session:saved,folder:root,lossless:true)
+        let identity = try lossless.existing()
+        precondition(identity != nil && replace.existing == identity && replace.mkv?.movie == quote.mkv?.movie)
         let digest = try LocalStore.hash(lossless.destination)
         // Refusing a replacement must leave the saved copy intact and
         // offer no file actions for the failed attempt.

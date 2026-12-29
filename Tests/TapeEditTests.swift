@@ -54,7 +54,61 @@ enum TapeEditTests {
         print("PASS chronological opening, recovered source, head cut, optional flags and moved or dismissed decisions after rescan.")
     }
 
+    static func sections() throws {
+        var plan = TapeEdits()
+        let duration = 92_000
+        let legacy = try JSONEncoder().encode(plan)
+        let old = try JSONDecoder().decode(TapeEdits.self,from:legacy)
+        precondition(old.splits == nil)
+        try plan.split(at:22_000,duration:duration)
+        try plan.split(at:41_000,duration:duration)
+        try plan.checked(duration:duration)
+        precondition(!plan.custom && plan.cuts.isEmpty)
+        let pieces = plan.sections(duration:duration)
+        precondition(pieces.map(\.range) == [0..<22_000,22_000..<41_000,41_000..<duration])
+        try plan.toggle(pieces[1],duration:duration)
+        let excluded = plan.sections(duration:duration)[1]
+        precondition(excluded.excluded && excluded.range == pieces[1].range)
+        precondition((try? plan.split(at:32_000,duration:duration)) == nil)
+        precondition((try? plan.toggle(pieces[1],duration:duration)) == nil)
+        precondition((try? plan.checked(duration:duration,marks:[32_000])) == nil)
+        try plan.checked(duration:duration,marks:[41_000])
+        var conflict = plan
+        conflict.chapters = [ApprovedChapter(atMS:22_000,title:"Protected")]
+        precondition((try? conflict.checked(duration:duration)) == nil)
+        var reopened = try JSONDecoder().decode(TapeEdits.self,from:JSONEncoder().encode(plan))
+        precondition(reopened == plan)
+        try reopened.toggle(excluded,duration:duration)
+        precondition(reopened.sections(duration:duration) == pieces)
+        reopened.join(at:22_000)
+        reopened.join(at:41_000)
+        precondition(reopened == old)
+        let middleID = excluded.omission!.id
+        try plan.trim(.start,to:8_000,duration:duration)
+        try plan.trim(.end,to:90_000,duration:duration)
+        try plan.trim(.start,to:1_000,duration:duration)
+        try plan.trim(.end,to:91_000,duration:duration)
+        try plan.checked(duration:duration)
+        precondition(plan.cuts.map(\.startMS) == [0,22_000,91_000] && plan.cuts.map(\.endMS) == [1000,41_000,92_000])
+        precondition(plan.removals[1].id == middleID)
+        try plan.trim(.start,to:44_000,duration:duration)
+        try plan.checked(duration:duration)
+        precondition(plan.removals.contains { $0.id == middleID })
+        try plan.trim(.start,to:0,duration:duration)
+        try plan.trim(.end,to:duration,duration:duration)
+        precondition(plan.sections(duration:duration) == pieces)
+        precondition((try? plan.trim(.start,to:duration,duration:duration)) == nil)
+        precondition((try? plan.trim(.end,to:0,duration:duration)) == nil)
+        for points in [[0],[1],[duration],[80,40],[40,40]] {
+            var invalid = plan
+            invalid.splits = points
+            precondition((try? invalid.checked(duration:duration)) == nil)
+        }
+        print("PASS reversible splits, exclusions, trim edges, protected markers, stale selection and legacy project decoding.")
+    }
+
     static func run() throws {
+        try sections()
         try rescan()
         var longTape = TapeEdits()
         let scenes = (1...539).map { TapeChapter(atMS:$0*20_000,kind:.scene,strength:0.91,detail:"Test scene") }

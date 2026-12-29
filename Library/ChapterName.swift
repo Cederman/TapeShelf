@@ -18,6 +18,10 @@ struct ChapterName: NSViewRepresentable {
     // AppKit sends controlTextDidBeginEditing only after the first edit.
     // Clicking or tabbing into the field already selects this chapter.
     private final class TitleField: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { (delegate as? Coordinator)?.owner.applyFocus(to:self) }
+        }
         override func becomeFirstResponder() -> Bool {
             let accepted = super.becomeFirstResponder()
             if accepted { (delegate as? Coordinator)?.selectRow(self) }
@@ -98,11 +102,15 @@ struct ChapterName: NSViewRepresentable {
         if field.currentEditor() == nil {
             field.stringValue = desk.pendingName?.id == row.approval.id ? desk.pendingName?.text ?? row.title : row.title
         }
+        applyFocus(to:field)
+    }
+    private func applyFocus(to field: NSTextField) {
         guard enabled, let request = desk.focus, request.id == row.id, request.request != desk.consumedFocus else { return }
         DispatchQueue.main.async { [weak field,weak desk] in
             guard let desk, let field, field.isEnabled, field.isEditable, let window = field.window, desk.focus == request,
                   desk.consumedFocus != request.request, window.makeFirstResponder(field) else { return }
             desk.consumedFocus = request.request
+            field.scrollToVisible(field.bounds.insetBy(dx:0,dy:-8))
             field.selectText(nil)
             if NSWorkspace.shared.isVoiceOverEnabled {
                 field.setAccessibilityFocused(true)

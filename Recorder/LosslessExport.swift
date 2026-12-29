@@ -68,6 +68,39 @@ struct MKVExport: Sendable {
         self.destination = destination
     }
 
+    // The movie is built beside its destination and published by rename.
+    // On replacement the existing file is still in use during verification.
+    // Measure the on-disk masters, never the uncompressed staging counters.
+    struct Space: Equatable, Sendable {
+        private(set) var movie: Int64 = 0
+        private(set) var required: Int64
+
+        init(chapters: Int) { required = 32_000_000 + Int64(chapters)*200_000 }
+
+        mutating func add(_ bytes: Int64, name: String) throws {
+            guard bytes > 0, bytes < (Int64.max-required-4096)/2 else {
+                throw ArchiveError("Check the original file for \(name).")
+            }
+            movie += bytes
+            required += bytes + bytes/100 + 4096
+        }
+    }
+
+    func space(for parts: [SegmentInfo], replacing prior: Existing?) throws -> Space {
+        var result = Space(chapters:markers.count)
+        for part in parts {
+            var file = stat()
+            guard lstat(SegmentPaths(folder,part).master.path,&file) == 0, file.st_mode & S_IFMT == S_IFREG else {
+                throw ArchiveError("Check the original file for \(part.stem).")
+            }
+            guard prior?.device != file.st_dev || prior?.inode != file.st_ino else {
+                throw ArchiveError("Keep the MKV separate from the original capture parts.")
+            }
+            try result.add(file.st_size,name:part.stem)
+        }
+        return result
+    }
+
     // Prepare and sync both files before the publishing boundary. During a
     // replacement the old movie stays at the staged path until the project
     // rename succeeds. A full disk cannot truncate either destination.
@@ -226,30 +259,6 @@ private struct PacketCursor {
 }
 
 extension ReviewJob {
-    private func stream(_ binary: URL, _ args: [String], directory: URL? = nil, failure: String,
-                        consume: (FileHandle) throws -> Void) throws {
-        let child = Process(), pipe = Pipe()
-        child.executableURL = binary
-        child.currentDirectoryURL = directory
-        child.arguments = args
-        child.standardError = FileHandle.nullDevice
-        child.standardInput = FileHandle.nullDevice
-        child.standardOutput = pipe
-        try launch(child)
-        do {
-            try consume(pipe.fileHandleForReading)
-            guard (try pipe.fileHandleForReading.read(upToCount:1) ?? Data()).isEmpty else { throw ArchiveError(failure) }
-        } catch {
-            try? pipe.fileHandleForReading.close()
-            retire(child,abort:true)
-            try check()
-            throw error
-        }
-        retire(child,abort:false)
-        try check()
-        guard child.terminationStatus == 0 else { throw ArchiveError(failure) }
-    }
-
     private func verifyPackets(_ movie: URL, request: MKVExport, parts: [SegmentInfo], tools: MediaTools,
                                pictures: [MKVPicture]) throws {
         let args = ["-v","error","-protocol_whitelist","file","-f","matroska","-show_entries",
@@ -347,18 +356,7 @@ extension ReviewJob {
         guard try request.existing() == replacing else { throw ArchiveError("Check the existing MKV and choose Replace to export again.") }
         let parts = session.segments
         let tools = try MediaTools.locate()
-        var needed: Int64 = 32_000_000 + Int64(request.markers.count)*200_000
-        for part in parts {
-            var file = stat()
-            guard lstat(SegmentPaths(folder,part).master.path,&file) == 0, file.st_mode & S_IFMT == S_IFREG,
-                  file.st_size > 0, file.st_size < (Int64.max-needed-4096)/2 else {
-                throw ArchiveError("Check the original file for \(part.stem).")
-            }
-            guard replacing?.device != file.st_dev || replacing?.inode != file.st_ino else {
-                throw ArchiveError("Keep the MKV separate from the original capture parts.")
-            }
-            needed += file.st_size + file.st_size/100 + 4096
-        }
+        let needed = try request.space(for:parts,replacing:replacing).required
         func checkSpace() throws {
             guard try space(root) > needed else {
                 throw ArchiveError("Free up space in the recording folder. The MKV needs \(StorageText.size(needed)) while Tape Shelf checks it.")

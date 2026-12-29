@@ -9,6 +9,9 @@ struct TapeEdits: Codable, Equatable, Sendable {
         var candidateMS: Int?  // nil for a manual cut
         var cut: ReviewedCut
     }
+    // Older projects have no split list. Splitting changes only the
+    // selectable sections. A boundary alone never shortens a movie.
+    var splits: [Int]?
     var removals = [Omission]()
     var kept = Set<Int>()
     var chapters = [ApprovedChapter]()
@@ -41,6 +44,12 @@ struct TapeEdits: Codable, Equatable, Sendable {
               removals.allSatisfy({ !$0.cut.reason.isEmpty && $0.cut.reason.utf8.count <= 150 }),
               Set(removals.map(\.id)).count == removals.count else {
             throw ArchiveError("These changes do not match the saved recording.")
+        }
+        if let splits {
+            guard splits.count <= 10_000, splits.allSatisfy({ $0 > 0 && $0 < duration && $0 % 40 == 0 }),
+                  zip(splits,splits.dropFirst()).allSatisfy({ $0 < $1 }) else {
+                throw ArchiveError("Check the split points in this recording.")
+            }
         }
         let sourceTimes = removals.compactMap(\.candidateMS)
         guard Set(sourceTimes).count == sourceTimes.count, sourceTimes.allSatisfy({ (0..<duration).contains($0) && !kept.contains($0) }),

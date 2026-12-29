@@ -8,6 +8,7 @@ import SwiftUI
 struct AuditionPlan: Sendable {
     static let contextMS = 2_400
     let ranges: [Range<Int>]
+    let joins: Set<Int>
     var duration: Int { ranges.reduce(0) { $0 + $1.count } }
 
     init?(length: Int, at: Int, resume: Int? = nil, origin: Int = 0) {
@@ -16,7 +17,31 @@ struct AuditionPlan: Sendable {
               origin >= 0, at >= origin, next >= at, next <= length else { return nil }
         let start = max(origin,at-Self.contextMS), end = min(length,next+Self.contextMS)
         ranges = at == next ? [start..<end] : [start..<at,next..<end].filter { !$0.isEmpty }
+        // A head cut has just one range. A held field can still refer to
+        // excluded material even though this is the first requested range.
+        joins = next > at ? [next] : []
         guard !ranges.isEmpty else { return nil }
+    }
+
+    init?(_ plan: AuditionPlan, keeping map: ReviewMap) {
+        joins = map.joins.union(plan.joins)
+        ranges = plan.ranges.flatMap { range in
+            map.spans.map { $0.source.clamped(to:range) }.filter { !$0.isEmpty }
+        }
+        if ranges.isEmpty { return nil }
+    }
+
+    init?(chapterAt source: Int, on map: ReviewMap) {
+        joins = map.joins
+        let start = map.retainedPoint(source)
+        guard let time = map.editedMS(at:start) else { return nil }
+        let context = max(0,time-Self.contextMS)..<min(map.duration,time+Self.contextMS)
+        ranges = map.spans.compactMap { span in
+            let part = span.edited.clamped(to:context)
+            guard !part.isEmpty else { return nil }
+            let delta = span.source.lowerBound-span.edited.lowerBound
+            return (part.lowerBound+delta)..<(part.upperBound+delta)
+        }
     }
 
     func sourceMS(_ local: Int) -> Int {
@@ -56,6 +81,38 @@ struct AtPlayhead<Content: View>: View {
     private(set) var folder: URL?
     @Published private(set) var link: UUID?
     @Published private(set) var length = 0
+    @Published private(set) var edited: ReviewMap?
+    var movieLength: Int { edited?.duration ?? length }
+    private var end: Int { edited?.spans.last?.source.upperBound ?? length }
+    var editPoint: Int { min(point,max(0,end-1)) }
+
+    func movieTime(_ ms: Int) -> Int {
+        guard let edited else { return ms }
+        return edited.editedMS(at:ms) ?? (ms >= end ? edited.duration : 0)
+    }
+
+    // Only switch clocks on the Mac. The AirPlay stream uses the original
+    // timeline and must never silently include material hidden here.
+    func setEdited(_ map: ReviewMap?) {
+        guard map != edited else { return }
+        if let map {
+            guard master?.origin.media == .elgatoPAL, length == map.sourceLength, !onTV,
+                  live?.airPickerOpen != true else { return }
+        }
+        pause()
+        if tv != nil { releaseTV() }
+        master?.clearPicture()
+        localSeek = false
+        edited = map
+        seek(point)
+        if !available { showOriginal() }
+    }
+
+    func skip(_ delta: Int) {
+        guard let edited else { seek(point+delta); return }
+        let ms = max(0,min(edited.spans.last!.edited.upperBound-1,movieTime(point)+delta))
+        if let source = edited.sourceMS(at:ms) { seek(source) }
+    }
     let position = PlaybackPosition()
     private(set) var point: Int {
         get { position.ms }
@@ -87,6 +144,7 @@ struct AtPlayhead<Content: View>: View {
     @Published private var tvPlayback: AirPlaybackProgress?
     @Published private var audition: (anchor:Int,plan:AuditionPlan)?
     private var localSeek = false
+    private var seekID = 0
     private var suspended = false
     private var tvTimeout: Task<Void,Never>?
     private var generation = UUID()
@@ -131,6 +189,7 @@ struct AtPlayhead<Content: View>: View {
         folder = nil
         link = nil
         length = 0
+        edited = nil
         point = 0
         available = false
         message = nil
@@ -156,7 +215,13 @@ struct AtPlayhead<Content: View>: View {
         guard available, ArchiveSession.times.contains(length),
               (try? ReviewedCut.retainedMS([cut],duration:length)) != nil,
               let plan = AuditionPlan(length:length,at:cut.startMS,resume:skip ? cut.endMS : nil) else { return }
-        preview(plan,anchor:audition?.anchor ?? point)
+        let anchor = audition?.anchor ?? point
+        if let edited, skip {
+            if let filtered = AuditionPlan(plan,keeping:edited) { preview(filtered,anchor:anchor) }
+        } else {
+            if !skip { setEdited(nil) }
+            preview(plan,anchor:anchor)
+        }
     }
 
     func toggleChapterPreview(atMS: Int) {
@@ -169,7 +234,10 @@ struct AtPlayhead<Content: View>: View {
         guard available, case .archive(_,let session) = master?.origin,
               let plan = AuditionPlan(length:length,at:compareFrom ?? atMS,resume:atMS,
                                       origin:session.segments.first?.startMS ?? 0) else { return }
-        preview(plan,anchor:atMS)
+        if let edited {
+            let kept = compareFrom == nil ? AuditionPlan(chapterAt:atMS,on:edited) : AuditionPlan(plan,keeping:edited)
+            if let kept { preview(kept,anchor:atMS) }
+        } else { preview(plan,anchor:atMS) }
     }
 
     private func preview(_ plan: AuditionPlan, anchor: Int) {
@@ -183,7 +251,7 @@ struct AtPlayhead<Content: View>: View {
 
     func play() {
         guard available, !running, !auditioning, !suspended, live?.hasCapture != true else { return }
-        if point >= length { seek(0) }
+        if point >= end { seek(0) }
         beginPlayback()
     }
 
@@ -208,6 +276,11 @@ struct AtPlayhead<Content: View>: View {
     func stepFrame(_ offset: Int) -> Bool {
         guard available, !suspended, live?.hasCapture != true else { return false }
         pause()
+        if let edited {
+            let time = MasterPlayback.frameStep(from:movieTime(point),by:offset,through:edited.duration-1)
+            if let source = edited.sourceMS(at:time) { seek(source) }
+            return true
+        }
         let start = point
         master?.step(from:start,by:offset,through:length-1) { [weak self,weak master] result in
             guard let self, let master, self.master === master, self.point == start, !self.running, !self.suspended else { return }
@@ -234,7 +307,7 @@ struct AtPlayhead<Content: View>: View {
 
     private func restore(_ target: Int) {
         audition = nil
-        point = min(length,max(0,target))
+        point = edited?.retainedPoint(target) ?? min(length,max(0,target))
         guard !suspended else { return }
         if onTV { stream() }
         else { showOriginal() }
@@ -245,15 +318,16 @@ struct AtPlayhead<Content: View>: View {
         if auditioning { pause() }
         else {
             stopPlayback()
-            point = length
+            point = end
             if !onTV { position.frame = master?.current }
         }
     }
 
     private func playOriginal() {
-        guard let master, point < length else { ended(); return }
-        let ranges = audition?.plan.ranges ?? [point..<length]
-        master.play(ranges,audio:audio) { [weak self] event in
+        guard let master, point < end else { ended(); return }
+        let ranges = audition?.plan.ranges ?? edited?.playback(from:point) ?? [point..<length]
+        let joins = audition?.plan.joins ?? edited?.joins ?? []
+        master.play(ranges,audio:audio,joins:joins) { [weak self] event in
             guard let self, self.running, !self.onTV else { return }
             switch event {
             case .ready: break
@@ -289,9 +363,9 @@ struct AtPlayhead<Content: View>: View {
 
     func still() -> (StillSource,Int)? {
         guard available, !suspended, length > 0, let master else { return nil }
-        let time = min(length-1,playbackTime)
+        let time = min(end-1,playbackTime)
         let ms = master.origin.media.clock == .sessionPTS ? time : time/20*20
-        return (master.still(at:ms,wide:wide),ms)
+        return (master.still(at:ms,wide:wide,joins:edited?.joins ?? []),ms)
     }
 
     func seek(_ ms: Int) {
@@ -301,7 +375,7 @@ struct AtPlayhead<Content: View>: View {
             restore(ms)
             return
         }
-        point = min(length,max(0,ms))
+        point = edited?.retainedPoint(ms) ?? min(length,max(0,ms))
         guard available, !suspended else { return }
         if onTV {
             if running && point == length { stopPlayback() }
@@ -315,14 +389,16 @@ struct AtPlayhead<Content: View>: View {
         guard let master, !suspended, !localSeek else { return }
         master.stop()
         localSeek = true
+        seekID &+= 1
+        let request = seekID
         if auditionIssue != nil { auditionIssue = nil }
         DispatchQueue.main.async { [weak self,weak master] in
-            guard let self, let master, self.master === master, self.localSeek, !self.onTV else { return }
+            guard let self, let master, self.master === master, self.seekID == request, self.localSeek, !self.onTV else { return }
             let target = self.point
             #if PREVIEW_TEST
             self.submittedSeeks += 1
             #endif
-            master.show(min(self.length-1,target)) { [weak self,weak master] event in
+            master.show(min(self.end-1,target),joins:self.edited?.joins ?? []) { [weak self,weak master] event in
                 guard let self, let master, self.master === master, !self.onTV, !self.suspended else { return }
                 self.localSeek = false
                 if self.point != target { self.showOriginal(); return }
@@ -335,6 +411,7 @@ struct AtPlayhead<Content: View>: View {
     }
 
     func chooseTV() -> AVPlayer? {
+        guard edited == nil else { return nil }
         if let reason = master?.origin.media.playbackLimit { tvIssue = reason; return nil }
         if let tv { return tv.player }
         guard let address = AirAddress.preferred(tvNetwork) else { return nil }
@@ -343,7 +420,7 @@ struct AtPlayhead<Content: View>: View {
     }
 
     func prepareTV(on address: AirAddress) {
-        guard available, !suspended, !auditioning, live?.hasCapture != true, tv == nil else { return }
+        guard edited == nil, available, !suspended, !auditioning, live?.hasCapture != true, tv == nil else { return }
         if let reason = master?.origin.media.playbackLimit { tvIssue = reason; return }
         guard live?.airPreparing != true else {
             tvIssue = "Stop live AirPlay in the Viewfinder first."
@@ -409,7 +486,8 @@ struct AtPlayhead<Content: View>: View {
         waitingForTVPlay = false
         let ranges = audition?.plan.ranges ?? [0..<length]
         let start = auditioning ? 0 : point
-        let source = ArchiveStream(origin:master.origin,ranges:ranges,start:start,audio:audio,wide:wide)
+        let source = ArchiveStream(origin:master.origin,ranges:ranges,start:start,audio:audio,wide:wide,
+                                   joins:audition?.plan.joins ?? [])
         tv.load(source,at:start,play:running)
     }
 

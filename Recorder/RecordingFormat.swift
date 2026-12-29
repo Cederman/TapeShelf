@@ -40,7 +40,7 @@ struct RecordingFormat: Codable, Equatable, Sendable {
     var sampleTicks: Int64 { SourceTime.scale/Int64(sampleRate) }
 
     var playbackLimit: String? {
-        self == .elgatoPAL ? nil : "MP4 and AirPlay require PAL. Choose Export MKV in Chapters to keep this recording’s frame rate."
+        self == .elgatoPAL ? nil : "MP4 and AirPlay require PAL. Choose Export MKV to keep this recording’s frame rate."
     }
 
     var planningRate: Int64 {

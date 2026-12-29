@@ -24,6 +24,7 @@ final class ArchiveStream: AirResources, @unchecked Sendable {
     private let origin: MasterSource
     private let followsRecording: Bool
     private var ranges: [Range<Int>]
+    private let joins: Set<Int>
     private let audio: ReviewOptions.Audio
     private let width: Int
     private var length: Int
@@ -40,7 +41,9 @@ final class ArchiveStream: AirResources, @unchecked Sendable {
     private var cache = [(index:Int,bytes:Data)]()
     private var singles = IndexSet()
 
-    init(origin: MasterSource, ranges: [Range<Int>], start: Int, audio: ReviewOptions.Audio, wide: Bool) {
+    init(origin: MasterSource, ranges: [Range<Int>], start: Int, audio: ReviewOptions.Audio, wide: Bool,
+         joins: Set<Int> = []) {
+        self.joins = joins
         self.origin = origin
         followsRecording = origin.replay != nil && ranges.isEmpty
         span = followsRecording ? Self.growingSpan : 2*Self.growingSpan
@@ -255,7 +258,7 @@ final class ArchiveStream: AirResources, @unchecked Sendable {
             if child.isRunning { child.terminate() }
         }
         try pipe.write(contentsOf:PALTransport.progressiveHeader)
-        try source.fields(portions,sound:true,check:check) { field in
+        try source.fields(portions,sound:true,joins:joins,check:check) { field in
             if (lead..<(span*batch+lead)).contains(field.timeMS) {
                 try pipe.write(contentsOf:PALTransport.prefix(video:true,ms:field.timeMS,bytes:field.pixels.count))
                 try pipe.write(contentsOf:field.pixels)

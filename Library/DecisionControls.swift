@@ -122,7 +122,6 @@ struct DecisionNotice: View {
 }
 
 struct EditFooter: View {
-    @Environment(\.studioCommands) private var commands
     @ObservedObject var desk: ReviewDesk
     @ObservedObject var model: ShelfModel
     let clip: TakeLink
@@ -140,12 +139,12 @@ struct EditFooter: View {
                     .accessibilityLabel(Spoken.count(plan.removals.count,"cut") + ", " + Spoken.time(omitted,precise:true) + " omitted")
                     .font(style.note.monospacedDigit()).foregroundStyle(Enamel.muted)
                 HStack(spacing:5) {
-                    Text("MP4").font(style.label.weight(.medium)).foregroundStyle(Enamel.muted)
+                    Text("Edited").font(style.label.weight(.medium)).foregroundStyle(Enamel.muted)
                         .accessibilityHidden(true)
                     Text(Paper.clock(kept)).font(style.title.monospacedDigit())
                         .contentTransition(reduced ? .identity : .numericText(value:Double(kept)))
                         .animation(reduced ? nil : TapeMotion.settle,value:kept)
-                        .accessibilityLabel("Estimated export length "+Spoken.time(kept,precise:true))
+                        .accessibilityLabel("Edited playback length "+Spoken.time(kept,precise:true))
                     Image(systemName:"checkmark.circle.fill")
                         .font(style.note.weight(.semibold)).foregroundStyle(Enamel.mint)
                         .symbolEffect(.bounce,value:reduced ? nil : receipt?.id)
@@ -155,12 +154,7 @@ struct EditFooter: View {
             }
             .lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength:0)
-            Button(action:commands { desk.undo(model) }) { Label("Undo",systemImage:"arrow.uturn.backward") }
-                .accessibilityLabel("Undo last trim or chapter change")
-                .buttonStyle(DeckButton(compact:true))
-                .disabled(!desk.canUndo(clip) || (model.fileBusy && !desk.fixture))
-                .help("Undo last trim or chapter change  ⌘Z")
         }
-        .help("A reviewed MP4 applies your cuts to the full recording. To export your saved In and Out range, use Tape.")
+        .help("Edited playback and Edited MP4 skip these cuts. Excerpt MP4 uses In and Out on the original.")
     }
 }

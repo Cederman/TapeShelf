@@ -58,7 +58,36 @@ enum CutExportTests {
         return session
     }
 
+    static func mapping() throws {
+        func cut(_ a: Int,_ b: Int) -> ReviewedCut { ReviewedCut(startMS:a,endMS:b,reason:"Timeline") }
+        let full = try ReviewMap([],duration:92_000)
+        let edited = try ReviewMap([cut(22_000,41_000)],duration:92_000)
+        precondition(full.playback(from:200) == [200..<92_000])
+        precondition(edited.duration == 73_000 && edited.sourceMS(at:45_000) == 64_000)
+        precondition(edited.editedMS(at:64_000) == 45_000 && edited.editedMS(at:22_000) == nil)
+        precondition(edited.sourceMS(at:22_000) == 41_000 && edited.sourceMS(at:73_000) == nil)
+        precondition(edited.playback(from:21_960) == [21_960..<22_000,41_000..<92_000])
+        precondition(edited.playback(from:32_000) == [41_000..<92_000])
+        precondition(edited.retainedPoint(32_000) == 41_000)
+        precondition(edited.editedMS(at:-1) == nil && edited.editedMS(at:92_000) == nil)
+        precondition(edited.sourceMS(at:-1) == nil)
+        for i in 0..<edited.duration {
+            let time = edited.sourceMS(at:i)!
+            precondition(time == (i < 22_000 ? i : i+19_000))
+            precondition(edited.editedMS(at:time) == i)
+        }
+        let partial = try ReviewMap([cut(0,40),cut(400,480),cut(480,600)],duration:1_432)
+        precondition(partial.duration == 1_200 && partial.sourceMS(at:360) == 600)
+        precondition(partial.sourceMS(at:1_191) == 1_431 && partial.sourceMS(at:1_192) == nil)
+        precondition(partial.retainedPoint(0) == 40)
+        let tail = try ReviewMap([cut(1200,1432)],duration:1432)
+        precondition(tail.duration == 1200 && tail.retainedPoint(1400) == 1160 && tail.playback(from:1200).isEmpty)
+        print("PASS 92 s → 73 s, chapter 64 s → 45 s, source/edited round trip for every millisecond, adjacent cuts and partial tails.")
+    }
+
+
     static func run(_ tools: MediaTools, root: URL) throws {
+        try mapping()
         try longMap()
         let destination = root.appendingPathComponent("Cut test "+UUID().uuidString)
         try LocalStore.directory(destination)
