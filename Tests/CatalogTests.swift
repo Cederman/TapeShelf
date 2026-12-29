@@ -2,6 +2,121 @@
 import Foundation
 
 enum CatalogTests {
+    private static func checkTapeDetails(_ session: ArchiveSession, folder: URL, root: URL) throws {
+        let store = CatalogStore(directory:root.appendingPathComponent("Label shelf"))
+        var book = FamilyCatalog()
+        let id = try book.include(session,at:folder)
+        let legacy = TapeLabel(name:"Summer",about:"Harbour",notes:"One old note\non two lines")
+        let encoded = try JSONEncoder().encode(legacy)
+        var label = try JSONDecoder().decode(TapeLabel.self,from:encoded)
+        precondition(label.noteEntries == [legacy.notes])
+        label.noteEntries += ["Söndag\nLighthouse", "Sailing lesson", "Sailing lesson"]
+        book.tapes[0].label = label
+        book.selected = id
+        book.focused = session.id
+        book = try store.commit(book)
+        let first = try store.load()
+        precondition(first.tapes[0].label == label)
+        for word in ["Harbour","old note","lighthouse","sailing"] {
+            precondition(first.visible(search:word,states:[:]).map(\.id) == [id])
+        }
+        var tooLong = label
+        tooLong.noteEntries = [String(repeating:"A",count:32_000),"B"]
+        do { try tooLong.validate(); fatalError("Ignored the combined notes limit.") } catch {}
+        let live = first.tapes[0]
+        var changed = live
+        changed.label.name = "Another title"
+        do { try book.removeTape(changed); fatalError("Accepted a stale selection.") } catch {}
+        try book.removeTape(book.tapes[0])
+        book = try store.commit(book)
+        let reopened = try store.load()
+        precondition(reopened.selected == nil && reopened.focused == nil && reopened.tapes.isEmpty)
+        precondition(reopened.removed.first?.label == label && reopened.visible(search:"sailing",states:[:]).isEmpty)
+        let visibleOnDisk = CatalogStore.refresh(FamilyCatalog(),roots:[root])
+        precondition(visibleOnDisk.catalog.positions(session.id) != nil)
+        let refreshed = CatalogStore.refresh(reopened,roots:[root])
+        precondition(refreshed.catalog.positions(session.id) == nil)
+        let background = CatalogStore.refresh(reopened,specific:[folder])
+        precondition(background.catalog.positions(session.id) == nil)
+        let added = CatalogStore.refresh(reopened,specific:[folder],restoreRemoved:true)
+        precondition(added.catalog.tapes.first?.label == label && added.catalog.removed.isEmpty)
+        try book.restoreTape(id)
+        precondition(book.tapes[0].label == label && book.removed.isEmpty)
+        let oldCode = book.tapes[0].code
+        book.tapes[0].takes[0].path = root.appendingPathComponent("Unavailable/Capture").path
+        book = try store.commit(book)
+        let missing = book.tapes[0]
+        try book.removeTape(missing)
+        book = try store.commit(book)
+        try book.restoreTape(id)
+        book = try store.commit(book)
+        precondition(book.tapes[0] == missing && book.tapes[0].code == oldCode)
+        print("PASS old multiline notes, independent duplicate entries, search and restore, explicit re-add, stale removal and a missing recording.")
+
+        var sibling = session
+        sibling.id = UUID()
+        try book.include(sibling,at:folder)
+        let group = book.tapes[0]
+        precondition(group.takes.count == 2)
+        book.selected = group.id
+        book.focused = sibling.id
+        book.review = ReviewLocation(clip:sibling.id,key:"test",path:folder.path,time:0,page:"Tape",
+            zoomed:false,center:0,chapter:nil,gap:nil,note:nil,notesExpanded:false,included:[],
+            trimDraft:nil,muted:true,stereo:false)
+        book.replay = book.review
+        try book.removeTape(group)
+        precondition(book.review == nil && book.replay == nil && book.focused == nil)
+        var newPass = sibling
+        newPass.id = UUID()
+        let newID = try book.include(newPass,at:folder)
+        precondition(newID != group.id && book.removed.count == 1)
+        try book.restoreTape(group.id)
+        try book.validate()
+        precondition(book.tapes.count == 2 && book.tapes.last == group)
+        var emptyCard = group
+        emptyCard.takes = []
+        book.tapes[1] = emptyCard
+        try book.removeTape(emptyCard)
+        try book.restoreTape(emptyCard.id)
+        precondition(book.tapes.last == emptyCard)
+        print("PASS grouped clips, a new pass while removed, stale review positions and an orphan label with no clips.")
+    }
+
+    // Consecutive removals must keep every Restore action, including
+    // when several missing tapes have the same title as a playable one.
+    private static func checkRemovedList(_ session: ArchiveSession, folder: URL, root: URL) throws {
+        let store = CatalogStore(directory:root.appendingPathComponent("Removed shelf"))
+        var book = FamilyCatalog()
+        book.selected = try book.include(session,at:folder)
+        book.focused = session.id
+        for i in 1...5 {
+            var offline = session
+            offline.id = UUID()
+            offline.tapeID = UUID()
+            try book.include(offline,at:root.appendingPathComponent("Unavailable \(i)/Capture"))
+            book.tapes[i].label.noteEntries = ["Same sleeve","Entry \(i)"]
+        }
+        _ = try store.commit(book)
+        book = try store.load()
+        let active = book.tapes[0], missing = Array(book.tapes.dropFirst())
+        let snapshot = CatalogStore.refresh(book)
+        precondition(snapshot.entries[session.id]?.state.canReview == true)
+        for card in missing {
+            precondition(snapshot.entries[card.takes[0].id]?.state == .missing)
+            try book.removeTape(card)
+            book = try store.commit(book)
+        }
+        book = try store.load()
+        precondition(book.tapes == [active] && book.focused == session.id && book.selected == active.id)
+        precondition(book.removed == Array(missing.reversed()))
+        try book.restoreTape(missing[2].id)
+        _ = try store.commit(book)
+        let reopened = try store.load()
+        precondition(reopened.tapes == [active,missing[2]])
+        precondition(reopened.removed == book.removed && reopened.removed.count == 4)
+        print("PASS five offline tapes removed, one restored by ID after reload, matching playable tape unchanged.")
+    }
+
     private static func checkFootprints(_ session: ArchiveSession, under root: URL) throws {
         let a = root.appendingPathComponent("Sizes A",isDirectory:true)
         let b = root.appendingPathComponent("Sizes B",isDirectory:true)
@@ -41,6 +156,8 @@ enum CatalogTests {
         let local = root.appendingPathComponent("Standalone tests",isDirectory:true)
         try LocalStore.directory(local)
         try checkFootprints(session,under:local)
+        try checkTapeDetails(session,folder:folder,root:root)
+        try checkRemovedList(session,folder:folder,root:local)
         let store = CatalogStore(directory:local.appendingPathComponent("Library",isDirectory:true))
         let empty = try store.load()
         precondition(empty.tapes.isEmpty)

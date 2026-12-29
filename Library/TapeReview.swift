@@ -45,6 +45,8 @@ private struct SelectableNote<Content: View>: View {
 struct TapeReview: View {
     @ObservedObject var model: ShelfModel
     let tape: TapeCard
+    let editLabel: (LabelRequest.Field) -> Void
+    let remove: (TapeCard) -> Void
     @ObservedObject var player: FamilyPlayer
     @ObservedObject private var desk: ReviewDesk
     @State private var bookmark = false
@@ -61,11 +63,14 @@ struct TapeReview: View {
     // Build the sorted note list only on a change to the shelf or capture,
     // not on the 10 Hz player clock.
     private let marks: [RibbonNote]
-    init(model: ShelfModel, tape: TapeCard, player: FamilyPlayer) {
+    init(model: ShelfModel, tape: TapeCard, player: FamilyPlayer,
+         editLabel: @escaping (LabelRequest.Field) -> Void, remove: @escaping (TapeCard) -> Void) {
         self.model = model
         draft = model.reviewDraft
         desk = model.reviewDraft.desk
         self.tape = tape
+        self.editLabel = editLabel
+        self.remove = remove
         self.player = player
         marks = model.reviewNotes
     }
@@ -109,7 +114,7 @@ struct TapeReview: View {
             let master = fromFile && player.message == nil ? player.master : nil
             let fixture = desk.fixture && !desk.tiles.isEmpty
             if master == nil && !fixture {
-                ReviewRoom(model:model,clip:clip,message:player.message,height:height,editingRange:draft.changing)
+                ReviewRoom(model:model,clip:clip,message:player.message,height:height,editingRange:draft.changing,remove:remove)
             }
             if let master {
                 if let message = player.tvMessage {
@@ -297,7 +302,8 @@ struct TapeReview: View {
         let pieces = playbackLimit == nil && !draft.changing && tape.duration > 40 && (desk.fixture || canShow)
             ? tape.edits.sections(duration:tape.duration) : []
         return VStack(spacing:compact ? 5 : 8) {
-            TimelineTools(model:model,desk:desk,player:player,draft:draft,clip:tape,pieces:pieces,tight:tight)
+            TimelineTools(model:model,desk:desk,player:player,draft:draft,clip:tape,pieces:pieces,
+                          tight:width < (style.large ? 1_170 : 1_060))
             if desk.zoomed { overview(tape) }
             ActivityTrack(desk:desk,player:player,notes:notes,plan:tape.edits,
                           trim:showRange ? effectiveTrim : ClipRange(),compact:compact,canSwitchTools:!draft.changing) { flag in
@@ -467,6 +473,11 @@ struct TapeReview: View {
     private func sidebar(_ items: [RibbonNote]) -> some View {
         VStack(alignment:.leading,spacing:13) {
             let single = tape.takes.count == 1
+            if model.alternate == nil {
+                TapeDescription(tape:tape,expanded:$draft.showNotes,edit:editLabel)
+                    .disabled(model.busy)
+                Divider()
+            }
             HStack {
                 Button {
                     draft.captureDetails.toggle()
@@ -517,13 +528,6 @@ struct TapeReview: View {
             }
             if let clip, let project = clip.project {
                 ProjectNotes(model:model,clip:clip,notes:project.notes)
-            }
-            if !tape.label.notes.isEmpty || !tape.label.about.isEmpty {
-                DisclosureGroup("Tape notes",isExpanded:$draft.showNotes) {
-                    Text([tape.label.about,tape.label.notes].filter { !$0.isEmpty }.joined(separator:"\n"))
-                        .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
-                        .frame(maxWidth:.infinity,alignment:.leading)
-                }.tint(Sleeve.teal)
             }
             if !single {
                 HStack {
@@ -766,7 +770,14 @@ struct TapeReview: View {
         GeometryReader { geo in
             if let clip { workstation(clip,size:geo.size).id(ObjectIdentifier(draft)) }
             else {
-                Text("This tape has notes but no clips. Use Capture Again to add one.").padding()
+                ScrollView {
+                    VStack(alignment:.leading,spacing:14) {
+                        TapeDescription(tape:tape,expanded:$draft.showNotes,edit:editLabel)
+                        Text("This tape has no clips. Use Capture Again to add one.")
+                        Button("Remove from Archive…") { remove(tape) }
+                            .buttonStyle(PaperKey(compact:true)).disabled(!model.canRemove(tape))
+                    }.padding()
+                }
             }
         }
         .onReceive(player.position.$ms.dropFirst()) { ms in

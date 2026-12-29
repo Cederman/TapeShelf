@@ -37,6 +37,12 @@ If the warning is about an unverified developer and you trust the download, try 
 
 [Storage and recording](docs/RECORDING.md) · [Replay during capture](docs/RECORDING.md#watch-while-recording) · [Watch on TV](docs/ARCHIVE.md#watch-on-an-airplay-tv) · [Back up the whole folder](docs/ARCHIVE.md#move-or-back-up)
 
+## Organize your tapes
+
+Open a tape in **Archive** (⌘2). Click the title, type a new name and press Return. On the **Tape** tab, add a [description and separate notes](docs/ARCHIVE.md#label-a-tape) for the writing on the cassette and sleeve. Press **⌘F** in Archive to search the notes.
+
+To clear a missing entry, Control-click the tape and choose [Remove from Archive…](docs/ARCHIVE.md#remove-a-tape-from-archive). All recording files stay on disk. Choose **Add → Removed Tapes… → Restore** to bring the entry back.
+
 ## Find a scene again
 
 While you record, Tape Shelf uses Apple’s Vision framework on your Mac to look for scene changes in each verified part. Open **Archive** (⌘2), choose a recording and open **Chapters**. The first chapter covers the opening. Use **Find Scenes** or **Scan Again** to check the whole tape again.
@@ -47,9 +53,11 @@ Choose **Preview transition** to watch both sides of a change. The player return
 
 Open a recording in **Archive**. Drag the playhead, then choose **Add Chapter** and type a name. To skip a scene in a PAL recording, **Split** (⌘B) at each end, select the middle section under the pictures and choose **Exclude**. Drag the mint handles to trim the beginning or end.
 
-After your first cut, choose **Edited** to watch the shorter version on your Mac. Tape Shelf saves the edits in the project and plays the original files directly. Editing a 50 GB recording takes no extra movie file and frees no disk space.
+After your first cut, choose **Edited** to watch the shorter version on your Mac. Tape Shelf saves the edits in the project and plays the original files directly. Excluding a scene from a 50 GB recording leaves the 50 GB on disk.
 
-Use **Export…** (⌘E) only when you want a separate file. **Edited MP4** applies your cuts and moves chapters to match. **Excerpt MP4** takes a range from the original. **Full MKV** keeps all footage and needs space for another full-size movie.
+To [free up space without exporting](docs/SMART-TRIM.md#free-up-space-without-exporting), look above the timeline. **Delete Excluded Parts…** shows how much space you could free. Click it to review all the striped sections on the open clip. The final confirmation permanently deletes them from the original recording. This works on finished PAL projects on a local APFS drive.
+
+Use **Export…** (⌘E) when you want a separate file. **Edited MP4** applies your cuts and moves chapters to match. **Excerpt MP4** takes a range from the original. **Full MKV** includes everything still in the recording, even sections marked **Excluded**, and needs space for another full-size movie.
 
 [Review chapter starts](docs/SMART-TRIM.md#find-chapters) · [Check a cut](docs/SMART-TRIM.md#review-a-cut) · [Choose an export](docs/ARCHIVE.md#export-a-movie)
 

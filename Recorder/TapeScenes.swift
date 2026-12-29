@@ -31,6 +31,11 @@ struct ChapterEvidence: Codable, Equatable, Sendable {
     let beforeMS: Int?
     let kind: TapeChapter.Kind
 
+    init(beforeMS: Int?, kind: TapeChapter.Kind) {
+        self.beforeMS = beforeMS
+        self.kind = kind
+    }
+
     init(_ scene: TapeChapter) {
         beforeMS = scene.beforeMS
         kind = scene.kind

@@ -107,6 +107,19 @@ enum ProjectTests {
         let unchanged = catalog
         let other = try CatalogStore.openProject(duplicate,in:&catalog)
         precondition(other.location == .copy && other.take.document == duplicate && catalog == unchanged)
+        // The removed shelf must not silently switch to a backup that
+        // shares the original recording ID. Reopen the original to restore.
+        var removed = reloaded
+        removed.tapes[0].label.noteEntries = ["Side label", "Box label"]
+        let card = removed.tapes[0]
+        try removed.removeTape(card)
+        let hidden = removed
+        let backup = try CatalogStore.openProject(duplicate,in:&removed)
+        precondition(backup.location == .copy && removed == hidden)
+        let reopened = try CatalogStore.openProject(file,in:&removed)
+        precondition(reopened.location == .archive && removed.removed.isEmpty)
+        precondition(removed.tapes[0].label == card.label && removed.tapes[0].takes[0].project == saved)
+        print("PASS opening a backup kept the original off the shelf. Opening the original restored the label and current project.")
         let moved = root.appendingPathComponent("Moved family recording",isDirectory:true)
         try fm.moveItem(at:original,to:moved)
         let movedFile = moved.appendingPathComponent(RecordingFolder.projectName)

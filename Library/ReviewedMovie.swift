@@ -224,10 +224,12 @@ struct ExportSheet: View {
             RangeEditor(duration:clip.duration,trim:$range)
             Button("Full Clip") { range = ClipRange() }.disabled(!range.trimmed)
         case .full:
-            Text("Creates another full-size movie. It keeps the original picture, sound and chapter times, even in sections you excluded.")
+            Text(clip.edits.removals.isEmpty
+                 ? "Creates a full-size movie with the current recording’s picture, sound and chapter times."
+                 : "Creates another full-size movie. It includes all sections still marked Excluded.")
                 .font(style.body.weight(.medium)).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
             if !clip.edits.removals.isEmpty {
-                Text("To watch your cuts without saving another movie, close Export and choose Edited in the player.")
+                Text("To preview your cuts, close Export and choose Edited. To shorten the original, choose Delete Excluded Parts above the timeline.")
                     .font(style.label).fixedSize(horizontal:false,vertical:true)
             }
             ForEach(plan.markers,id:\.startMS) { marker in

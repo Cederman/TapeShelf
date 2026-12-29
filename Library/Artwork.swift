@@ -113,6 +113,7 @@ struct ArchiveMasthead: View {
     @ObservedObject var model: ShelfModel
     @Environment(\.studio) private var studio
     @Binding var locations: Bool
+    @Binding var showRemoved: Bool
     let height: CGFloat
     @Environment(\.readingStyle) private var style
     private var compact: Bool { height < 128 }
@@ -120,7 +121,7 @@ struct ArchiveMasthead: View {
     private func inventory(_ book: ArchiveSummary) -> some View {
         HStack(spacing:10) {
             if model.loading && book.count == 0 { Text("Opening the shelf…") }
-            else if book.count == 0 { Text("Ready for your first recording") }
+            else if book.count == 0 { Text(model.index.removed.isEmpty ? "Ready for your first recording" : "No tapes on the shelf") }
             else {
                 Text(book.tapes).fontWeight(.semibold)
                 if book.duration > 0 {
@@ -142,6 +143,9 @@ struct ArchiveMasthead: View {
         TapeMenu(name:"Add recordings or manage locations") {
             Button("Add Recording…") { model.importFolder(collection:false) }
             Button("Add Location…") { model.importFolder(collection:true) }
+            if !model.index.removed.isEmpty {
+                Button("Removed Tapes…") { showRemoved = true }
+            }
             Button("Locations…") { locations = true }
             Button("Show Shelf Index") { model.revealIndex() }
             Divider()

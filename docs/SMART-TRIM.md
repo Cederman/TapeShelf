@@ -1,6 +1,6 @@
 # Smart Trim and Chapters
 
-Press **⌘2**, open a tape and select a recording. The timeline always shows the original time. Choose **Add Chapter** to name a scene or **Chapters** (⌥⌘3) to browse scenes. For PAL recordings, use **Split** and **Trim** above the timeline or open **Smart Trim** (⌥⌘2) for suggestions. The original files stay intact.
+Press **⌘2**, open a tape and select a recording. The timeline shows the recording’s own clock. Choose **Add Chapter** to name a scene or **Chapters** (⌥⌘3) to browse scenes. For PAL recordings, use **Split** and **Trim** above the timeline or open **Smart Trim** (⌥⌘2) for suggestions. These edits are reversible until you [permanently delete excluded footage](#free-up-space-without-exporting).
 
 [Read the timeline](#read-the-recording) · [Find chapters](#find-chapters) · [Review a cut](#review-a-cut) · [Choose an export](ARCHIVE.md#export-a-movie)
 
@@ -48,7 +48,20 @@ The project saves your decisions separately from the measurements. A valid, fini
 
 On a noisy tape the picture can look black while the signal graph shows movement. **Dark and quiet** points to at least a minute of very dark, moving picture with low sound and no tape flag. A faulty reading or louder passage breaks the interval. Check what happens on both sides and look for a later return to picture. **Select Likely Blanks** always leaves these intervals alone. After a trim, Smart Trim checks the remaining dark stretches. Only stretches lasting at least a minute stay on this list.
 
-For a long ending, find the last frame you want to keep. Leave a little room after the last sound and choose **Trim → Trim End to Here**. Watch the ending in **Edited**. The cut saves time during playback. It frees no disk space. Keep the numbered parts and their indexes together, even if a part looks blank.
+For a long ending, find the last frame you want to keep. Leave a little room after the last sound and choose **Trim → Trim End to Here**. Watch the ending in **Edited**. This changes playback only. Keep the numbered parts and their indexes together, even if a part looks blank.
+
+## Free up space without exporting
+
+1. Open the original clip in **Archive**. Use **Q** to exclude everything before the current frame or **W** to exclude everything after it. For a scene in the middle, [split twice and exclude the section](#cut-by-hand). Repeat for other scenes.
+2. Watch **Edited** and check the joins. Look at **all the coral stripes**. Select any section you want back and choose **Restore**. The playhead, the current selection, suggested cuts and excerpt In and Out points do not choose what gets deleted.
+3. Check **Delete Excluded Parts…** above the timeline. The estimate updates when you exclude or restore a section. Click the button to review the recording and the length you’ll keep. Expand the details for exact times and temporary space. Adjacent exclusions at the end appear together as one ending. **Cancel** or **Esc** returns to the editor.
+4. Confirm permanent deletion only if you can give up every excluded section on this clip. Keep the drive connected. You can cancel during verification. Once Tape Shelf starts updating Archive, **Undo** and **Restore** cannot recover that footage.
+
+The same clip reopens with a shorter clock. A cut from 0:22 to 0:41 makes the old 0:41 frame appear at 0:22. A chapter at 1:04 moves to 0:45. Saved chapters and bookmarks inside an exclusion block the cut. Adjust the boundary or move the marker first. Earlier movies and other clips stay as they were. A future **Full MKV** contains only the footage left in this recording.
+
+This needs a finished, verified PAL project with its original files on a local APFS drive. Tape Shelf shares storage for intact parts and writes only the media needed at the cuts. It checks picture, sound and the project before updating Archive. A cut across a signal gap may need a nearby frame. The size change measures recording files. Backups, disk snapshots and shared files can reduce the space the drive frees.
+
+If work is interrupted, reconnect the same drive and choose **Refresh** in Archive. Keep the project and its hidden temporary files in place until the check finishes.
 
 ## Check an interrupted take
 

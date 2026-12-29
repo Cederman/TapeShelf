@@ -55,7 +55,10 @@ struct ArchiveView: View {
     @Environment(\.studioCommands) private var commands
     @ObservedObject var model: ShelfModel
     @Environment(\.studio) private var studio
-    @State private var edit = false
+    @State private var edit: LabelRequest?
+    @State private var removing: TapeCard?
+    @State private var justRemoved: UUID?
+    @State private var showRemoved = false
     @State private var locations = false
     @State private var confirmRecovery = false
     // The field and a tape share one responder. Clearing a separate field
@@ -76,7 +79,7 @@ struct ArchiveView: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     private func returnToShelf() {
         guard model.inReview, !model.showingExport, !model.reviewDraft.changing,
-              !edit, !locations, !confirmRecovery, model.reviewDraft.desk.saveName(model) else { return }
+              edit == nil, removing == nil, !locations, !confirmRecovery, model.reviewDraft.desk.saveName(model) else { return }
         resumeFocus = model.index.selected
         model.back()
     }
@@ -87,9 +90,23 @@ struct ArchiveView: View {
         return states.isEmpty ? .missing : .ready
     }
 
+    private func editLabel(_ field: LabelRequest.Field, for id: UUID? = nil) {
+        guard !model.busy, model.alternate == nil, model.reviewDraft.desk.saveName(model),
+              let tape = model.index.tapes.first(where:{ $0.id == (id ?? model.index.selected) }) else { return }
+        model.player.pause()
+        edit = LabelRequest(tape,field)
+    }
+
+    private func askToRemove(_ tape: TapeCard) {
+        guard model.canRemove(tape), model.reviewDraft.desk.saveName(model),
+              let current = model.index.tapes.first(where:{ $0.id == tape.id }) else { return }
+        model.player.pause()
+        removing = current
+    }
+
     private var reviewHeader: some View {
         DeskHeader(model:model,draft:model.reviewDraft,desk:model.reviewDraft.desk,
-                   standalone:studio == nil,back:returnToShelf,label:{ edit = true })
+                   standalone:studio == nil,back:returnToShelf,label:{ editLabel(.title) },remove:askToRemove)
     }
     private var filters: some View {
         HStack(spacing:10) {
@@ -201,7 +218,7 @@ struct ArchiveView: View {
     }
 
     private func move(_ key: KeyPress, _ tape: TapeCard, _ layout: ShelfNavigation) -> KeyPress.Result {
-        guard !searching, !model.busy, !edit, !locations, !confirmRecovery,
+        guard !searching, model.renaming == nil, !model.busy, edit == nil, removing == nil, !showRemoved, !locations, !confirmRecovery,
               key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]) else { return .ignored }
         if key.key == .return { model.openResult(tape); return .handled }
         let direction: ShelfNavigation.Direction
@@ -293,6 +310,11 @@ struct ArchiveView: View {
         return basic.onKeyPress(keys:keys) { key in
                 move(key,tape,layout)
             }
+            .onDeleteCommand {
+                guard focused == tape.id, model.renaming == nil, edit == nil, removing == nil, !showRemoved,
+                      !locations, !confirmRecovery else { return }
+                askToRemove(tape)
+            }
             // A lazy button can be absent until the scroll completes. Let
             // the destination request focus as soon as it actually exists.
             .onChange(of:resumeFocus == tape.id,initial:true) { _,pending in
@@ -308,12 +330,15 @@ struct ArchiveView: View {
             }
             .contextMenu {
                 Button(hit?.action ?? "Review") { model.openResult(tape) }
-                Button("Edit Tape…") { model.select(tape,show:false); edit = true }.disabled(model.busy)
+                Button("Edit Tape Label…") { editLabel(.title,for:tape.id) }.disabled(model.busy)
                 Button("Capture Again…") {
                     guard model.canPlanRecording else { return }
                     model.select(tape,show:false)
                     if model.current?.id == tape.id { model.capture(again:true) }
                 }.disabled(!model.canPlanRecording)
+                Divider()
+                Button("Remove from Archive…",role:.destructive) { askToRemove(tape) }
+                    .disabled(!model.canRemove(tape))
             }
     }
 
@@ -377,9 +402,14 @@ struct ArchiveView: View {
                 HStack(spacing:width < 790 ? 24 : 45) {
                     SleeveArrival()
                     VStack(alignment:.leading,spacing:12) {
-                        Text("A place for your tapes").font(Paper.title(width < 790 ? 25 : 30)).tapeHeading()
-                        Text("Start a recording or add an existing folder. You can group several captures under one tape label.")
-                            .foregroundStyle(Sleeve.muted).frame(maxWidth:355,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+                        if model.index.removed.isEmpty {
+                            Text("A place for your tapes").font(Paper.title(width < 790 ? 25 : 30)).tapeHeading()
+                            Text("Start a recording or add an existing folder. You can group several captures under one tape label.")
+                                .foregroundStyle(Sleeve.muted).frame(maxWidth:355,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+                        } else {
+                            Text("No tapes in Archive").font(Paper.title(width < 790 ? 25 : 30)).tapeHeading()
+                            Button("Removed Tapes…") { showRemoved = true }.buttonStyle(PaperKey())
+                        }
                         HStack(spacing:10) {
                             Button("Add Recording…") { model.importFolder(collection:false) }.buttonStyle(PaperKey())
                             Button("Record a Tape…") { model.capture(again:false) }.buttonStyle(ActionKey(ink:Sleeve.red))
@@ -491,7 +521,7 @@ struct ArchiveView: View {
         VStack(spacing:0) {
             if model.inReview { reviewHeader }
             else {
-                ArchiveMasthead(model:model,locations:$locations,height:coverHeight)
+                ArchiveMasthead(model:model,locations:$locations,showRemoved:$showRemoved,height:coverHeight)
                 if !model.index.tapes.isEmpty { filters }
             }
             Divider()
@@ -537,8 +567,20 @@ struct ArchiveView: View {
                 MovieReceipt(file:url) { model.latest = nil }
                     .padding(.horizontal,18).padding(.vertical,8).background(Paper.recess)
             }
+            if !model.inReview, let id = justRemoved, let card = model.index.removed.first(where:{ $0.id == id }) {
+                HStack(spacing:10) {
+                    Text("Removed “\(card.label.name)” from Archive").lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength:4)
+                    Button("Undo") {
+                        if model.restoreToArchive(id) { justRemoved = nil; resumeFocus = id }
+                    }.buttonStyle(PaperKey(compact:true)).disabled(!model.canManageTapes)
+                        .accessibilityLabel("Undo removal")
+                    Button { justRemoved = nil } label: { Image(systemName:"xmark") }
+                        .buttonStyle(.plain).accessibilityLabel("Dismiss removal notice")
+                }.font(style.label).padding(.horizontal,20).padding(.vertical,8).background(Paper.recess)
+            }
             if model.inReview, let tape = model.current {
-                TapeReview(model:model,tape:tape,player:model.player)
+                TapeReview(model:model,tape:tape,player:model.player,editLabel:{ editLabel($0) },remove:askToRemove)
             } else { collection }
             if !model.inReview && !model.index.tapes.isEmpty {
                 Divider()
@@ -552,9 +594,8 @@ struct ArchiveView: View {
                         Image(systemName:isSelected ? "checkmark.circle.fill" : "hand.point.up.left")
                             .foregroundStyle(Sleeve.teal).accessibilityHidden(true)
                         VStack(alignment:.leading,spacing:2) {
-                            Text(tape.label.name).font(style.label.weight(.semibold)).foregroundStyle(Sleeve.ink)
-                                .lineLimit(1).truncationMode(.middle).help(tape.label.name)
-                                .accessibilityLabel((isSelected ? "Selected tape, " : "Tape, ") + tape.label.name)
+                            TapeTitle(model:model,tape:tape,compact:true)
+                                .foregroundStyle(Sleeve.ink).id(tape.id)
                             if let missing {
                                 let path = missing.savedFolderPath
                                 Label(path,systemImage:"folder").font(style.note)
@@ -579,6 +620,13 @@ struct ArchiveView: View {
                                 .buttonStyle(PaperKey(compact:true,emphasized:true)).disabled(model.fileBusy)
                                 .fixedSize().help("Choose the folder for " + tape.label.name + ". Tape Shelf checks the files before reconnecting.")
                         } else { TapeBadge(state:badge(tape)) }
+                        if !searching {
+                            Button("Remove…") { askToRemove(tape) }
+                                .buttonStyle(PaperKey(compact:true)).fixedSize()
+                                .disabled(!model.canRemove(tape))
+                                .accessibilityLabel("Remove from Archive…")
+                                .help("Remove this tape from Archive and keep the recording files")
+                        }
                         if (isSelected && !searching) || (hit != nil && model.visible.count == 1) {
                             Button { model.openResult(tape) } label: {
                                 HStack(spacing:6) {
@@ -599,9 +647,25 @@ struct ArchiveView: View {
                  .background(Paper.sheet)
             }
         }.background(Paper.base).foregroundStyle(Sleeve.ink).environment(\.colorScheme,.dark)
-            .sheet(isPresented:$edit) {
-                if let tape = model.current { LabelSheet(model:model,id:tape.id,label:tape.label) }
+            .sheet(item:$edit) { request in
+                LabelSheet(model:model,request:request)
             }.sheet(isPresented:$locations) { LocationSheet(model:model) }
+            .sheet(item:$removing) { tape in
+                RemoveTapeSheet(model:model,tape:tape) {
+                    control = nil
+                    resumeFocus = nil
+                    justRemoved = tape.id
+                }
+            }
+            .sheet(isPresented:$showRemoved) {
+                RemovedTapesSheet(model:model) { id in
+                    justRemoved = nil
+                    resumeFocus = id
+                }
+            }
+            .sheet(item:$model.trimReview,onDismiss:model.trimDismissed) { review in
+                TrimReviewSheet(model:model,review:review)
+            }
             .alert("Restore the previous shelf index?",isPresented:$confirmRecovery) {
                 Button("Cancel",role:.cancel) {}
                 Button("Restore Index") { model.restoreIndex() }

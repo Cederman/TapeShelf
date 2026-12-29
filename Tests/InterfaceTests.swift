@@ -346,6 +346,15 @@ import SwiftUI
         print("PASS mounted cursor at 23, 69 and 46 s, zoom follows 81 s, 250 distinct ticks without a full-player redraw.")
     }
 
+    private static func until(_ ready: () -> Bool) throws {
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            if ready() { return }
+            RunLoop.main.run(until:Date().addingTimeInterval(0.002))
+        }
+        throw ArchiveError("Timeout waiting for the synthetic shelf.")
+    }
+
     static func archiveResponsiveness() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("SlowShelf-\(UUID().uuidString)")
         try LocalStore.directory(root)
@@ -353,14 +362,6 @@ import SwiftUI
         let db = CatalogStore(directory:root.appendingPathComponent("Index"))
         let model = ShelfModel(screen:fixture(),store:db,movies:root.appendingPathComponent("Movies"))
         try LocalStore.directory(model.movies)
-        func until(_ ready: () -> Bool) throws {
-            let end = Date().addingTimeInterval(5)
-            while Date() < end {
-                if ready() { return }
-                RunLoop.main.run(until:Date().addingTimeInterval(0.002))
-            }
-            throw ArchiveError("Timeout waiting for the synthetic shelf.")
-        }
         model.boot()
         try until { !model.busy }
         let start = DispatchSemaphore(value:0), resume = DispatchSemaphore(value:0)
@@ -568,7 +569,11 @@ import SwiftUI
 
     static func missingRecordings() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Missing-\(UUID().uuidString)")
+        try LocalStore.directory(root)
+        defer { try? FileManager.default.removeItem(at:root) }
         let model = ShelfModel(screen:fixture(),store:CatalogStore(directory:root),movies:root)
+        model.boot()
+        try until { !model.busy }
         precondition(!model.results.allFoldersMissing)
         let names = ["Beach day","School play","Snow in April","New Year","Camping"]
         for (i,name) in names.enumerated() {
@@ -595,6 +600,11 @@ import SwiftUI
             try render(ArchiveView(model:model),as:"folders-"+layout.rawValue,width:706,height:522,enhanced:true)
         }
         model.select(first)
+        precondition(model.canRemove(first))
+        model.blocked = true
+        precondition(!model.canRemove(first))
+        model.blocked = false
+        try render(RemoveTapeSheet(model:model,tape:first,removed:{}),as:"remove-offline",width:492,height:370,enhanced:true)
         try render(ArchiveView(model:model),as:"folder-detail",width:1060,height:784)
         try render(ArchiveView(model:model),as:"folder-detail-large",width:706,height:522,enhanced:true)
         model.back()
@@ -608,6 +618,12 @@ import SwiftUI
         precondition(!model.results.allFoldersMissing && model.visible.count == 4)
         model.entries[link.id] = ShelfEntry(state:.missing)
         precondition(model.results.allFoldersMissing && model.visible.count == 5)
+        model.entries[link.id]?.state = .busy
+        precondition(!model.canRemove(first))
+        model.entries[link.id]?.state = .missing
+        precondition(model.removeFromArchive(first))
+        precondition(model.visible.count == 4 && model.index.removed == [first])
+        try render(RemovedTapesSheet(model:model,restored:{ _ in }),as:"removed-tapes",width:525,height:440,enhanced:true)
         model.index.tapes[0].takes = []
         precondition(model.results.allFoldersMissing)
         for i in model.index.tapes.indices { model.index.tapes[i].takes = [] }
@@ -758,6 +774,17 @@ import SwiftUI
         }
         try render(ArchiveView(model:model),as:"review-regular",width:1060,height:784)
         try render(ArchiveView(model:model),as:"review-large",width:706,height:522,enhanced:true)
+        if let card = model.current, let i = model.index.tapes.firstIndex(where:{ $0.id == card.id }) {
+            defer { model.index.tapes[i].label = card.label }
+            model.index.tapes[i].label.about = "Summer by the sea"
+            model.index.tapes[i].label.noteEntries = ["The first crossing\nTuesday evening", "Concert on the pier", "Last ferry"]
+            let request = LabelRequest(model.current!,.note(1))
+            for large in [false,true] {
+                let suffix = large ? "-large" : ""
+                try render(ArchiveView(model:model),as:"description"+suffix,width:large ? 706 : 1060,height:large ? 522 : 784,enhanced:large)
+                try render(LabelSheet(model:model,request:request),as:"tape-label"+suffix,width:510,height:520,enhanced:large)
+            }
+        }
         if let clip = model.take, let previous = model.entries[clip.id], var timed = previous.session {
             let desk = model.reviewDraft.desk
             let page = desk.page, activity = desk.activity

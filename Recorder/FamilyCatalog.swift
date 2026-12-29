@@ -30,14 +30,28 @@ struct TapeLabel: Codable, Equatable {
     var filmed = ""          // Optional, YYYY, YYYY-MM or YYYY-MM-DD. No time zone conversion.
     var about = ""
     var notes = ""
+    // The first note keeps its original key. A newline on an older
+    // cassette label is part of the note, never a separator.
+    private(set) var additionalNotes: [String]?
+    var noteEntries: [String] {
+        get { (notes.isEmpty ? [] : [notes]) + (additionalNotes ?? []) }
+        set {
+            notes = newValue.first ?? ""
+            additionalNotes = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
+        }
+    }
     var era: String {
         guard let year = Int(filmed.prefix(4)), year > 0 else { return "Undated" }
         return "\(year/10*10)s"
     }
     func validate() throws {
-        guard name.count <= 200, !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-              about.count <= 2048, notes.count <= 32000 else {
-            throw ArchiveError("Enter a title of 1–200 characters. Keep the description under 2,049 and notes under 32,001 characters.")
+        guard name.count <= 200, !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            throw ArchiveError("Enter a tape title of 1–200 characters.")
+        }
+        guard about.count <= 2048 else { throw ArchiveError("Keep the description within 2,048 characters.") }
+        guard noteEntries.reduce(0,{ $0 + $1.count }) <= 32_000,
+              additionalNotes?.contains(where:\.isEmpty) != true else {
+            throw ArchiveError("Keep the tape notes within 32,000 characters in total.")
         }
         guard !filmed.isEmpty else { return }
         let pieces = filmed.split(separator:"-", omittingEmptySubsequences:false)
@@ -293,7 +307,7 @@ struct TapeCard: Codable, Identifiable, Equatable {
     var code: String { String(id.uuidString.prefix(6)) }
     var searchable: String { searchText(includeTimes:true) }
     func searchText(includeTimes: Bool) -> String {
-        let fields = [label.name,label.filmed,label.about,label.notes,label.format.rawValue,code]
+        let fields = [label.name,label.filmed,label.about,label.format.rawValue,code] + label.noteEntries
         let clips = takes.flatMap { [$0.title,String($0.id.uuidString.prefix(8))] + (includeTimes ? $0.moments.map(\.name) : []) }
         let chapters = includeTimes ? takes.flatMap { $0.edits.chapterList(origin:$0.project?.originMS ?? 0).map(\.title) } : []
         let notes = takes.compactMap { $0.project?.notes }
@@ -356,6 +370,10 @@ struct FamilyCatalog: Codable, Equatable {
     var version = 1
     var revision = UUID()
     var tapes = [TapeCard]()
+    // Removed cards stay out of automatic scans. Keep their labels and
+    // locations so Restore also works with a disconnected drive.
+    private var removedTapes: [TapeCard]?
+    var removed: [TapeCard] { removedTapes ?? [] }
     var roots = [String]()
     var style: ShelfStyle = .shelf
     var sort: ShelfSort = .recent
@@ -374,9 +392,43 @@ struct FamilyCatalog: Codable, Equatable {
         }
         return nil
     }
+
+    // Copies share IDs with their originals. Removing a card from the
+    // shelf must not silently authorize a change to its saved location.
+    func savedLink(_ id: UUID) -> TakeLink? {
+        if let (i,j) = positions(id) { return tapes[i].takes[j] }
+        return removed.lazy.flatMap(\.takes).first { $0.id == id }
+    }
+
     mutating func edit(_ take: UUID, _ change: (inout TakeLink) throws -> Void) throws {
         guard let (i,j) = positions(take) else { throw ArchiveError("The clip is no longer on the shelf.") }
         try change(&tapes[i].takes[j])
+    }
+
+    mutating func removeTape(_ expected: TapeCard) throws {
+        guard let i = tapes.firstIndex(where:{ $0.id == expected.id }), tapes[i] == expected,
+              expected.takes.allSatisfy({ $0.project == $0.originalProject }) else {
+            throw ArchiveError("This tape changed. Review it again before removing it.")
+        }
+        var card = tapes.remove(at:i)
+        // A portable project is loaded from its own file on restore.
+        // Never keep a writable, stale copy in the removed list.
+        for j in card.takes.indices where card.takes[j].portable { card.takes[j].attach(nil) }
+        removedTapes = [card] + removed
+        let clips = Set(card.takes.map(\.id))
+        if selected == card.id { selected = nil; focused = nil }
+        if let focused, clips.contains(focused) { self.focused = nil }
+        if let review, clips.contains(review.clip) { self.review = nil }
+        if let replay, clips.contains(replay.clip) { self.replay = nil }
+    }
+
+    mutating func restoreTape(_ id: UUID) throws {
+        guard let i = removedTapes?.firstIndex(where:{ $0.id == id }),
+              let card = removedTapes?.remove(at:i) else {
+            throw ArchiveError("This tape is no longer in Removed Tapes.")
+        }
+        if removedTapes?.isEmpty == true { removedTapes = nil }
+        tapes.append(card)
     }
 
     // Only UUIDs can associate two passes. Titles and E-180 sleeve labels
@@ -390,6 +442,19 @@ struct FamilyCatalog: Codable, Equatable {
             try tapes[i].takes[j].update(item,at:folder)
             return tapes[i].id
         }
+        // An explicitly opened recording can bring back its original
+        // grouping. Verify identity before changing the removed list.
+        if let card = removed.first(where:{ $0.takes.contains(where:{ $0.id == item.id }) }),
+           let j = card.takes.firstIndex(where:{ $0.id == item.id }) {
+            var link = card.takes[j]
+            guard relink || link.path == folder.path else {
+                throw ArchiveError("Restore the tape from Add → Removed Tapes, then use Locate Recording to switch folders.")
+            }
+            try link.update(item,at:folder)
+            try restoreTape(card.id)
+            tapes[tapes.count-1].takes[j] = link
+            return card.id
+        }
         let take = TakeLink(item,at:folder)
         if let idx = tapes.firstIndex(where:{ $0.id == item.tapeID }) {
             tapes[idx].takes.append(take)
@@ -397,7 +462,9 @@ struct FamilyCatalog: Codable, Equatable {
             let ink = TapeInk.allCases[tapes.count % TapeInk.allCases.count]
             let name = item.title.trimmingCharacters(in:.whitespacesAndNewlines)
             let details = TapeLabel(name:name.isEmpty ? "Untitled VHS" : String(name.prefix(200)),ink:ink)
-            tapes.append(TapeCard(id:item.tapeID,label:details,takes:[take]))
+            let id = removed.contains(where:{ $0.id == item.tapeID }) ? UUID() : item.tapeID
+            tapes.append(TapeCard(id:id,label:details,takes:[take]))
+            return id
         }
         return item.tapeID
     }
@@ -419,14 +486,14 @@ struct FamilyCatalog: Codable, Equatable {
         } else {
             guard tapes[i].takes.count > 1 else { throw ArchiveError("This is already a separate tape.") }
             let clip = tapes[i].takes.remove(at:j)
-            let id = tapes.contains(where:{ $0.id == clip.originalTape }) ? UUID() : clip.originalTape
+            let id = (tapes + removed).contains(where:{ $0.id == clip.originalTape }) ? UUID() : clip.originalTape
             let newName = String(clip.title.prefix(200))
             let card = TapeCard(id:id,label:TapeLabel(name:newName.isEmpty ? "Untitled VHS" : newName,
                 format:tapes[i].label.format,ink:tapes[i].label.ink),takes:[clip])
             tapes.append(card)
             selected = id
         }
-        if tapes[i].takes.isEmpty && tapes[i].label.notes.isEmpty && tapes[i].label.about.isEmpty &&
+        if tapes[i].takes.isEmpty && tapes[i].label.noteEntries.isEmpty && tapes[i].label.about.isEmpty &&
            tapes[i].label.filmed.isEmpty { tapes.remove(at:i) }
         focused = take
     }
@@ -460,11 +527,12 @@ struct FamilyCatalog: Codable, Equatable {
         }
     }
     func validate() throws {
-        let takes = tapes.flatMap(\.takes)
-        guard version == 1, tapes.count <= 100000, takes.count <= 200000,
-              Set(tapes.map(\.id)).count == tapes.count, Set(takes.map(\.id)).count == takes.count,
+        let cards = tapes + removed
+        let takes = cards.flatMap(\.takes)
+        guard version == 1, cards.count <= 100000, takes.count <= 200000,
+              Set(cards.map(\.id)).count == cards.count, Set(takes.map(\.id)).count == takes.count,
               roots.allSatisfy({$0.hasPrefix("/")}) else { throw ArchiveError("Invalid shelf format or repeated tape IDs.") }
-        for tape in tapes {
+        for tape in cards {
             try tape.label.validate()
             for item in tape.takes {
                 if let name = item.projectName {

@@ -43,7 +43,7 @@ extension CatalogStore {
         }
         let project = try RecordingProject.load(file)
         let metadata = TakeLink(metadata:project,file:file)
-        let prior = catalog.positions(metadata.id).map { catalog.tapes[$0.0].takes[$0.1] }
+        let prior = catalog.savedLink(metadata.id)
         let checked: TakeLink
         do {
             if let prior {
@@ -66,8 +66,11 @@ extension CatalogStore {
         }
         let same = prior?.folder.standardizedFileURL.path == checked.folder.standardizedFileURL.path
         if let prior, !same, !locate, !canReconnect(prior) {
+            let notice = catalog.positions(metadata.id) == nil ?
+                "You’re editing a copy. The tape stays in Removed Tapes. Restore it and choose Locate Recording… to switch folders." :
+                "You’re editing a copy. Archive still points to the original. Choose Locate Recording… to switch folders."
             return OpenedProject(take:checked,entry:entry,location:.copy,
-                notice:"You’re editing a copy. Archive still points to the original. Choose Locate Recording… to switch folders.")
+                notice:notice)
         }
         var updated = catalog
         let card = try updated.include(source,at:checked.folder,relink:true)

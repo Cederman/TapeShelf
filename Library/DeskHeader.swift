@@ -9,6 +9,7 @@ struct DeskHeader: View {
     let standalone: Bool
     var back: () -> Void
     var label: () -> Void
+    var remove: (TapeCard) -> Void
     @Environment(\.readingStyle) private var style
 
     private var name: String {
@@ -67,7 +68,7 @@ struct DeskHeader: View {
                     LabeledContent("Exported MP4",value:entry.viewingCopyBytes.map(StorageText.size) ?? "—")
                         .help("Stored separately from the recording files.")
                 }
-                Text("Cuts change playback and the edited MP4. They keep all original files and free no disk space.")
+                Text("Exclude skips footage in edited playback and the edited MP4. To remove it from this recording, choose Delete Excluded Parts above the timeline.")
                     .font(style.label).fixedSize(horizontal:false,vertical:true)
                 Text(total.bytes == nil ? "Refresh Archive when the recording drive is available." :
                     total.complete ? "This total covers the recording parts and their logs. Exports are separate. The drive may report different disk usage." :
@@ -87,20 +88,24 @@ struct DeskHeader: View {
                 if !model.screen.airPickerOpen && !desk.finishTrim(model,commit:false) { back() }
             }) {
                 Image(systemName:"chevron.left").font(.body.weight(.semibold)).frame(width:13)
-            }.keyboardShortcut(desk.popoverOpen ? nil : .cancelAction).buttonStyle(DeckButton(compact:true))
+            }.keyboardShortcut(desk.popoverOpen || model.renaming != nil ? nil : .cancelAction).buttonStyle(DeckButton(compact:true))
                 .disabled(draft.changing)
                 .help(draft.changing ? "Save or cancel the range first." : "Back to the selected tape  Esc")
                 .accessibilityLabel("Back to Archive")
             VStack(alignment:.leading,spacing:1) {
-                Text(name).font(Paper.title(style.large ? 23 : 21)).tapeHeading()
-                    .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle).help(name)
+                if let tape = model.current, model.alternate == nil {
+                    TapeTitle(model:model,tape:tape,compact:false).id(tape.id)
+                } else {
+                    Text(name).font(Paper.title(style.large ? 23 : 21)).tapeHeading()
+                        .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle).help(name)
+                }
                 if let tape = model.current { storage(tape) }
             }
             Spacer(minLength:0)
             PaperChoices(name:"Review tools",options:ReviewPage.allCases,selection:$desk.page,shortcuts:true)
                 .fixedSize(horizontal:true,vertical:false).disabled(model.take == nil || draft.changing)
             Menu {
-                Button("Edit Tape Label…",action:commands(label)).keyboardShortcut("i",modifiers:.command).disabled(model.busy || model.alternate != nil)
+                Button("Edit Tape Label…",action:commands(label)).disabled(model.busy || model.alternate != nil)
                 Button("Capture Again…") { model.capture(again:true) }.disabled(!model.canPlanRecording)
                 if standalone { Button("Show Viewfinder") { model.live() } }
                 Divider()
@@ -109,9 +114,20 @@ struct DeskHeader: View {
                         .disabled((model.ready?.state == .missing && model.alternate == nil) || desk.fixture)
                     Button("Locate Recording…") { model.locate(clip) }.disabled(model.fileBusy || desk.fixture || draft.changing)
                 }
+                if let tape = model.current, model.alternate == nil {
+                    Divider()
+                    Button("Remove from Archive…",role:.destructive) { remove(tape) }
+                        .disabled(!model.canRemove(tape))
+                }
             } label: { Image(systemName:"ellipsis.circle").font(.title3).frame(width:24,height:28) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("More tape actions").help("Edit the tape label, show its folder or locate a recording")
+                .background {
+                    // Keep the shortcut live before the menu is first opened.
+                    Button("",action:commands(label)).keyboardShortcut("i",modifiers:.command)
+                        .disabled(model.busy || model.alternate != nil)
+                        .frame(width:1,height:1).opacity(0).accessibilityHidden(true)
+                }
             Button("Export…",action:commands(export))
                 .buttonStyle(DeckButton(finish:.primary,compact:true))
                 .keyboardShortcut("e",modifiers:.command)

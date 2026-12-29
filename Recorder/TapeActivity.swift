@@ -357,6 +357,7 @@ enum RecordingSignals {
               stats.st_size > 0, stats.st_size <= 512*1024*1024, info.measurements <= 200_000 else {
             throw ArchiveError("The recording log is empty, unsupported or too large to analyse.")
         }
+        let clock = try info.retained.map { try SignalClock($0,length:length) }
         var excluded = exclusions(session,length:length)
         var rows = [TapeSample]()
         let decoder = JSONDecoder()
@@ -381,8 +382,14 @@ enum RecordingSignals {
                 count += 1
                 guard count <= info.measurements, let m = row.reading, let end = row.throughMS,
                       UInt64(m.endHostNS) != nil else { throw invalid }
-                guard end > row.atMS, row.atMS < length else { return }
-                var sample = TapeSample(m,startMS:row.atMS,endMS:min(end,length))
+                guard end > row.atMS else { return }
+                let start: Int
+                if let clock {
+                    guard let moved = clock.time(row.atMS,through:end) else { return }
+                    start = moved
+                } else { start = row.atMS }
+                guard start < length else { return }
+                var sample = TapeSample(m,startMS:start,endMS:min(start+(end-row.atMS),length))
                 if end-row.atMS != m.intervalMS || row.observationOverlapsStart == true {
                     sample.exclude()
                 }
@@ -405,7 +412,11 @@ enum RecordingSignals {
                 rows.append(sample)
             case "disconnected", "usbGap", "timing", "partFailed", "writerError":
                 guard excluded.count < 500_000 else { throw invalid }
-                excluded.append(row.atMS..<max(row.atMS+1,row.throughMS ?? row.atMS))
+                let end = max(row.atMS+1,row.throughMS ?? row.atMS)
+                if let clock {
+                    let start = clock.boundary(row.atMS), until = clock.boundary(end)
+                    if start < until { excluded.append(start..<until) }
+                } else { excluded.append(row.atMS..<end) }
             default: break
             }
         }

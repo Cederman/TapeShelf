@@ -58,6 +58,7 @@ struct CatalogStore: Sendable {
         guard Self.localFolder(directory) else { throw ArchiveError("Cannot reach the local index folder.") }
         let lease = try DiskLease(directory)
         defer { withExtendedLifetime(lease) {} }
+        guard !hasPendingTrim else { throw Self.trimInProgress }
         guard Self.regular(index), (try? load()) == nil else {
             throw ArchiveError("The current index changed. Refresh the archive before trying again.")
         }
@@ -73,12 +74,13 @@ struct CatalogStore: Sendable {
 
     // A project edit can leave the entire local index unchanged. Compare
     // only the stored fields and check both revisions before each save.
-    func commit(_ catalog: FamilyCatalog) throws -> FamilyCatalog {
+    func commit(_ catalog: FamilyCatalog, holding lease: DiskLease? = nil) throws -> FamilyCatalog {
         try catalog.validate()
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         guard Self.localFolder(directory) else { throw ArchiveError("The shelf needs a local Application Support folder.") }
-        let lock = try DiskLease(directory)
+        let lock = try lease ?? DiskLease(directory)
         defer { withExtendedLifetime(lock) {} }
+        if lease == nil, hasPendingTrim { try protectPendingClip(in:catalog) }
         var next = catalog
         var local = catalog
         for i in local.tapes.indices {
@@ -191,7 +193,8 @@ struct CatalogStore: Sendable {
 
     // Read only app-created folders immediately inside the selected roots.
     // A user-chosen single recording can have any name, even after a move.
-    static func refresh(_ catalog: FamilyCatalog, roots: [URL] = [], specific: [URL] = [], exclude: URL? = nil) -> ShelfSnapshot {
+    static func refresh(_ catalog: FamilyCatalog, roots: [URL] = [], specific: [URL] = [], exclude: URL? = nil,
+                        pendingTrim: UUID? = nil, restoreRemoved: Bool = false) -> ShelfSnapshot {
         var result = ShelfSnapshot(catalog:catalog)
         var list = specific
         var seen = Set<String>()
@@ -204,6 +207,7 @@ struct CatalogStore: Sendable {
             list += found.filter { $0.lastPathComponent.hasPrefix("VHS ") }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         }
         let known = Set(catalog.tapes.flatMap(\.takes).map(\.path))
+        let removed = Set(catalog.removed.flatMap(\.takes).map(\.id))
         var scanned = Set<String>()
         for selection in list {
             let url = RecordingFolder.capture(in:selection)
@@ -217,6 +221,9 @@ struct CatalogStore: Sendable {
             }
             do {
                 let item = try ArchiveSession.read(url)
+                // A background capture notification can name a specific
+                // folder too. Only an explicit Add or Open should restore.
+                if removed.contains(item.id) && !(restoreRemoved && specific.contains(selection)) { continue }
                 if let (i,j) = result.catalog.positions(item.id), result.catalog.tapes[i].takes[j].path != path {
                     if specific.contains(selection) || !FileManager.default.fileExists(atPath:result.catalog.tapes[i].takes[j].path) {
                         result.notes.append("Already listed. Use Locate Recording to verify the new folder for \(item.title.prefix(80)).")
@@ -235,6 +242,10 @@ struct CatalogStore: Sendable {
             } catch { result.notes.append(selection.lastPathComponent + ". " + error.localizedDescription) }
         }
         for var take in result.catalog.tapes.flatMap(\.takes) {
+            if take.id == pendingTrim {
+                result.entries[take.id] = ShelfEntry(state:.busy)
+                continue
+            }
             if take.portable, take.finished, localFolder(take.recordingFolder) {
                 do { try take.loadProject() }
                 catch {
