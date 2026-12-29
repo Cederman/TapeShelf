@@ -1,33 +1,39 @@
-**[Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/download/v1.2/TapeShelf.dmg)** · [Install on a Mac](https://github.com/Cederman/TapeShelf/blob/v1.2/README.md#install-on-a-mac) · [Source and dependencies](https://github.com/Cederman/TapeShelf/releases/download/v1.2/TapeShelf-sources.tar.gz)
+**[Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/download/v1.3/TapeShelf.dmg)** · [Install on a Mac](https://github.com/Cederman/TapeShelf/blob/v1.3/README.md#install-on-a-mac) · [Source and dependencies](https://github.com/Cederman/TapeShelf/releases/download/v1.3/TapeShelf-sources.tar.gz)
 
-## Tape Shelf 1.2 · Build 37
+## Tape Shelf 1.3 · Build 38
 
-Open a PAL recording in **Archive** (⌘2). Drag the playhead to find a scene. You can also drag anywhere on the ruler or pictures. Scroll or pinch to zoom around the pointer. To name the scene, choose **Add Chapter**, type a title and press Return.
+### Copy the writing on a cassette
 
-### Cut a scene and watch the result
+Open a tape in **Archive** (⌘2). Click the title, type a new name and press Return. Press Esc to cancel. The recording folder keeps its name.
 
-1. Choose **Split** (⌘B) at each end of the scene you want to skip.
-2. Select the section under the pictures and choose **Exclude**.
-3. Switch to **Edited** and press Space. Choose **Original** to see the whole recording or play it on an AirPlay TV.
+On the **Tape** tab, click **Description** for a summary. Use **Add Note** for each entry on the cassette or sleeve. Notes can span several lines. Choose **Save Label** and use **⌘F** in Archive to find a tape by any of its notes.
 
-For a long black ending, check **Smart Trim** for **Dark and quiet**. Listen for voices and look for the picture to return. **Select Likely Blanks** skips these suggestions. To trim the end, pause on the last frame you want to keep and press **W**. Use **Q** to trim the beginning. **⌘Z** undoes an edit.
+### Remove a missing tape from Archive
 
-Tape Shelf saves the edits in your project and plays the original files directly. Editing a 50 GB recording needs no second movie and frees no disk space. If you edit on more than one Mac, use 1.2 or later on each one. An older version can lose the split points when it saves.
+Control-click the tape and choose **Remove from Archive…**. You can do this with the drive disconnected. Check the tape code and the number of clips before confirming.
 
-### When you want a separate movie
+The entire tape disappears from Archive. Projects, recordings and exports stay on disk, so this frees no space. **Undo** brings the entry back. Later, choose **Add → Removed Tapes… → Restore**.
 
-Choose **Export…** (⌘E) to check the duration, chapters and space on the drive.
+Back up `Shelf.json` with your recording folders. Use 1.3 or later to keep extra notes and the removed list when saving the Archive.
 
-- **Edited MP4** skips excluded sections and moves chapters to match. If you cut 0:22–0:41, a chapter at 1:04 moves to 0:45.
-- **Excerpt MP4** uses In and Out on the original, including any excluded footage in that range. It omits chapters.
-- **Full MKV** keeps the whole recording with its original sound and chapter times. Allow room for another full-size movie.
+### Free up space without exporting
+
+**Exclude** still lets you skip a scene and change your mind. To permanently shorten a finished, verified PAL recording on a local APFS drive, open the original clip and follow these steps.
+
+1. Watch **Edited** and check every striped section on the timeline. Choose **Restore** on anything you want to keep.
+2. Check the estimate on **Delete Excluded Parts…** above the timeline. Click it to review all exclusions on this clip, including cuts at the beginning, middle or end.
+3. Confirm only if you’re ready to lose that footage permanently. **Undo can’t bring it back.** Keep the drive connected until the checks finish.
+
+Tape Shelf checks the retained picture and sound and moves later chapters and bookmarks to their new times. If an exclusion contains a saved chapter start or bookmark, move the marker or adjust the cut first. Earlier exports stay on disk. A new **Full MKV** includes everything left in the recording.
+
+Tape Shelf shares storage for intact parts. It needs temporary space to rebuild the parts that contain cuts. Check the estimate in the review window. Backups and disk snapshots can reduce the space you recover. [Read about cuts and recovery](https://github.com/Cederman/TapeShelf/blob/v1.3/docs/SMART-TRIM.md#free-up-space-without-exporting).
 
 ### Update or install
 
-Tape Shelf requires an Apple silicon Mac running macOS 26 or later. Let recording, verification, recovery and exports finish before you quit.
+Use an Apple silicon Mac running macOS 26 or later. Let recording, verification, recovery and exports finish before you quit.
 
-If you have 1.0 or 1.1, choose **Tape Shelf → Check for Updates…** and click **Check Now**. The app verifies the update signature with the project’s public key. You don’t need a GitHub account.
+If you have 1.0 or later, choose **Tape Shelf → Check for Updates… → Check Now**. Tape Shelf verifies the update signature with the project’s public key. You don’t need a GitHub account.
 
-For a first installation or an upgrade from 0.x, check the disk image against [SHA256SUMS.txt](https://github.com/Cederman/TapeShelf/releases/download/v1.2/SHA256SUMS.txt), then drag Tape Shelf to Applications. The app uses ad hoc signing without Apple Developer ID or notarization. See the [first-launch instructions](https://github.com/Cederman/TapeShelf/blob/v1.2/README.md#install-on-a-mac).
+For a first installation or an upgrade from 0.x, check the disk image against [SHA256SUMS.txt](https://github.com/Cederman/TapeShelf/releases/download/v1.3/SHA256SUMS.txt). Tape Shelf uses ad hoc signing without Apple Developer ID or notarization. Follow the [first-launch instructions](https://github.com/Cederman/TapeShelf/blob/v1.3/README.md#install-on-a-mac).
 
-You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.2/README.md#build-from-source) using the included dependency archives.
+You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.3/README.md#build-from-source) using the included dependency archives.
