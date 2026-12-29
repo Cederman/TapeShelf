@@ -43,7 +43,13 @@ While you record, Tape Shelf uses Apple’s Vision framework on your Mac to look
 
 Choose **Preview transition** to watch both sides of a change. The player returns to the chapter start. To keep watching from there, choose **Play chapter** on the cover or click a solid flag and press **Space**. A hollow flag opens a possible start for review.
 
-Chapters leave the footage intact. Choose **Export MKV** for the full recording. For a shorter **MP4**, choose cuts separately in **Smart Trim**. Chapter times follow the edits.
+## Edit without copying the recording
+
+Open a recording in **Archive**. Drag the playhead, then choose **Add Chapter** and type a name. To skip a scene in a PAL recording, **Split** (⌘B) at each end, select the middle section under the pictures and choose **Exclude**. Drag the mint handles to trim the beginning or end.
+
+After your first cut, choose **Edited** to watch the shorter version on your Mac. Tape Shelf saves the edits in the project and plays the original files directly. Editing a 50 GB recording takes no extra movie file and frees no disk space.
+
+Use **Export…** (⌘E) only when you want a separate file. **Edited MP4** applies your cuts and moves chapters to match. **Excerpt MP4** takes a range from the original. **Full MKV** keeps all footage and needs space for another full-size movie.
 
 [Review chapter starts](docs/SMART-TRIM.md#find-chapters) · [Check a cut](docs/SMART-TRIM.md#review-a-cut) · [Choose an export](docs/ARCHIVE.md#export-a-movie)
 

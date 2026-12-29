@@ -57,6 +57,9 @@ import AppKit
         application.addItem(withTitle:"Hide " + name,action:#selector(NSApplication.hide(_:)),keyEquivalent:"h").target = NSApp
         let edit = NSMenu(title:"Edit")
         edit.addItem(withTitle:"Undo",action:#selector(undoEdit),keyEquivalent:"z").target = self
+        let redo = edit.addItem(withTitle:"Redo",action:#selector(redoEdit),keyEquivalent:"z")
+        redo.keyEquivalentModifierMask = [.command,.shift]
+        redo.target = self
         edit.addItem(.separator())
         for (name,sel,key) in [("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
             edit.addItem(withTitle:name,action:NSSelectorFromString(sel),keyEquivalent:key)
@@ -76,6 +79,12 @@ import AppKit
             option.target = self
         }
         archive.addItem(.separator())
+        for (title,key) in [("Split at Playhead","b"),("Trim Start to Here","q"),("Trim End to Here","w")] {
+            let item = archive.addItem(withTitle:title,action:#selector(timelineEdit(_:)),keyEquivalent:key)
+            item.keyEquivalentModifierMask = key == "b" ? [.command] : []
+            item.target = self
+        }
+        archive.addItem(.separator())
         archive.addItem(withTitle:"Back to Archive",action:#selector(back(_:)),keyEquivalent:"[").target = self
         let section = NSMenuItem(title:"Archive",action:nil,keyEquivalent:"")
         section.submenu = archive
@@ -92,22 +101,40 @@ import AppKit
     }
     private var review: ReviewDesk? {
         let model = studio.library, desk = model.reviewDraft.desk
-        guard studio.page == .archive, model.inReview, !model.showingExport, desk.page != .notes,
+        guard studio.page == .archive, model.inReview, !model.showingExport, !model.reviewDraft.changing,
               NSApp.keyWindow?.sheetParent == nil, NSApp.keyWindow?.attachedSheet == nil,
-              let clip = model.take, desk.canUndo(clip),
-              desk.fixture || (!model.fileBusy && model.ready?.state.canReview == true) else { return nil }
+              model.take != nil, desk.canEdit(in:model) else { return nil }
         return desk
     }
 
+    private var timeline: ReviewDesk? {
+        guard !(NSApp.keyWindow?.firstResponder is NSTextView), let review,
+              review.trimDrag.preview == nil, review.canCut(studio.library) else { return nil }
+        return review
+    }
+
+    @objc private func timelineEdit(_ item: NSMenuItem) {
+        guard let timeline, NSApp.currentEvent?.type != .keyDown || NSApp.currentEvent?.isARepeat == false else { return }
+        switch item.keyEquivalent {
+        case "b": timeline.split(studio.library)
+        case "q": timeline.trimToPlayhead(.start,in:studio.library)
+        case "w": timeline.trimToPlayhead(.end,in:studio.library)
+        default: break
+        }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(timelineEdit(_:)) { return timeline != nil }
         if menuItem.action == #selector(openNewIssue) { return true }
         if menuItem.action == #selector(toggleSound) {
             menuItem.state = studio.screen.tubeSound.enabled ? .on : .off
             return true
         }
-        if menuItem.action == #selector(undoEdit) {
-            if let editor { return editor.undoManager?.canUndo == true }
-            return review != nil
+        if menuItem.action == #selector(undoEdit) || menuItem.action == #selector(redoEdit) {
+            let redo = menuItem.action == #selector(redoEdit)
+            if let editor { return (redo ? editor.undoManager?.canRedo : editor.undoManager?.canUndo) == true }
+            guard let review, let clip = studio.library.take else { return false }
+            return redo ? review.canRedo(clip) : review.canUndo(clip)
         }
         let model = studio.library, draft = model.reviewDraft, i = menuItem.tag
         if menuItem.action == #selector(back(_:)) {
@@ -146,5 +173,13 @@ import AppKit
             return
         }
         review?.undo(studio.library)
+    }
+
+    @objc private func redoEdit() {
+        if let editor {
+            if let manager = editor.undoManager, manager.canRedo { manager.redo() }
+            return
+        }
+        review?.redo(studio.library)
     }
 }

@@ -210,7 +210,7 @@ final class MasterReader {
         return result
     }
 
-    func fields(_ ranges: [Range<Int>], sound: Bool, startingAt: Int = 0, check: () throws -> Void,
+    func fields(_ ranges: [Range<Int>], sound: Bool, startingAt: Int = 0, joins: Set<Int> = [], check: () throws -> Void,
                 emit: (MasterField) throws -> Void) throws {
         var offset = 0
         for range in ranges {
@@ -235,7 +235,9 @@ final class MasterReader {
                 try autoreleasepool {
                     let frame = index*40
                     // A join must never borrow a picture from the exclusion.
-                    let skip = offset > 0 && frame == range.lowerBound && tick.hold
+                    // A seek can start on either field of the first frame
+                    // after a cut, with no preceding range in this request.
+                    let skip = tick.hold && (joins.contains(frame) || (offset > 0 && frame == range.lowerBound))
                     let picture = skip ? nil : tick.pixels
                     for field in 0...1 {
                         let start = frame + field*20

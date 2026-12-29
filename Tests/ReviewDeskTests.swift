@@ -477,7 +477,76 @@ import AppKit
         print("PASS export in the foreground and background, cancellation, failure, two saved summaries and explicit return.")
     }
 
+    static func sections() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Sections-"+UUID().uuidString)
+        let model = ShelfModel(screen:SilentOutput.screen(),store:CatalogStore(directory:root),movies:root)
+        model.blocked = true
+        InterfaceLab.populate(model,root:root)
+        model.select(model.index.tapes[0])
+        let desk = model.reviewDraft.desk, player = model.player
+        let before = model.take!.edits
+        player.seek(12_000)
+        for storage in [true,false] {
+            desk.showStorage = storage
+            desk.showTV = !storage
+            precondition(!desk.canCut(model))
+            desk.trimToPlayhead(.start,in:model)
+            desk.trimToPlayhead(.end,in:model)
+            desk.split(model)
+            precondition(model.take!.edits == before && desk.changes.isEmpty)
+        }
+        desk.showTV = false
+        precondition(desk.canCut(model))
+        for t in [22_000,41_000] { player.seek(t); desk.split(model) }
+        let split = model.take!.edits
+        let middle = split.sections(duration:92_000)[1]
+        precondition(split.splits == [22_000,41_000] && split.cuts.isEmpty && desk.sectionRange == middle.range)
+        desk.toggleSection(middle,in:model)
+        let removed = model.take!.edits
+        precondition(removed.cuts.count == 1 && player.point == 41_000 && desk.changes.count == 3)
+        player.seek(64_000)
+        desk.addChapter(model)
+        precondition(model.take!.edits.chapters.map(\.atMS) == [64_000])
+        let preflight = try MoviePreflight(model.take!,captured:[])
+        precondition(preflight.length == 73_000 && preflight.chapters.first?.movieMS == 45_000)
+        try InterfaceTests.render(ArchiveView(model:model),as:"sections",width:1060,height:784)
+        try InterfaceTests.render(ArchiveView(model:model),as:"sections-large",width:706,height:522,enhanced:true)
+        desk.undo(model)
+        desk.undo(model)
+        precondition(model.take!.edits == split && desk.sectionRange == middle.range)
+        desk.redo(model)
+        precondition(model.take!.edits == removed)
+        desk.toggleSection(removed.sections(duration:92_000)[1],in:model)
+        precondition(model.take!.edits == split)
+        desk.join(at:22_000,in:model)
+        desk.join(at:41_000,in:model)
+        precondition(model.take!.edits.splits == nil)
+        let initial = player.point, count = desk.changes.count
+        for commit in [false,true] {
+            desk.beginTrim(.start,in:model,from:0)
+            for ms in stride(from:0,through:6400,by:40) { desk.moveTrim(to:ms,in:model) }
+            precondition(desk.changes.count == count && model.take!.edits.cuts.isEmpty)
+            precondition(desk.finishTrim(model,commit:commit))
+            if !commit { precondition(player.point == initial && desk.changes.count == count) }
+        }
+        precondition(model.take!.edits.cuts.first?.endMS == 6400 && desk.changes.count == count+1)
+        desk.undo(model)
+        precondition(model.take!.edits.cuts.isEmpty && desk.changes.count == count)
+        player.seek(22_000)
+        desk.trimToPlayhead(.start,in:model)
+        precondition(model.take!.edits.cuts.isEmpty && desk.changes.count == count && desk.issue != nil)
+        player.seek(91_919)
+        desk.trimToPlayhead(.end,in:model)
+        precondition(model.take!.edits.cuts.first?.startMS == 91_920)
+        model.reviewDraft.changing = true
+        player.seek(12_000)
+        desk.split(model)
+        precondition(model.take!.edits.splits == nil)
+        print("PASS two splits, reversible exclusion, 64 s chapter, join, cancel and one Undo per drag, protected bookmark and excerpt lockout.")
+    }
+
     static func run(_ model: ShelfModel) throws {
+        try sections()
         try progressGraphics()
         try exportScreen(model)
         try exportJourney(model)
@@ -504,9 +573,20 @@ import AppKit
         precondition(desk.currentSuggestions(for:model.take!).isEmpty)
         desk.undo(model)
         precondition(desk.savedEdit(for:prior)?.title == "Change undone" && !desk.canUndo(prior))
+        precondition(desk.canRedo(prior))
+        desk.page = .notes
+        let point = model.player.point
+        model.player.seek(33_120)
+        desk.redo(model)
+        precondition(desk.currentSuggestions(for:model.take!).isEmpty && !desk.canRedo(prior))
+        precondition(desk.savedEdit(for:prior)?.title == "Change redone" && model.player.point == 33_120)
+        desk.undo(model)
+        model.player.seek(point)
+        desk.page = .gaps
         let proposed = desk.currentSuggestions(for:model.take!).first!
         precondition(proposed.cut.startMS == 22_000 && proposed.cut.endMS == 41_000)
         precondition(desk.edit(model) { $0.include(proposed) })
+        precondition(!desk.canRedo(prior))
         let receipt = desk.savedEdit(for:prior)
         precondition(receipt?.page == .gaps && desk.canUndo(prior))
         precondition(SavedReviewEdit.omitted(by:model.take!.edits,duration:prior.duration) == 19_000)
@@ -609,18 +689,31 @@ import AppKit
         let plan = try MoviePreflight(model.take!,captured:[14_160,48_800])
         precondition(plan.length == 73_000 && plan.chapters.first?.movieMS == 45_000 && plan.opening)
         precondition((try? MoviePreflight(model.take!,captured:[30_000])) == nil)
-        try InterfaceTests.render(ReviewedMovieSheet(model:model,clip:model.take!),as:"edited-export",width:530,height:530)
+        try InterfaceTests.render(ExportSheet(model:model,clip:model.take!,scope:.edited),as:"edited-export",width:548,height:492)
         var excerpt = model.take!
         excerpt.trim = ClipRange(start:12_000,end:70_000)
         let range = MovieChoices(sources:[excerpt])
         let combined = MovieChoices(sources:[excerpt,model.index.tapes[1].takes[0]])
-        try InterfaceTests.render(MovieSheet(model:model,choice:range),as:"range-export",width:500,height:544)
+        let edited = try ExportPlan(excerpt,scope:.edited,session:nil,range:excerpt.trim)
+        let portion = try ExportPlan(excerpt,scope:.excerpt,session:nil,range:excerpt.trim)
+        let full = try ExportPlan(excerpt,scope:.full,session:nil,range:excerpt.trim)
+        precondition(edited.length == 73_000 && edited.count == 2 && edited.movie?.chapters.first?.movieMS == 45_000)
+        precondition(portion.length == 58_000 && portion.count == 0 && portion.movie == nil)
+        precondition(full.length == 92_000 && full.count == 2 && full.markers.map(\.startMS) == [0,64_000])
+        precondition(edited.mp4Size(originalMS:92_000,previousBytes:nil).bytes == 73_000_000)
+        precondition(edited.mp4Size(originalMS:92_000,previousBytes:46_000_000).bytes == 36_500_000)
+        precondition(!ExportSpace(available:ReviewOptions.minimumFree).enough)
+        precondition(ExportSpace(available:ReviewOptions.minimumFree+1).enough)
+        try InterfaceTests.render(ExportSheet(model:model,clip:excerpt,scope:.excerpt),as:"range-export",width:548,height:492)
+        try InterfaceTests.render(ExportSheet(model:model,clip:excerpt,scope:.full),as:"full-export",width:548,height:510,enhanced:true)
+        try InterfaceTests.render(ExportSheet(model:model,clip:excerpt,scope:.edited),as:"edited-export-large",width:548,height:510,enhanced:true)
+        print("PASS one export sheet, 73 s edit, 58 s original excerpt, 92 s full MKV, chapters and space estimates.")
         try InterfaceTests.render(MovieSheet(model:model,choice:combined),as:"combined-export",width:500,height:636,enhanced:true)
         try InterfaceTests.render(ArchiveView(model:model),as:"edits-mkv",width:706,height:522,enhanced:true)
         let highlight = MovieChoices(sources:[excerpt],highlight:.near(14_160,radius:15_000,length:excerpt.duration))
-        precondition(range.omittedEdits?.contains("Smart Trim cuts and chapters") == true)
+        precondition(range.omittedEdits?.contains("cuts and chapters") == true)
         precondition(highlight.omittedEdits == range.omittedEdits && combined.omittedEdits?.contains("separately") == true)
-        precondition(MovieChoices(sources:[excerpt],reviewed:true).omittedEdits == nil)
+        precondition(MovieChoices(sources:[excerpt],scope:.edited).omittedEdits == nil)
         precondition(MovieChoices(sources:[model.index.tapes[1].takes[0]]).omittedEdits == nil)
         try InterfaceTests.render(MovieSheet(model:model,choice:highlight),as:"mark-export",width:500,height:544)
         desk.zoomed = true

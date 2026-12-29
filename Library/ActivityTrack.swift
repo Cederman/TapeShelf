@@ -54,7 +54,7 @@ private struct FilmCell {
                 cursor += 1
             }
             guard let best else { continue }
-            let area = CGRect(x:cell*CGFloat(i),y:24,width:cell,height:band)
+            let area = CGRect(x:cell*CGFloat(i),y:50,width:cell,height:band)
             tilesByCell.append(Self(area:area,time:tiles[best].time,image:tiles[best].image))
         }
         return tilesByCell
@@ -76,16 +76,11 @@ struct ActivityTrack: View {
     @Environment(\.readingStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private var span: Range<Int> {
-        let duration = max(1,player.length)
-        guard desk.zoomed && duration > 60_000 else { return 0..<duration }
-        let origin = max(0,min(duration-60_000,desk.centerMS-30_000))
-        return origin..<(origin+60_000)
-    }
+    private var span: Range<Int> { desk.viewport(player.length) }
     private var band: CGFloat { compact ? 29 : 50 }
     private var chart: CGFloat { desk.showsSignals ? (compact ? 30 : 42) : 0 }
-    private var height: CGFloat { 24+band+chart+19 }
-    private var gutter: CGFloat { style.large ? 78 : 68 }
+    private var height: CGFloat { 50+band+chart }
+    private var gutter: CGFloat { TrackScale.gutter(large:style.large) }
     private var selection: Range<Int>? {
         if desk.page == .gaps, let row = desk.selectedGap(desk.gaps(plan)), row.start < row.end { return row.start..<row.end }
         if desk.page == .chapters, let time = desk.checkingStart { return time..<(time+1) }
@@ -99,13 +94,13 @@ struct ActivityTrack: View {
     }
 
     private func scale(_ width: CGFloat) -> TrackScale {
-        TrackScale(span:span,width:max(1,width-gutter-4))
+        TrackScale.ruler(span,width:width,large:style.large)
     }
 
     var body: some View {
         let domain = span
         let h = height
-        let stripeY: CGFloat = 24
+        let stripeY: CGFloat = 50
         let soundY = stripeY + band
         GeometryReader { geo in
             let axis = scale(geo.size.width)
@@ -119,7 +114,9 @@ struct ActivityTrack: View {
                     .offset(x:gutter)
                     .accessibilityHidden(true)
                 Text("Chapters").font(style.note.weight(.medium)).foregroundStyle(Enamel.muted)
-                    .frame(height:stripeY).accessibilityHidden(true)
+                    .frame(height:24).accessibilityHidden(true)
+                Text("Time").font(style.note.weight(.medium)).foregroundStyle(Enamel.muted)
+                    .frame(height:26).offset(y:24).accessibilityHidden(true)
                 Group {
                     if chart > 0 {
                         Text("Motion").frame(height:chart/2).offset(y:soundY)
@@ -135,15 +132,15 @@ struct ActivityTrack: View {
                                 .offset(x:gutter,y:stripeY)
                         }
                         ZStack(alignment:.topLeading) {
-                            Capsule().fill(Enamel.type).frame(width:2,height:band+chart+8)
+                            Capsule().fill(Enamel.type).frame(width:2,height:band+chart+7)
                                 .overlay(Capsule().strokeBorder(Enamel.night.opacity(0.35),lineWidth:0.5))
                                 .shadow(color:.black,radius:1).offset(x:pos-1,y:stripeY-6)
-                            Image(systemName:"arrowtriangle.down.fill").font(.system(size:10,weight:.bold))
-                                .foregroundStyle(Enamel.type).offset(x:pos-5,y:stripeY-6)
+                            Image(systemName:"arrowtriangle.down.fill").font(.system(size:15,weight:.bold))
+                                .foregroundStyle(Enamel.type).shadow(color:.black,radius:2).offset(x:pos-7.5,y:stripeY-12)
                         }.accessibilityHidden(true).allowsHitTesting(false)
                     }
                 }
-                if let hover = hovering {
+                if let hover = hovering, !desk.scrubbing {
                     let time = axis.time(hover.x-gutter)
                     let sample = cells.first { $0.area.contains(CGPoint(x:hover.x-gutter,y:hover.y)) }
                     let message = "Pointer " + Paper.time(time) + (sample.map { "  ·  Sample " + Paper.time($0.time) } ?? "")
@@ -151,34 +148,24 @@ struct ActivityTrack: View {
                         .offset(x:gutter+axis.x(time),y:stripeY)
                     Text(message).font(style.code).padding(.horizontal,7).padding(.vertical,4)
                         .background(Enamel.night,in:Capsule()).foregroundStyle(Enamel.type)
-                        .frame(width:min(400,w)).offset(x:max(gutter,min(geo.size.width-min(400,w),hover.x-min(400,w)/2)),y:stripeY+2)
+                        .frame(width:min(400,w)).offset(x:max(gutter,min(geo.size.width-min(400,w),hover.x-min(400,w)/2)),y:23)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
+                TimelineInput(desk:desk,player:player,focus:{ focused = true })
+                    .frame(width:w+2*TrackScale.overhang,height:h-24)
+                    .onContinuousHover { phase in
+                        if case let .active(point) = phase {
+                            hovering = CGPoint(x:gutter+point.x-TrackScale.overhang,y:24+point.y)
+                        } else { hovering = nil }
+                    }
+                    .offset(x:gutter-TrackScale.overhang,y:24)
+                    .accessibilityHidden(true)
             }
             .frame(width:geo.size.width,height:h,alignment:.leading)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance:0).onChanged {
-                guard $0.startLocation.x >= gutter-5, $0.startLocation.y >= stripeY else { return }
-                if player.running || player.auditioning { player.pause() }
-                player.seek(axis.time($0.location.x-gutter))
-            }.onEnded { drag in
-                guard canSwitchTools, drag.startLocation.x >= gutter-5,
-                      abs(drag.translation.width) < 4, abs(drag.translation.height) < 4 else { return }
-                guard drag.startLocation.y >= stripeY else { return }
-                let requested = axis.time(drag.location.x-gutter)
-                if drag.location.y >= soundY-(chart == 0 ? 5 : 0) || desk.page == .gaps,
-                          let row = desk.gaps(plan).first(where:{ $0.start <= requested && requested < $0.end }) {
-                    desk.page = .gaps; desk.gapID = row.id
-                }
-            })
-            .onContinuousHover { phase in
-                if case let .active(point) = phase, point.x >= gutter, point.y >= stripeY { hovering = point }
-                else { hovering = nil }
-            }
         }.frame(height:h)
         .focusable(true).focused($focused).tapeFocus(focused)
         .onKeyPress(keys:[.leftArrow,.rightArrow]) { key in
-            guard key.modifiers.isEmpty else { return .ignored }
+            guard key.modifiers.isDisjoint(with:[.command,.option,.control,.shift]) else { return .ignored }
             return player.stepFrame(key.key == .rightArrow ? 1 : -1) ? .handled : .ignored
         }
         .accessibilityRepresentation {
@@ -191,9 +178,11 @@ struct ActivityTrack: View {
         }
         .accessibilityAdjustableAction { player.stepFrame($0 == .increment ? 1 : -1) }
         .onReceive(player.position.$ms.dropFirst()) { point in
-            if desk.zoomed && (point < span.lowerBound || (point >= span.upperBound && point < player.length)) { desk.centerMS = point }
+            if desk.zoomed && !desk.scrubbing && (point < span.lowerBound || point >= span.upperBound) {
+                desk.centerMS = point
+            }
         }
-        .help("Drag to seek. Stars show moments and flags show chapters. Gold marks gaps to check, coral stripes show cuts and grey stripes show missing readings.")
+        .help("Drag to seek. Scroll or pinch to zoom. Scroll sideways to pan. Stars mark bookmarks and flags mark chapters.")
         .overlay(alignment:.topLeading) {
             Button { legend.toggle() } label: {
                 VStack(spacing:0) {
@@ -226,7 +215,7 @@ struct ActivityTrack: View {
                     ChapterFlags(flags:flags,scale:scale(geo.size.width),choose:chooseFlag)
                         .disabled(!canSwitchTools).offset(x:gutter)
                 }
-            }.frame(height:stripeY)
+            }.frame(height:24)
         }
         .animation(reduced ? nil : TapeMotion.settle,value:desk.zoomed)
     }
@@ -249,7 +238,7 @@ private struct TrackInk: View {
         let samples = chart > 0 ? desk.trace(for:span).bins : []
         let cutIDs = Set(plan.removals.compactMap(\.candidateMS))
         Canvas { g,bounds in
-            let width = bounds.width, top: CGFloat = 24, bottom = top+band+chart
+            let width = bounds.width, top: CGFloat = 50, bottom = top+band+chart
             let axis = TrackScale(span:span,width:width)
             func x(_ ms: Int) -> CGFloat { axis.x(ms) }
             func bar(_ x: CGFloat,_ y: CGFloat,_ w: CGFloat,_ h: CGFloat,_ color: Color) {
@@ -351,7 +340,6 @@ private struct TrackInk: View {
                 bar(a,top,w,band+chart,Enamel.night.opacity(0.62))
                 hatch(CGRect(x:a,y:top,width:w,height:band+chart),Enamel.flame,7)
                 bar(a,bottom-3,w,3,Enamel.flame)
-                tag("Cut  −"+Paper.length(cut.cut.endMS-cut.cut.startMS),a,w,Enamel.flame)
             }
             if trim.trimmed {
                 let start = x(trim.start), end = x(trim.end ?? span.upperBound)
@@ -370,11 +358,19 @@ private struct TrackInk: View {
                 let a = x(selection.lowerBound), w = max(3,x(selection.upperBound)-a)
                 g.stroke(Path(CGRect(x:a,y:top,width:w,height:band+chart)),with:.color(Enamel.gold),lineWidth:2)
             }
-            let ticks = max(2,Int(width/(span.count < 10_000 ? 150 : 132)))
+            let fine = span.count < 10_000
+            let ticks = max(2,Int(width/(fine ? 150 : 116)))
+            bar(0,top-2,width,1,Enamel.rim)
             for i in 0...ticks {
                 let moment = span.lowerBound+i*span.count/ticks
-                let t = Text(span.count < 10_000 ? Paper.time(moment) : ArchiveSession.time(moment)).font(style.code).foregroundColor(Enamel.muted)
-                g.draw(t,at:CGPoint(x:x(moment),y:bottom+11),anchor:i == 0 ? .leading : i == ticks ? .trailing : .center)
+                let t = Text(fine ? Paper.time(moment) : ArchiveSession.time(moment)).font(style.code).foregroundColor(Enamel.muted)
+                g.draw(t,at:CGPoint(x:x(moment),y:top-16),anchor:i == 0 ? .leading : i == ticks ? .trailing : .center)
+                bar(x(moment),top-7,1,6,Enamel.muted)
+                if i < ticks {
+                    for minor in 1...4 {
+                        bar(x(moment)+width*CGFloat(minor)/CGFloat(ticks*5),top-4,1,3,Enamel.rim)
+                    }
+                }
             }
         }
     }

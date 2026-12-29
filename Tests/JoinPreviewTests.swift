@@ -135,8 +135,11 @@ extension PreviewTests {
         let next = try prepare()
         deck.play()
         deck.externalPlaybackChanged(true)
-        wait { deck.point > anchor+200 || deck.tvIssue != nil }
-        precondition(deck.onTV && !deck.waitingForTVPlay && next.timeControlStatus == .playing)
+        // The stream clock can advance before AVPlayer publishes its status.
+        // Require both observations during this handoff, including under load.
+        wait { (deck.point > anchor+200 && next.timeControlStatus == .playing) || deck.tvIssue != nil }
+        precondition(deck.tvIssue == nil && deck.onTV && !deck.waitingForTVPlay && next.timeControlStatus == .playing,
+                     deck.tvIssue ?? "TV did not enter playback")
         let handoff = deck.point
         deck.externalPlaybackChanged(false)
         wait { deck.point > handoff+150 && !deck.pendingSeek }
@@ -152,6 +155,118 @@ extension PreviewTests {
         deck.captureChanged(false)
         wait { !deck.pendingSeek }
         print("PASS in-memory Archive AirPlay on loopback, title, seek, preview join, both playback orders, pause, disconnect and capture priority.")
+    }
+
+    // The first retained PAL tick can be a cadence hold from an excluded
+    // picture. Check both fields, a mid-field seek, the pause after a cut
+    // and a real recording gap. Retain the independent stereo clock.
+    private static func editBoundaries(_ folder: URL) throws {
+        let tools = try MediaTools.locate()
+        try LocalStore.directory(folder)
+        var session = ArchiveSession(profile:CaptureProfile())
+        for (i,span) in [0..<320,320..<720,1000..<1432].enumerated() {
+            let writer = try SegmentWriter(folder:folder,id:i+1,start:span.lowerBound)
+            for ms in span {
+                let picture = ms < 160 ? [20,61,101,140].contains(ms) : ms%40 == 0 && ms+40 <= span.upperBound
+                for video in [false,true] where video ? picture : ms%8 == 0 {
+                    let bytes = Data(repeating:video ? 128 : UInt8(ms/8),count:video ? PALTransport.videoSize : 384*4)
+                    let block = IncomingBlock(video:video,hostNS:UInt64(ms+(video ? 40 : 8))*1_000_000,payload:bytes,intact:true)
+                    try writer.write(TimestampedBlock(source:block,ms:ms))
+                }
+            }
+            session.segments.append(try tools.finalize(writer.finish(),folder:folder))
+        }
+        session.closed = Date()
+        session.state = "Verified"
+        session.incomingMS = 1432
+        try session.save(folder)
+        let reader = try MasterReader(folder:folder,session:session,check:{})
+        let cuts = [(0,40),(240,360),(360,400),(600,840),(1040,1120),(1360,1432)]
+            .map { ReviewedCut(startMS:$0.0,endMS:$0.1,reason:"Join") }
+        let map = try ReviewMap(cuts,duration:session.lengthMS)
+        let retained: [Int?] = [nil,61,140,160,200,400,440,480,520,560,nil,nil,nil,nil,1000,1120,1160,1200,1240,1280,1320]
+        var elapsed = 0
+        try reader.fields(map.playback(from:0),sound:true,joins:map.joins,check:{}) { field in
+            precondition(field.timeMS == elapsed && field.endMS == elapsed+20)
+            precondition(field.sourceMS == map.sourceMS(at:elapsed))
+            precondition(field.location?.time == retained[elapsed/40])
+            precondition(field.sound.count == 20*192)
+            for offset in 0..<20 {
+                let ms = field.sourceMS+offset
+                let sample = field.sound[field.sound.startIndex + offset*192]
+                precondition(sample == ((720..<1000).contains(ms) ? 0 : UInt8(ms/8)))
+            }
+            elapsed = field.endMS
+        }
+        precondition(elapsed == 840)
+        let preview = AuditionPlan(length:session.lengthMS,at:0,resume:40)!
+        precondition(preview.ranges == [40..<1432] && preview.joins == [40])
+        var held = 0
+        try reader.fields(preview.ranges,sound:false,joins:preview.joins,check:{}) { field in
+            if field.sourceMS < 80 {
+                precondition(field.location == nil && field.pixels == ReviewTick.black)
+                held += 1
+            }
+        }
+        precondition(held == 2)
+        for t in [40,51,60,79] {
+            var pictures = 0
+            try reader.fields([t..<(t+1)],sound:false,joins:map.joins,check:{}) { field in
+                precondition(field.location == nil && field.pixels == ReviewTick.black)
+                pictures += 1
+            }
+            precondition(pictures == 1)
+        }
+        print("PASS 840 ms across six cuts and an interruption. Every PCM millisecond and retained field agrees, including seeks on a cadence hold.")
+    }
+
+    @MainActor private static func editedPlayback(_ subject: FamilyPlayer, cut: ReviewedCut, anchor: Int) throws {
+        let head = ReviewedCut(startMS:0,endMS:400,reason:"Head")
+        let tail = ReviewedCut(startMS:7600,endMS:8000,reason:"Tail")
+        let map = try ReviewMap([head,cut,tail],duration:8000)
+        subject.setEdited(map)
+        wait { !subject.pendingSeek }
+        precondition(subject.edited == map && subject.movieLength == 4800 && subject.point == 5600)
+        precondition(subject.master?.current?.stamp == 5600 && subject.movieTime(subject.point) == 2800)
+        precondition(subject.chooseTV() == nil && subject.tv == nil)
+        for (delta,time) in [(-1,3160),(1,5600)] {
+            precondition(subject.stepFrame(delta))
+            wait { !subject.pendingSeek }
+            precondition(subject.point == time && subject.master?.current?.stamp == time)
+        }
+        subject.skip(-200)
+        precondition(subject.point == 3000)
+        subject.skip(500)
+        precondition(subject.point == 5900)
+        subject.seek(7940)
+        wait { !subject.pendingSeek }
+        precondition(subject.point == 7560 && subject.still()?.1 == 7560)
+        subject.play()
+        wait { !subject.running }
+        precondition(subject.point == 7600 && subject.movieTime(subject.point) == 4800 && subject.still()?.1 == 7580)
+        precondition(subject.editPoint == 7599 && map.editedMS(at:subject.editPoint) == 4799)
+        subject.play()
+        wait { subject.point > 500 }
+        subject.pause()
+        precondition((400..<3200).contains(subject.point))
+        subject.seek(2940)
+        subject.play()
+        wait { subject.point >= 3200 || !subject.running }
+        subject.pause()
+        precondition(subject.point >= 5600 && subject.point < 7600)
+        subject.previewChapter(atMS:5600)
+        precondition(subject.point == 800 && subject.auditioning)
+        subject.pause()
+        wait { !subject.pendingSeek }
+        precondition(subject.point == 5600 && subject.master?.current?.stamp == 5600)
+        subject.setEdited(nil)
+        subject.seek(anchor)
+        subject.setEdited(map)
+        subject.setEdited(nil)
+        subject.seek(anchor)
+        wait { !subject.pendingSeek }
+        precondition(subject.edited == nil && subject.master?.current?.stamp == anchor && subject.movieLength == 8000)
+        print("PASS edited playback from original parts, seek and step across a join, clipped head and tail, replay, TV guard and switching during seek.")
     }
 
     @MainActor static func joinChecks() throws {
@@ -183,6 +298,9 @@ extension PreviewTests {
         let session = try masters(root)
         let before = try FileManager.default.subpathsOfDirectory(atPath:root.path).sorted()
         try fieldChecks(root,session,joined)
+        let interrupted = root.appendingPathComponent("interrupted")
+        try editBoundaries(interrupted)
+        try FileManager.default.removeItem(at:interrupted)
         let screen = Screen(), subject = FamilyPlayer()
         defer { subject.clear() }
         subject.live = screen
@@ -194,6 +312,7 @@ extension PreviewTests {
         wait { subject.available || subject.message != nil }
         guard subject.available else { throw ArchiveError(subject.message ?? "Original unavailable.") }
         precondition(subject.master?.current?.stamp == anchor && subject.tv == nil)
+        try editedPlayback(subject,cut:cut,anchor:anchor)
         subject.seek(3987)
         for (offset,expected) in [(1,4000),(-1,3960),(-1,3920)] {
             precondition(subject.stepFrame(offset))

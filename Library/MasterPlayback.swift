@@ -58,7 +58,7 @@ private final class MasterFeed: @unchecked Sendable {
         }
     }
 
-    func decode(_ ranges: [Range<Int>], audio: ReviewOptions.Audio?, request: PlaybackRequest,
+    func decode(_ ranges: [Range<Int>], audio: ReviewOptions.Audio?, joins: Set<Int>, request: PlaybackRequest,
                 send: @escaping @MainActor @Sendable (Result<Output,Error>) -> Void) {
         queue.async { [self] in
             do {
@@ -82,7 +82,7 @@ private final class MasterFeed: @unchecked Sendable {
                     let end = try source.follow(replay,from:first.lowerBound,check:check,emit:emit)
                     DispatchQueue.main.async { send(.success(.end(end))) }
                 } else {
-                    try source.fields(ranges,sound:audio != nil,check:check,emit:emit)
+                    try source.fields(ranges,sound:audio != nil,joins:joins,check:check,emit:emit)
                 }
             } catch is CancellationError {
                 return
@@ -158,7 +158,7 @@ private final class MasterFeed: @unchecked Sendable {
 
     // A still normally retains just the displayed field. A seek in flight
     // or a TV clock may name another field. Resolve it only on Save Still.
-    func still(at ms: Int,wide: Bool) -> StillSource {
+    func still(at ms: Int,wide: Bool,joins: Set<Int> = []) -> StillSource {
         if let field = playingSample, field.stamp == ms {
             return .recording { try field.image(wide:wide) }
         }
@@ -167,7 +167,7 @@ private final class MasterFeed: @unchecked Sendable {
             let output = try MasterSamples(media:reader.media)
             let range = ms..<(ms+1)
             var found: MasterSample?
-            try reader.fields([range],sound:false,check:Task.checkCancellation) { field in
+            try reader.fields([range],sound:false,joins:joins,check:Task.checkCancellation) { field in
                 found = try output.make(field,audio:nil)
             }
             guard let found else { throw ArchiveError("Couldn’t locate this picture.") }
@@ -175,22 +175,28 @@ private final class MasterFeed: @unchecked Sendable {
         }
     }
 
-    func show(_ ms: Int, update: @escaping (Event) -> Void) {
-        start([ms..<(ms+1)],audio:nil,update:update)
+    func clearPicture() {
+        stop()
+        current = nil
+        video.flush(removingDisplayedImage:true,completionHandler:nil)
     }
 
-    func play(_ ranges: [Range<Int>], audio: ReviewOptions.Audio, update: @escaping (Event) -> Void) {
-        start(ranges,audio:audio,update:update)
+    func show(_ ms: Int, joins: Set<Int> = [], update: @escaping (Event) -> Void) {
+        start([ms..<(ms+1)],audio:nil,joins:joins,update:update)
     }
 
-    private func start(_ ranges: [Range<Int>], audio: ReviewOptions.Audio?, update: @escaping (Event) -> Void) {
+    func play(_ ranges: [Range<Int>], audio: ReviewOptions.Audio, joins: Set<Int> = [], update: @escaping (Event) -> Void) {
+        start(ranges,audio:audio,joins:joins,update:update)
+    }
+
+    private func start(_ ranges: [Range<Int>], audio: ReviewOptions.Audio?, joins: Set<Int>, update: @escaping (Event) -> Void) {
         stop()
         let ticket = PlaybackRequest()
         request = ticket
         notify = update
         bufferingAt = audio == nil ? nil : 0
         duration = audio != nil && origin.replay != nil ? Int.max : ranges.reduce(0) { $0 + $1.count }
-        feed.decode(ranges,audio:audio,request:ticket) { [weak self] result in
+        feed.decode(ranges,audio:audio,joins:joins,request:ticket) { [weak self] result in
             guard let self, self.request === ticket else { return }
             switch result {
             case .failure(let issue):

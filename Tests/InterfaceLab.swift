@@ -3,7 +3,8 @@ import AppKit
 import SwiftUI
 
 // Optional, explicitly launched keyboard and VoiceOver rehearsal. No USB
-// session, input feed, player, media helpers, or personal shelf boot.
+// session, input feed or personal shelf boot. Only --editor uses the
+// player and media helpers, with a freshly generated temporary project.
 @MainActor private struct AbsentElgato: CaptureBackend {
     func discover(_ completion: @escaping ([CaptureSource]) -> Void) { completion([]) }
     func open(_ request: CaptureRequest, output: CaptureOutput,
@@ -13,6 +14,7 @@ import SwiftUI
 }
 
 @MainActor final class InterfaceLab: NSObject, NSApplicationDelegate {
+    private let editor = CommandLine.arguments.contains("--editor")
     private let combined = CommandLine.arguments.contains("--inputs")
     private lazy var cameraLab = combined || CommandLine.arguments.contains("--camera") ? CameraFixture() : nil
     private lazy var screen: Screen = {
@@ -21,7 +23,14 @@ import SwiftUI
         return Screen(allowsNewRecordings:false,inputs:combined ? .all(camera) : .preview(camera))
     }()
     private lazy var input = CaptureCoordinator(screen:screen,backend:AbsentElgato())
-    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("TapeShelf-Lab-" + UUID().uuidString)
+    private let root: URL = {
+        // Use the physical build directory when available. Archive rejects
+        // paths through symlinks (including the usual /var temporary path)
+        // when measuring a recording's storage.
+        let build = Bundle.main.bundleURL.deletingLastPathComponent()
+        let base = build.lastPathComponent == ".build" ? build : FileManager.default.temporaryDirectory
+        return base.resolvingSymlinksInPath().appendingPathComponent("TapeShelf-Lab-" + UUID().uuidString)
+    }()
     private lazy var model = ShelfModel(screen:screen,store:CatalogStore(directory:root.appendingPathComponent("Shelf")),movies:root)
     private lazy var studio = StudioState(library:model)
     private var window: NSWindow!
@@ -39,7 +48,42 @@ import SwiftUI
         screen.showGuide = { [weak self] in self?.guide() }
         model.live = { [weak self] in self?.monitor() }
         model.blocked = true
+        if editor {
+            addWindows()
+            archive()
+            model.progress = "Preparing the 92-second test recording…"
+            let directory = root
+            DispatchQueue.global(qos:.userInitiated).async {
+                let result = Result { try EditorFixture.generate(in:directory) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.model.progress = nil
+                    if case let .failure(error) = result { self.model.notice = error.localizedDescription; return }
+                    self.model.blocked = false
+                    self.model.player.muted = true
+                    self.model.boot()
+                }
+            }
+            return
+        }
         Self.populate(model,root:root,possibleChapter:true)
+        if CommandLine.arguments.contains("--long") {
+            let duration = 10_800_000
+            var edits = TapeEdits()
+            edits.chapters = (1...539).map { ApprovedChapter(atMS:$0*20_000,title:"Scene \($0+1)") }
+            model.index.tapes[0].takes[0].duration = duration
+            model.index.tapes[0].takes[0].decisions = edits
+            model.rehearsalSeed = { desk,clip in
+                ReviewDeskTests.seed(desk,clip)
+                guard desk.fixture else { return }
+                let tiles = desk.film
+                desk.activity = nil
+                desk.suggestions = []
+                desk.film = clip.edits.chapters.enumerated().map { i,c in
+                    TapeThumbnail(atMS:c.atMS+480,rgb:tiles[(i*18)%tiles.count].rgb)
+                }
+            }
+        }
         addWindows()
     }
 
@@ -58,7 +102,7 @@ import SwiftUI
         add(TapeStudio(state:studio,reconnect:{ [weak self] in
             if self?.combined == true { self?.screen.devices?.refresh(retry:true) }
             else { self?.attach() }
-        }),combined ? "Video Sources" : cameraLab == nil ? "Studio" : "Camera Preview",1110,760)
+        }),editor ? "Editor" : combined ? "Video Sources" : cameraLab == nil ? "Studio" : "Camera Preview",1110,760)
         let menu = NSMenu()
         let main = NSMenu()
         let item = NSMenuItem()
@@ -73,14 +117,17 @@ import SwiftUI
                 item.tag = i+4
                 item.target = self
             }
-        } else {
+        } else if !editor {
             main.addItem(withTitle:"Simulate status change",action:#selector(status),keyEquivalent:"4").target = self
             main.addItem(withTitle:"Simulate missing USB",action:#selector(unplug),keyEquivalent:"5").target = self
             main.addItem(withTitle:"Simulate device without signal",action:#selector(attach),keyEquivalent:"6").target = self
             main.addItem(withTitle:"Simulate PAL lock",action:#selector(lock),keyEquivalent:"7").target = self
             main.addItem(withTitle:"Simulate interrupted input",action:#selector(interrupt),keyEquivalent:"8").target = self
         }
-        main.addItem(withTitle:"Advance sample export",action:#selector(advanceExport),keyEquivalent:"9").target = self
+        if !editor {
+            main.addItem(withTitle:"Advance sample export",action:#selector(advanceExport),keyEquivalent:"9").target = self
+        }
+        main.addItem(withTitle:"Toggle minimum window",action:#selector(resizeLab),keyEquivalent:"0").target = self
         readingMenu.add(to:main)
         studioMenu.install(in:menu,application:main,name:"Interface Lab")
         _ = StudioMenu.windowMenu(in:menu,for:window)
@@ -89,6 +136,18 @@ import SwiftUI
         studioMenu.installHelp(in:menu,guideTarget:self,guideAction:#selector(guide))
         monitor()
         NSApp.activate(ignoringOtherApps:true)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard editor else { return .terminateNow }
+        return model.transferring || screen.exportJob != nil || model.busy || model.progress != nil ? .terminateCancel : .terminateNow
+    }
+
+    func applicationWillTerminate(_ note: Notification) {
+        if editor {
+            model.player.clear()
+            try? FileManager.default.removeItem(at:root)
+        }
     }
 
     private func add<V: View>(_ rootView: V, _ title: String, _ width: CGFloat, _ height: CGFloat) {
@@ -110,6 +169,12 @@ import SwiftUI
         guard window.attachedSheet == nil else { return }
         studio.select(destination)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func resizeLab() {
+        window.setContentSize(window.contentLayoutRect.width > StudioState.minimum.width
+                              ? StudioState.minimum : NSSize(width:1110,height:760))
+        window.center()
     }
 
     @objc private func monitor() { show(.live) }

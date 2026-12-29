@@ -118,6 +118,13 @@ test-quit: $(BUILD)/interface-tests
 test-motion: $(BUILD)/interface-tests
 	$(BUILD)/interface-tests --motion-proof
 
+.PHONY: test-timeline test-editor
+test-editor: test-timeline $(BUILD)/preview-tests
+	$(BUILD)/preview-tests --test-editor
+
+test-timeline: $(BUILD)/interface-tests
+	$(BUILD)/interface-tests --test-timeline
+
 test-interface: $(BUILD)/interface-tests
 	$(BUILD)/interface-tests
 
@@ -133,7 +140,7 @@ interface-lab: $(BUILD)/interface-tests Diagnostics/Info.plist
 
 INTERFACE_SRC := $(CAPTURE) Tests/InterfaceTests.swift Tests/InteractionTests.swift Tests/QuitTests.swift Tests/ReplayTests.swift Tests/Endurance.swift Tests/ConnectionTests.swift Tests/CaptureBackendTests.swift Tests/MotionProof.swift Tests/ScreenProof.swift Tests/EditorHandoffTests.swift Tests/ReviewDeskTests.swift Tests/InterfaceLab.swift Tests/FixtureShelf.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 
-INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift Tests/CaptureFixture.swift Tests/CameraTests.swift Tests/CameraMovieTests.swift
+INTERFACE_SRC += $(UPDATES) Tests/UpdateUITests.swift Tests/CaptureFixture.swift Tests/CameraTests.swift Tests/CameraMovieTests.swift Tests/EditorFixture.swift
 .PHONY: test-navigation test-responsiveness test-long-review
 test-long-review: $(BUILD)/navigation-tests
 	$(BUILD)/navigation-tests --navigation --long-review
@@ -153,7 +160,7 @@ $(BUILD)/interface-tests: $(INTERFACE_SRC)
 	swiftc -j 4 -D PREVIEW -D PREVIEW_TEST -enable-bare-slash-regex -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 
-$(BUILD)/preview-tests: $(CAPTURE) Diagnostics/PlaybackCheck.swift Tests/PreviewTests.swift Tests/ScreenProof.swift Tests/ArchiveTests.swift Tests/LogTests.swift Tests/JoinPreviewTests.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
+$(BUILD)/preview-tests: $(CAPTURE) Diagnostics/PlaybackCheck.swift Tests/PreviewTests.swift Tests/ScreenProof.swift Tests/ArchiveTests.swift Tests/LogTests.swift Tests/JoinPreviewTests.swift Tests/EditorFixture.swift Tests/ChapterExportTests.swift $(PANEL) $(ARCHIVE) $(BUILD)/evc.o
 	swiftc -D PREVIEW -D PREVIEW_TEST -module-cache-path $(BUILD)/module-cache -import-objc-header $(DRIVER)/evc.h \
 		$^ -L"$(LIBUSB)/lib" -lusb-1.0 -o $@
 

@@ -200,12 +200,6 @@ struct ChapterActions: View {
                  .disabled(!enabled || desk.loadingFilm || desk.readingLog || player.auditioning)
                  .help("Check both sides of each change in the full recording. Your names, moves and dismissals stay in place.")
                 Spacer(minLength:0)
-                Button { desk.placeChapter(nil,at:model.chapterPoint(player.point,in:clip),model:model) } label: {
-                    Label("Add at Playhead",systemImage:"plus")
-                }
-                .buttonStyle(DeckButton(compact:true))
-                .disabled(!enabled || clip.duration <= 0 || player.auditioning)
-                .help("Start a chapter at the current position.")
             }
             .lineLimit(1).minimumScaleFactor(0.88)
         }
@@ -229,7 +223,7 @@ struct ChapterReview: View {
     @State private var moveFocus: ReviewDesk.ChapterFocus?
     private var enabled: Bool { desk.canEdit(in:model) }
     private var timed: Bool { model.ready?.session?.media.clock == .sessionPTS }
-    private var point: Int { model.chapterPoint(player.point,in:clip) }
+    private var point: Int { model.chapterPoint(player.editPoint,in:clip) }
     private var single: Bool { compact || narrow || style.large }
 
     private var canPlay: Bool { desk.canPlayChapter(clip,in:model) }
@@ -494,7 +488,7 @@ struct ChapterEditor: View {
             }.padding(13).background(Enamel.night,in:RoundedRectangle(cornerRadius:10))
             if let issue = desk.issue { DecisionNotice(desk:desk,text:issue) }
             Text(timed ? "This chapter appears in Archive and the full MKV." :
-                "You can find this chapter in Archive. It appears in the reviewed MP4 and the full MKV.")
+                "You can find this chapter in Archive. It appears in the edited MP4 and the full MKV.")
                 .font(style.label).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             Divider()
             HStack {

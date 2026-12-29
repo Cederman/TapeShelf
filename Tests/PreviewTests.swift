@@ -16,12 +16,12 @@ enum PreviewTests {
 
     }
 
-    static func wait(_ condition: () -> Bool) {
+    static func wait(file: StaticString = #fileID, line: UInt = #line, _ condition: () -> Bool) {
         let limit = Date().addingTimeInterval(30)
         while !condition() && Date() < limit {
             RunLoop.main.run(until:Date().addingTimeInterval(0.01))
         }
-        precondition(condition(),"Timeout waiting for the test recorder.")
+        precondition(condition(),"Timed out after 30 seconds waiting for the test condition.",file:file,line:line)
     }
 
     static func recordingChecks(_ screen: Screen, preferences: UserDefaults) throws {
@@ -930,6 +930,11 @@ enum PreviewTests {
     }
 
     static func main() throws {
+        if CommandLine.arguments.contains("--test-editor") {
+            try joinChecks()
+            try ArchiveTests.editor()
+            return
+        }
         try tapeEstimates()
         var playback = ListeningClock()
         precondition(playback.add(host:100,sample:0) == nil)

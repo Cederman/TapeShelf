@@ -51,7 +51,8 @@ enum RecordingFolder {
         portable ? capture.deletingLastPathComponent().appendingPathComponent("Exports",isDirectory:true) : capture
     }
 
-    static func exportDestination(_ chosen: URL?, capture: URL, portable: Bool) throws -> URL {
+    // The export sheet can resolve a destination without creating a folder.
+    static func proposedExport(_ chosen: URL?, capture: URL, portable: Bool) throws -> URL {
         guard portable else { return chosen ?? capture }
         let root = capture.deletingLastPathComponent()
         let exports = self.exports(for:capture,portable:true)
@@ -59,7 +60,14 @@ enum RecordingFolder {
             try checkDestination(chosen)
             return chosen
         }
-        if !directory(exports) { try LocalStore.directory(exports) }
+        return exports
+    }
+
+    static func exportDestination(_ chosen: URL?, capture: URL, portable: Bool) throws -> URL {
+        let exports = try proposedExport(chosen,capture:capture,portable:portable)
+        if portable, exports == self.exports(for:capture,portable:true), !directory(exports) {
+            try LocalStore.directory(exports)
+        }
         return exports
     }
 

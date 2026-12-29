@@ -49,16 +49,18 @@ If you quit during review, open Archive again to pick up where you paused. Tape 
 | K | Pause |
 | J and L | Back or forward five seconds |
 | ← and → | Pause and step back or forward one PAL frame (40 ms). Option-arrow also works. |
-| ⇧⌘M | Name a moment at this position |
+| ⇧⌘M | Add a bookmark for yourself. Use **Add Chapter** to name a scene in the movie. |
 | ⇧⌘S | Save the current picture as a PNG |
-| I and O | Set in and out points for a shorter copy |
+| I and O | Set In and Out for an excerpt from the original |
+| ⌘B | Split a kept section at the playhead |
+| Q and W | Trim the start or end to the current frame. The current frame stays in the movie. |
 | ⌥⌘1, ⌥⌘2, ⌥⌘3 | Switch between Tape, Smart Trim and Chapters |
 | ⌥⌘← and ⌥⌘→ | Previous or next note, section or chapter in the active tool |
 | Z | Switch between the full recording and a closer view of the timeline |
-| ⌘Z | Undo typing in a title, or undo the last saved trim or chapter edit |
+| ⌘Z and ⇧⌘Z | Undo or redo typing in a title, or the last saved edit when outside a title |
 | Tab and Shift-Tab | Save a chapter name and move to the next or previous title |
 | Return in a chapter title | Save and move to the chapter’s controls. Press Space to use the focused control. |
-| ⌘E | Review MP4 export settings |
+| ⌘E | Choose an edited MP4, an original excerpt or a full lossless MKV |
 | ⌘H | Hide Tape Shelf |
 | Esc or ⌘[ | Go back one screen. On a Swedish keyboard, use ⌘⌥8 for ⌘[. |
 | ⌘M | Minimize the window |
@@ -69,7 +71,11 @@ On **Tape**, open **Capture details** for the tape code and the verification dat
 
 **Tape** groups notes by time. Use **Previous** and **Next** at the bottom of the inspector to visit moments, signal checks, joins and audio peaks. These controls stay in place as the list scrolls. A mint outline marks the selected row. Two notes at the same time remain separate stops.
 
-The time under the picture is the playhead position in the original recording. Use **−5 s** and **+5 s** to move by time. Select a star, warning or audio peak to jump there. A stale preview or a gap can make a mark uncertain. A full-scale audio sample is a reason to listen at that point.
+Drag the ruler, the white handle or the pictures to seek. Scroll or pinch to zoom around the pointer. Pan sideways to inspect another part without moving the playhead. Choose **Fit** for the whole recording. The timeline always shows original time.
+
+To [cut a PAL recording by hand](SMART-TRIM.md#cut-by-hand), **Split** at each end of a scene, click the section under the pictures and choose **Exclude**. Switch from **Original** to **Edited** to watch the shorter movie on your Mac. The playback clock and five-second skips now follow the edited duration. Switch back to **Original** to inspect excluded footage. No movie file is created.
+
+Use **−5 s** and **+5 s** to move by time. Select a star, warning or audio peak to jump there. A stale preview or a gap can make a mark uncertain. A full-scale audio sample is a reason to listen at that point.
 
 **[Smart Trim and Chapters](SMART-TRIM.md)** let you look for gaps, compare both sides of a cut and place chapter names at the start of new scenes. Suggested cuts stay in the movie until you select them. You can inspect the resulting duration, cuts and chapter times before exporting. New recordings keep those decisions in the project. Use **Tape → Recording notes** to add details that should travel with that recording. The tape label and its notes belong to your shelf.
 
@@ -99,7 +105,7 @@ Use the Mac for marks and stills because the TV runs a few seconds behind. Start
 
 **During [Replay](RECORDING.md#watch-while-recording)** the TV follows the Mac. Drag to preview on the Mac. Release to send the selected position to the TV. Pause, Play and Go Live work on both. Near Live, the TV can hold your chosen frame for a few seconds while it buffers. You can also start AirPlay while already watching Replay. When recording finishes, you can keep watching on both screens even after unplugging the capture device. You can use AirPlay without an export.
 
-**From Archive** you can stream the original without exporting. If paused, the TV shows **Press Play in Tape Shelf**. Click **Play on TV** or press **Space** on the Mac to start at the playhead. If the recording is already playing, it continues on the TV. Pause holds the current frame. During a new recording, use Viewfinder to watch Live or Replay.
+**From Archive** you can stream the original without exporting. Choose **Original** before starting AirPlay. Edited playback runs locally. If paused, the TV shows **Press Play in Tape Shelf**. Click **Play on TV** or press **Space** on the Mac to start at the playhead. If the recording is already playing, it continues on the TV. Pause holds the current frame. During a new recording, use Viewfinder to watch Live or Replay.
 
 Control-click **AirPlay** and choose **Stop AirPlay** to end the stream. Closing the list leaves an existing connection running. Stop streaming before switching back to a live camera lens or microphone. Local listening pauses while the TV plays and returns on disconnect.
 
@@ -113,17 +119,22 @@ Both modes use a short memory buffer and a temporary, unencrypted link on the se
 
 | What to save | Choose | Chapters and cuts |
 | --- | --- | --- |
-| The full lossless recording | [Chapters → Export MKV](SMART-TRIM.md#export-the-full-recording-as-mkv) | Includes saved chapters and the opening when present. Keeps all footage. |
-| A smaller movie with your edits | [Export MP4…](SMART-TRIM.md#check-the-exported-movie) in Smart Trim or Chapters | Applies selected cuts and moves chapter times to match. |
-| A range, highlight or several clips | **Export Range…**, **Highlight…** or **Export Selected…** | Leaves out chapter and Smart Trim edits. |
+| A smaller movie with your edits | [Export… → Edited MP4](SMART-TRIM.md#check-the-exported-movie) | Skips exclusions and moves chapter times to match. Ignores excerpt points. |
+| A section of the original | **Export… → Excerpt MP4** | Uses In and Out only. Includes excluded footage in that range and omits chapters. |
+| The full lossless recording | [Export… → Full MKV](SMART-TRIM.md#export-the-full-recording-as-mkv) | Keeps all footage and the original chapter times. |
+| A highlight or several clips | **Highlight…** or **Export Selected…** | Leaves out chapters and cuts. |
+
+Press **⌘E** from any review tool. Check the movie duration, chapter count, destination and free space. Editing a 50 GB recording and watching **Edited** needs only the small saved decisions. A standalone full MKV needs roughly another 50 GB, plus working space. The previous MKV stays in place during verification.
+
+MP4 size varies with the footage. The initial figure uses the full viewing copy when available or an example at 8 Mb/s. Choose **Sample Footage** to estimate from up to nine seconds of selected material. The app counts encoded bytes in memory and saves no sample files. Allow extra space for changes in picture detail and noise.
 
 To share an MP4 or edit it in another app, follow these steps.
 
-1. For a favourite scene, choose **Highlight…** beside a star. For a longer excerpt use **Set In**, **Set Out** or **Edit Range…**. Choose **Save Range** to keep your In and Out points or **Cancel** to keep the previous range. Finish this choice before going back. If the drive disconnects, reconnect it and choose **Refresh** to keep editing.
+1. For a favourite scene, choose **Highlight…** beside a star. For a longer excerpt use **Set In**, **Set Out** or **Excerpt…**. Choose **Save Range** to keep your In and Out points or **Cancel** to keep the previous range. Finish this choice before going back. If the drive disconnects, reconnect it and choose **Refresh** to keep editing.
 2. To combine several captures, tick the clips on **Tape**, choose **Export Selected…** and use the arrows to order them. You can apply their saved ranges. The movie joins the clips directly.
-3. Start with **4∶3**, **Top field first**, **White input · mono** and **Keep elapsed time** for the tested Panasonic setup. Use **16∶9** only for an anamorphic wide recording. Compare the other field order on a short moving scene if motion judders. These choices affect the exported movie.
-4. **Keep elapsed time** uses black or silence only on the missing track. **Cut missing sections** removes both tracks in each affected 40 ms interval, so valid sound or picture may be lost. Actual blue video or snow received from the player can remain in either version.
-5. Choose a destination and **Export MP4**. **Show in Finder** reveals the result. The app builds from the checked masters and saves a timing summary next to the movie. Keep the JSON with the export for its timing details. Archive continues to play the original. Cancellation leaves previous copies and masters intact.
+3. In **Advanced…**, start with **4∶3**, **Top field first**, **White input · mono** and **Keep elapsed time** for the tested Panasonic setup. Use **16∶9** only for an anamorphic wide recording. Compare the other field order on a short moving scene if motion judders. These choices affect the exported movie.
+4. **Keep elapsed time** uses black or silence only on the missing track. For excerpts, **Cut missing sections** removes both tracks in each affected 40 ms interval, so valid sound or picture may be lost. Actual blue video or snow received from the player can remain in either version.
+5. Choose a destination and confirm the MP4 export. **Show in Finder** reveals the result. The app builds from the checked masters and saves a timing summary next to the movie. Keep the JSON with the export for its timing details. Archive continues to play from the original parts. Cancellation leaves previous copies and masters intact.
 
 The top bar shows overall progress. Each of the three steps fills a third of the bar. They may take different amounts of time. For an MP4, Tape Shelf measures the source time, checks playback, then verifies the original parts and saves the movie with its timing notes.
 

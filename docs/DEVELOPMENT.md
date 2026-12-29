@@ -16,6 +16,9 @@ Run commands from the repository root. Start with [the build instructions](../CO
 | Plan predicts an unexpected file size | [Archive measurements](../Recorder/RecordingFootprint.swift), [estimate and budget](../Recorder/Storage.swift), [storage panel](../Library/RecordingSpace.swift) | [Plan storage](RECORDING.md#plan-storage-before-a-transfer) and `make test-recorder test-interface` |
 | A blank warning or cut looks wrong | [Detector](../Diagnostics/Signal.swift), [end watch](../Recorder/EndWatch.swift), [activity](../Recorder/TapeActivity.swift), [edit decisions](../Recorder/TapeEdits.swift) | [Smart Trim and chapters](SMART-TRIM.md) |
 | A chapter starts late or a scene change is missing | [Frame analysis](../Recorder/ChapterScan.swift), [scene comparison](../Recorder/TapeScenes.swift), [full scan](../Recorder/TapeScanner.swift) | [Chapter detection and review](#chapter-detection-and-review) and `make test-recorder test-review-export` |
+| A click, drag, scroll or split misses | [Pointer](../Library/TimelineInput.swift), [ruler](../Library/ActivityTrack.swift), [section handles](../Library/SectionStrip.swift), [actions](../Library/TimelineActions.swift) | `make test-timeline` and the [playable lab](#playable-archive) |
+| The edited movie differs from playback | [Sections](../Recorder/EditSections.swift), [time map](../Recorder/ReviewMap.swift), [player](../Library/FamilyPlayer.swift), [fields](../Library/MasterReader.swift) | `make test-preview test-review-export` |
+| The estimated size or duration looks wrong | [Export choices](../Library/ExportPlan.swift), [sheet](../Library/ReviewedMovie.swift), [samples](../Recorder/MovieSize.swift) | `make test-interface test-projects test-mkv` |
 | A flag or playhead picture is hard to follow | [Flags](../Library/ChapterFlags.swift), [comparison](../Library/ChapterInspection.swift), [paused picture](../Library/PlayheadFrame.swift) | [Interface Lab](#rehearse-in-interface-lab) and [snapshots](#snapshot-names) |
 | A new recording opens without chapters | [Background scan](../Recorder/LiveChapterScan.swift), [PAL fallback](../Recorder/CaptureScenes.swift), [writer](../Recorder/Writer.swift), [project](../Recorder/RecordingProject.swift) | `make test-live-chapters test-review-export` |
 | Undo changes the wrong chapter | [Title field](../Library/ChapterName.swift), [Edit menu](../Library/StudioMenu.swift), [history](../Library/ReviewDesk.swift), [chapter controls](../Library/ChapterReview.swift) | [Interface Lab](#rehearse-in-interface-lab) |
@@ -72,6 +75,8 @@ The [lab](../Tests/InterfaceLab.swift) keeps mute in memory for one session. `ma
 | Scene detection while recording | `ui-live,ui-live-small,ui-scene-wait,ui-scene-fallback,ui-scene-finish` |
 | Recording finished | `ui-finished-manual,ui-finished-disconnected,ui-finished-small,ui-finished-full,ui-finished-guide,ui-finished-sidebar,ui-finished-quick,ui-finished-possible` |
 | Video sources | `ui-inputs-missing,ui-inputs-missing-small,ui-camera-choose,ui-camera-choose-large,ui-camera-wait,ui-camera-wait-small,ui-camera-pal,ui-camera-pal-small,ui-camera-live,ui-camera-live-small,ui-camera-missing,ui-camera-denied,ui-camera-muted,ui-camera-unsupported,ui-camera-details` |
+| Kept and excluded sections and the three export choices | `ui-sections,ui-sections-large,ui-edited-export,ui-edited-export-large,ui-range-export,ui-full-export` |
+| Playable project after reopening with `make test-editor` | `archive-editor-kept,archive-editor-kept-large` show the timeline and controls. Check the video picture in the [live window](#playable-archive) because the playback layer is separate from the offscreen render. |
 | Frame rate and export limits in Archive | `ui-review-regular,ui-source-review,ui-review-large,ui-source-review-large,ui-source-trim,ui-source-trim-large,ui-chapter-dialog,ui-source-chapter-dialog,ui-source-chapter-dialog-large` |
 | Missing recording folders and the last known location | `ui-folders,ui-folders-Shelf,ui-folders-Sleeves,ui-folders-Catalog,ui-folder-detail,ui-folder-detail-large` |
 | Chapter titles and the detected count | `ui-chapters,ui-chapters-large,ui-chapter-detected-large,ui-chapter-medium,ui-chapter-long-large` |
@@ -209,11 +214,34 @@ Run `make test-recorder test-review-export` with [the test dependencies](../CONT
 
 Run `make test-preview` for [chapter covers during a scan](../Tests/ArchiveTests.swift) and [transition playback across recording parts](../Tests/JoinPreviewTests.swift).
 
-Use [Interface Lab](#rehearse-in-interface-lab) for flag hints, keyboard focus and selection. Hovering leaves the playhead alone. The lab has no player. For [transition previews](SMART-TRIM.md#check-a-transition), open a generated recording in Archive. At both zoom levels, pause and step across the break. The inset and player must agree on the frame or gap even when the overview tile shows a different sample.
+Use [Interface Lab](#rehearse-in-interface-lab) for flag hints, keyboard focus and selection. Hovering leaves the playhead alone. For [transition previews](SMART-TRIM.md#check-a-transition), use the playable lab below. Pause and step across a break at full and close zoom. The inset and player must agree on the frame or gap even when the overview tile shows a different sample.
+
+### Playable Archive
+
+Quit the previous **Interface Lab** before building. Use local media helpers from an existing development setup. Adjust the helper directory if needed.
+
+`make test-editor` exercises mounted mouse events, interrupted media, edited playback and the 92-second project below. It checks every capture file before and after the edit, verifies that sampling creates no files and inspects the MP4 tracks and chapter times. It runs without a recorder or USB input. For capture, scene detection and the full storage checks, also run `make test-preview test-recorder test-review-export` on a disk with room for staging and a 5 GB reserve.
+
+```sh
+TAPESHELF_TEST_HELPERS="$PWD/.build/portable/bin" make test-editor interface-lab
+open --env "TAPESHELF_TEST_HELPERS=$PWD/.build/portable/bin" ".build/Interface Lab.app" --args --editor
+```
+
+**Interface Lab · Editor** generates [92 seconds of FFV1 and stereo PCM](../Tests/EditorFixture.swift) in seven parts. The counter shows seconds and frame number at 25 frames per second. It opens an isolated catalog with the normal player muted. Wait for verification and open **Timeline rehearsal**. Use **⌘0** to alternate window sizes. The lab removes the temporary project and its exports on quit. Leave the export destination inside that project.
+
+1. Grab the playhead tip, centre and both corners. Reverse direction quickly. Zoom around the pointer and pan sideways. Check the last requested picture after release.
+2. Split at 22 and 41 seconds. Click the middle section and exclude it. Switch to Edited and step from 21.960 to 41.000. The edited clock should read 22.000. Drag an end handle, undo once and try redo.
+3. At 64 seconds on the original, choose Add Chapter. Type a title containing Q and W, press Return and reopen from Archive. Compare hashes of the files in `Capture/` and check for zero new media before export.
+4. Choose Export. Check an edited MP4 of 73 seconds with the chapter at 45, an excerpt with no chapters, and an uncut MKV of 92 seconds with the chapter at 64. Use Sample Footage. Check for no new files until export. Cancel a replacement and compare the old MKV and project hashes.
+5. With Storage open, try **Q**, **W** and **⌘B**. The project should stay unchanged. Set a new In point in Export, open Advanced and press Escape. Only Advanced should close. A second Escape cancels the sheet.
+
+For the same test with the cut and title already saved, append `--edited` to `--editor`. To review a faint, flickering ending, use `--editor --dark`. Smart Trim should show **Dark and quiet** from 22 seconds with zero automatic cuts. At minimum size with Larger Text, try Original and Preview Join. Review Cut should propose 23–91 seconds. Cancel, seek to 25 seconds and press **W**. Expect 25.040 seconds of edited playback and one saved cut. Undo should restore the 92-second length and the suggestion.
+
+For a simulated three-hour timeline with 540 chapters, use `--args --long`. The standard Studio lab and the long simulation both use a mock player.
 
 ### Playback, Replay and AirPlay
 
-**Playback.** Read the verified FFV1 and PCM parts with the bundled decoder. PAL uses the same 40 ms grid as MP4 export. A timestamped recording uses each picture’s start and duration. Both paths present two fields per picture. Keep picture, sound, scrubbing, cut previews and TV playback on the original timeline. Only an explicit export should save another movie.
+**Playback.** Read the verified FFV1 and PCM parts with the bundled decoder. PAL uses the same 40 ms grid as MP4 export. A timestamped recording uses each picture’s start and duration. Both paths present two fields per picture. The ruler, project and bookmarks use source time. Local Edited playback reads kept spans from the original parts and displays elapsed movie time. Skip a cadence hold at a cut boundary so a removed picture cannot reappear. TV playback uses Original. Only an explicit export should save another movie.
 
 **Replay.** Publish written packet boundaries on the existing recorder progress callback. Read open parts through independent descriptors, then use the checked masters when the writer retires the temporary files. Playback has a separate playhead. Keep its controls separate from capture and confirm recorder changes during Replay. A bookmark must refer to the displayed part and frame. The tape label preference estimates remaining time from recorded duration and has no path to the limit timer.
 

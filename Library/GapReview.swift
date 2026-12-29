@@ -14,11 +14,22 @@ struct GapReview: View {
     private var enabled: Bool { desk.canEdit(in:model) }
     private var proposed: [TapeEdits.Omission] { desk.currentSuggestions(for:clip) }
 
+    private func explanation(_ check: TapePlaybackCheck) -> String {
+        switch check.kind {
+        case .unstable: return "Video sync varied between steady sections. Review the picture and sound before choosing a cut."
+        case .held: return "A quiet picture barely changed between moving sections. Play it back to check whether the still belongs in the scene."
+        case .darkMotion: return "The picture stayed dark with very low sound. Tape noise can look like motion. Check for faint scenes and voices before cutting."
+        }
+    }
+
     private func choice(_ row: ReviewSlice) -> TapeEdits.Omission? {
         if let prior = row.omission { return prior }
         if let check = row.playbackCheck {
-            let start = (check.interval.lowerBound+39)/40*40
-            let end = check.interval.upperBound/40*40
+            // Leave a margin at both ends of a dark section. A gradual fade
+            // can otherwise lose the last quiet frames of a scene.
+            let margin = check.kind == .darkMotion ? 1_000 : 0
+            let start = (check.interval.lowerBound+margin+39)/40*40
+            let end = (check.interval.upperBound-margin)/40*40
             guard start < end else { return nil }
             return TapeEdits.Omission(candidateMS:nil,cut:ReviewedCut(startMS:start,endMS:end,reason:"manual"))
         }
@@ -37,20 +48,21 @@ struct GapReview: View {
                     else { value.removals.removeAll { $0.id == row.omission?.id } }
                 }
             } label: {
-                Label(kept ? "Kept" : "Keep",systemImage:kept ? "checkmark" : "plus")
+                Label(removed ? "Restore" : kept ? "Kept" : "Keep",systemImage:kept ? "checkmark" : "plus")
             }
             .buttonStyle(PaperKey(compact:true,emphasized:kept))
             .disabled(kept)
-            .help("Keep this section when you use Select Likely Blanks.")
+            .help(removed ? "Restore this section to edited playback and the edited MP4." :
+                  "Keep this section when you use Select Likely Blanks.")
             Button {
                 if let item { player.pause(); desk.edit(model) { $0.include(item) } }
             } label: {
-                Label(removed ? "Cut" : "Remove",systemImage:removed ? "checkmark" : "scissors")
+                Label(removed ? "Excluded" : "Exclude",systemImage:removed ? "checkmark" : "scissors")
             }
             .buttonStyle(DeckButton(finish:removed ? .warm : .glass,compact:true))
-            .accessibilityLabel(removed ? "Marked to cut from reviewed MP4" : "Remove from reviewed MP4")
+            .accessibilityLabel(removed ? "Excluded from edited playback" : "Exclude this section")
             .disabled(item == nil || removed || (row.candidate?.protected ?? false))
-            .help("Cut this section from the reviewed MP4. The original stays on the shelf.")
+            .help("Skip this section in edited playback and the edited MP4. Keep the original files.")
             Spacer(minLength:0)
             Button {
                 player.pause()
@@ -84,9 +96,16 @@ struct GapReview: View {
             }.buttonStyle(.plain)
                 .accessibilityLabel("Jump to "+Spoken.time(gap.start,precise:true)+" through "+Spoken.time(gap.end,precise:true))
         }
-        EvidencePair(desk:desk,model:model,clip:clip,
-                     before:start == 0 ? -1 : max(0,start-1_500),
-                     after:end >= clip.duration ? clip.duration : min(clip.duration-1,end+1_500),compact:compact)
+        // Keep the action beside the time, even at minimum window height.
+        if gap.playbackCheck != nil {
+            Button("Review Cut…") {
+                player.pause()
+                changing = item
+            }.buttonStyle(DeckButton(compact:true)).disabled(!enabled || item == nil)
+                .help("Review the start and end before excluding this section.")
+        } else {
+            buttons(gap,item:item)
+        }
         if let cut, player.available {
             HStack(spacing:7) {
                 Button("Original") { player.preview(cut:cut,skip:false) }
@@ -95,22 +114,21 @@ struct GapReview: View {
                     .help("Play the picture and sound on both sides of the cut as they’ll appear in the export.")
             }.buttonStyle(DeckButton(compact:true)).disabled(model.transferring)
         }
+        EvidencePair(desk:desk,model:model,clip:clip,
+                     before:start == 0 ? -1 : max(0,start-1_500),
+                     after:end >= clip.duration ? clip.duration : min(clip.duration-1,end+1_500),compact:compact)
         if let check = gap.playbackCheck {
-            Text(check.kind == .unstable ?
-                 "Video sync varied between steady sections. Review the picture and sound before choosing a cut." :
-                 "A quiet picture barely changed between moving sections. Play it back to check whether the still belongs in the scene.")
+            Text(explanation(check))
                 .font(style.label).fixedSize(horizontal:false,vertical:true)
-            Button("Review Cut…") {
-                player.pause()
-                changing = item
-            }.buttonStyle(DeckButton(compact:true)).disabled(!enabled || item == nil)
-                .help("Choose the exact edges of a cut for the exported copy.")
+            if check.kind == .darkMotion {
+                Text("For a long ending, find the last frame to keep and choose Trim → Trim End to Here (W).")
+                    .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
+            }
         } else {
             if let run = gap.candidate {
                 Text(plan.protects(run) && !run.protected ? "A chapter is nearby. Review the edges before removing this section." : run.explanation)
                     .font(style.label).fixedSize(horizontal:false,vertical:true)
             }
-            buttons(gap,item:item)
             if let cut {
                 let edit = desk.savedEdit(for:clip)
                 Text((gap.omission == nil ? "Suggested cut" : "Saved cut") + "  ·  "+Paper.clock(cut.endMS-cut.startMS,precise:true))
@@ -229,7 +247,7 @@ private struct CutEdges: View {
     var body: some View {
         VStack(alignment:.leading,spacing:15) {
             Text("Adjust cut").font(style.pageTitle).tapeHeading()
-            Text("Remove "+Paper.clock(max(0,end-range.start),precise:true)+" from the reviewed MP4. The cut applies to both picture and sound.")
+            Text("Skip "+Paper.clock(max(0,end-range.start),precise:true)+" of picture and sound in Edited playback and the edited MP4. Original files stay intact.")
                 .fixedSize(horizontal:false,vertical:true)
             RangeEditor(duration:clip.duration,trim:$range)
             HStack { coarse(true); Spacer(); coarse(false) }.buttonStyle(DeckButton(compact:true))

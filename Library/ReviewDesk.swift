@@ -44,7 +44,13 @@ struct ReviewSlice: Identifiable {
     var start: Int { omission?.cut.startMS ?? candidate?.startMS ?? playbackCheck?.interval.lowerBound ?? 0 }
     var end: Int { omission?.cut.endMS ?? candidate?.endMS ?? playbackCheck?.interval.upperBound ?? 0 }
     var title: String {
-        if let playbackCheck { return playbackCheck.kind == .unstable ? "Unstable picture" : "Held picture" }
+        if let playbackCheck {
+            switch playbackCheck.kind {
+            case .unstable: return "Unstable picture"
+            case .held: return "Held picture"
+            case .darkMotion: return "Dark and quiet"
+            }
+        }
         return candidate?.label ?? "Manual cut"
     }
 }
@@ -85,11 +91,16 @@ struct SavedReviewEdit: Identifiable, Equatable {
     let title: String
     let announcement: String
 
-    init(previous: TapeEdits, saved: TapeEdits, duration: Int, undo: Bool, origin: Int = 0) {
+    init(previous: TapeEdits, saved: TapeEdits, duration: Int, undo: Bool, origin: Int = 0, redo: Bool = false) {
         let trim = previous.removals != saved.removals || previous.kept != saved.kept
-        page = trim ? .gaps : .chapters
+        let split = previous.splits != saved.splits
+        page = trim ? .gaps : split ? .notes : .chapters
         if undo {
             title = "Change undone"
+        } else if redo {
+            title = "Change redone"
+        } else if split {
+            title = (saved.splits?.count ?? 0) > (previous.splits?.count ?? 0) ? "Split saved" : "Sections joined"
         } else if trim {
             title = previous.removals == saved.removals ? "Section kept" : "Trim saved"
         } else {
@@ -97,7 +108,9 @@ struct SavedReviewEdit: Identifiable, Equatable {
         }
         if trim {
             let omitted = Self.omitted(by:saved,duration:duration)
-            announcement = title + ". " + Spoken.count(saved.removals.count,"cut") + ", " + Spoken.time(omitted,precise:true) + " omitted from the reviewed MP4."
+            announcement = title + ". " + Spoken.count(saved.removals.count,"cut") + ", " + Spoken.time(omitted,precise:true) + " excluded from edited playback."
+        } else if split {
+            announcement = title + ". " + Spoken.count(saved.sections(duration:duration).count,"section") + "."
         } else {
             announcement = title + ". " + Spoken.count(saved.chapterList(origin:origin).count,"chapter") + " saved."
         }
@@ -120,6 +133,11 @@ struct SavedReviewEdit: Identifiable, Equatable {
     }
     @Published var gapID: String?
     @Published var chapterID: String?
+    @Published var sectionRange: Range<Int>?
+    @Published var showStorage = false
+    @Published var showTV = false
+    var popoverOpen: Bool { showStorage || showTV }
+    let trimDrag = TrimDrag()
     @Published private(set) var originMS = 0
     @Published var checkingStart: Int?
     // Choosing the same flag again should reveal a card scrolled out of view.
@@ -168,9 +186,9 @@ struct SavedReviewEdit: Identifiable, Equatable {
     @Published var focusTiles: [(time:Int,image:CGImage)] = []
     func detail(clip: TakeLink, session: ArchiveSession?) async {
         focusTiles = []
-        guard zoomed, clip.duration > 60_000, let session, !fixture else { return }
-        let start = max(0,min(clip.duration-60_000,centerMS-30_000))
-        let times = (0..<14).map { start+(2*$0+1)*60_000/28 }
+        guard zoomed, clip.duration > 0, let session, !fixture else { return }
+        let span = viewport(clip.duration)
+        let times = (0..<14).map { span.lowerBound+(2*$0+1)*span.count/28 }
         do {
             try await Task.sleep(for:.milliseconds(290))
             let worker = Task.detached(priority:.utility) {
@@ -191,30 +209,97 @@ struct SavedReviewEdit: Identifiable, Equatable {
     @Published var loadingFilm = false
     @Published var readingLog = false
     @Published var issue: String?
-    @Published private(set) var changes = [(edits:TapeEdits,selection:String?)]()
+    typealias HistoryEntry = (edits:TapeEdits,selection:String?,section:Range<Int>?)
+    @Published private(set) var changes = [HistoryEntry]()
+    @Published private var future = [HistoryEntry]()
     @Published private(set) var savedEdit: SavedReviewEdit?
     @Published var zoomed = false
     @Published var centerMS = 0
+    // The viewport and playhead are independent. Screen positions round once,
+    // on the source clock. This also keeps an anchor still on repeated zooms.
+    @Published var zoomMS = 60_000
+    var scrubbing = false
+
+    func viewport(_ length: Int) -> Range<Int> {
+        let duration = max(1,length)
+        let size = zoomed ? min(duration,max(1,zoomMS)) : duration
+        let start = min(duration-size,max(0,centerMS-size/2))
+        return start..<(start+size)
+    }
+
+    func zoom(to size: Int, anchor: Int, length: Int) {
+        let old = viewport(length)
+        let next = min(max(1,length),max(1_000,size))
+        let point = old.contains(anchor) || anchor == old.upperBound ? anchor : old.lowerBound+old.count/2
+        let offset = Double(point-old.lowerBound)/Double(old.count)
+        let start = max(0,min(length-next,point-Int((offset*Double(next)).rounded())))
+        zoomMS = next
+        centerMS = start+next/2
+        zoomed = next < length
+    }
+
+    func pan(to start: Int, length: Int) {
+        let old = viewport(length)
+        let origin = max(0,min(length-old.count,start))
+        if old.lowerBound != origin { centerMS = origin+old.count/2 }
+    }
+
+    func toggleDetail(at point: Int, length: Int) {
+        if zoomed { zoomed = false }
+        else {
+            zoomMS = max(1_000,min(60_000,length/2))
+            centerMS = point
+            zoomed = zoomMS < length
+        }
+    }
+
     @Published var fixture = false
     private var current: DeskSource?
     private var historyID: UUID?
     private var historyKey: String?
+    private var historyPath: String?
+
+    private func ownsHistory(_ clip: TakeLink) -> Bool {
+        historyID == clip.id && historyKey == clip.key && historyPath == clip.path
+    }
     var sceneSearchResult: String? {
         guard analyzed else { return nil }
         return suggestions.isEmpty ? "No scene suggestions found" : Spoken.count(suggestions.count,"scene suggestion") + " found"
     }
     func savedEdit(for clip: TakeLink) -> SavedReviewEdit? {
-        historyID == clip.id && historyKey == clip.key ? savedEdit : nil
+        ownsHistory(clip) ? savedEdit : nil
     }
 
-    func canEdit(in model: ShelfModel) -> Bool { fixture || model.canReviewOriginal }
+    func canEdit(in model: ShelfModel) -> Bool {
+        // AppKit still routes bare Q and W to the Archive menu behind popovers.
+        !popoverOpen && !model.screen.airPickerOpen && (fixture || model.canReviewOriginal)
+    }
 
     func canPlayChapter(_ clip: TakeLink, in model: ShelfModel) -> Bool {
         canEdit(in:model) && model.player.available && model.player.link == clip.id && !model.transferring
     }
 
     func canUndo(_ clip: TakeLink) -> Bool {
-        historyID == clip.id && historyKey == clip.key && !changes.isEmpty
+        ownsHistory(clip) && !changes.isEmpty
+    }
+    func canRedo(_ clip: TakeLink) -> Bool {
+        ownsHistory(clip) && !future.isEmpty
+    }
+
+    func addChapter(_ model: ShelfModel) {
+        guard self === model.reviewDraft.desk, model.inReview, !model.reviewDraft.changing,
+              canEdit(in:model), !model.player.auditioning, !findingScenes,
+              let clip = model.take, clip.duration > 0, saveName(model) else { return }
+        model.player.pause()
+        let time = model.chapterPoint(model.player.editPoint,in:clip)
+        placeChapter(nil,at:time,model:model)
+        if issue == nil && page != .chapters {
+            // The outgoing inspector may be much taller than the chapter
+            // list. Mount its replacement at the final size before scrolling.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { page = .chapters }
+        }
     }
     func currentSuggestions(for clip: TakeLink) -> [TapeEdits.Omission] {
         let source = DeskSource(clip:clip.id,path:clip.path,key:clip.key,marks:clip.moments.map(\.atMS),ready:true)
@@ -230,7 +315,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
         let bySource = Dictionary(plan.removals.compactMap { row in row.candidateMS.map { ($0,row) } },
                                   uniquingKeysWith: { first,_ in first })
         let list = runs.map { ReviewSlice(candidate:$0,omission:bySource[$0.id]) }
-        let checks = (activity?.playbackChecks ?? []).map { ReviewSlice(candidate:nil,omission:nil,playbackCheck:$0) }
+        let checks = plan.playbackChecks(activity?.playbackChecks ?? []).map { ReviewSlice(candidate:nil,omission:nil,playbackCheck:$0) }
         let other = plan.removals.filter { !known.contains($0.candidateMS ?? -1) }
             .map { ReviewSlice(candidate:nil,omission:$0) }
         return (list+checks+other).sorted { $0.start < $1.start }
@@ -391,8 +476,10 @@ struct SavedReviewEdit: Identifiable, Equatable {
     @discardableResult
     func edit(_ model: ShelfModel, detected: Bool = false, _ change: (inout TapeEdits) throws -> Void) -> Bool {
         guard let clip = model.take else { return false }
-        if historyID != clip.id || historyKey != clip.key {
+        if !ownsHistory(clip) {
             changes.removeAll()
+            future.removeAll()
+            historyPath = clip.path
             savedEdit = nil
             historyID = clip.id
             historyKey = clip.key
@@ -406,6 +493,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
             let marks = (model.ready?.session?.moments.map(\.atMS) ?? []) + clip.moments.map(\.atMS)
             try next.checked(duration:clip.duration,marks:marks)
             guard apply(next,model:model,clip:clip) else { return false }
+            future.removeAll()
             if next.chapters != previous.chapters && model.latest == clip.mkv { model.latest = nil }
             if detected && !previous.chapters.contains(where:\.isAutomatic) && previous.possible == nil {
                 let existing = Set(previous.chapters.map(\.id))
@@ -414,18 +502,23 @@ struct SavedReviewEdit: Identifiable, Equatable {
                     var plan = old.edits
                     plan.mergeDetected(added,origin:originMS)
                     plan.possible = next.possible
-                    return (plan,old.selection)
+                    return (plan,old.selection,old.section)
                 }
             } else {
-                changes = Array(changes.suffix(19)) + [(previous,chapterID)]
+                changes = Array(changes.suffix(19)) + [(previous,chapterID,sectionRange)]
             }
             issue = nil
             savedEdit = SavedReviewEdit(previous:previous,saved:next,duration:clip.duration,undo:false,origin:originMS)
             return true
         } catch { issue = error.localizedDescription; return false }
     }
-    func undo(_ model: ShelfModel) {
-        guard saveName(model), let (prior,selection) = changes.last, let clip = model.take, historyID == clip.id, historyKey == clip.key else { return }
+    func undo(_ model: ShelfModel) { restore(model,redo:false) }
+    func redo(_ model: ShelfModel) { restore(model,redo:true) }
+
+    private func restore(_ model: ShelfModel, redo: Bool) {
+        guard self === model.reviewDraft.desk, !model.reviewDraft.changing, saveName(model),
+              let (prior,selection,section) = redo ? future.last : changes.last,
+              let clip = model.take, ownsHistory(clip) else { return }
         do {
             let marks = (model.ready?.session?.moments.map(\.atMS) ?? []) + clip.moments.map(\.atMS)
             try prior.checked(duration:clip.duration,marks:marks)
@@ -435,9 +528,17 @@ struct SavedReviewEdit: Identifiable, Equatable {
                 field.window?.makeFirstResponder(nil)
             }
             if apply(prior,model:model,clip:clip) {
-                changes.removeLast()
+                if redo {
+                    changes.append((clip.edits,chapterID,sectionRange))
+                    future.removeLast()
+                } else {
+                    future.append((clip.edits,chapterID,sectionRange))
+                    changes.removeLast()
+                }
+                sectionRange = section
+                if prior.chapters != clip.edits.chapters && model.latest == clip.mkv { model.latest = nil }
                 checkingStart = nil
-                if page == .chapters {
+                if page == .chapters && prior.chapters != clip.edits.chapters {
                     let rows = chapters(prior)
                     if let row = rows.first(where:{ $0.id == selection }) ?? selectedChapter(rows) {
                         model.player.pause()
@@ -446,7 +547,7 @@ struct SavedReviewEdit: Identifiable, Equatable {
                     } else { chapterID = nil }
                 }
                 issue = nil
-                savedEdit = SavedReviewEdit(previous:clip.edits,saved:prior,duration:clip.duration,undo:true,origin:originMS)
+                savedEdit = SavedReviewEdit(previous:clip.edits,saved:prior,duration:clip.duration,undo:!redo,origin:originMS,redo:redo)
             }
         } catch { issue = error.localizedDescription }
     }
@@ -481,8 +582,9 @@ struct SavedReviewEdit: Identifiable, Equatable {
         if current == source && (activity != nil || loadIssue != nil) && !film.isEmpty { return }
         let moved = current?.key != source.key || current?.path != source.path
         if moved {
-            if historyID != clip.id || historyKey != clip.key {
+            if !ownsHistory(clip) {
                 changes.removeAll()
+                future.removeAll()
                 savedEdit = nil
             }
             stopScan()

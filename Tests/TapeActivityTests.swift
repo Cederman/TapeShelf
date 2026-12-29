@@ -125,7 +125,55 @@ enum TapeActivityTests {
         return m
     }
 
+    private static func darkChecks() {
+        func frames(_ change: (inout CaptureReading) -> Void) -> TapeActivity {
+            var dark = playbackReading(0)
+            dark.vcr = 0
+            dark.tapeFlag = false
+            dark.lumaP01 = 10
+            dark.lumaP99 = 28
+            dark.meanLumaChange = 4
+            var middle = dark
+            change(&middle)
+            let rows = (0..<80).map { i in TapeSample(i == 40 ? middle : dark,startMS:i*1000,endMS:(i+1)*1000) }
+            return TapeActivity(durationMS:80_000,samples:rows)
+        }
+        let quiet = frames { _ in }
+        precondition(quiet.playbackChecks == [TapePlaybackCheck(kind:.darkMotion,interval:0..<80_000)])
+        precondition(quiet.samples.allSatisfy { $0.kind == .motion && $0.material })
+        precondition(quiet.suggestedMS == 0 && quiet.runs.isEmpty)
+        var edits = TapeEdits()
+        let tail = TapeEdits.Omission(cut:ReviewedCut(startMS:3_040,endMS:80_000,reason:"Trim end"))
+        edits.include(tail)
+        precondition(edits.playbackChecks(quiet.playbackChecks).isEmpty)
+        edits.removals.removeAll()
+        precondition(edits.playbackChecks(quiet.playbackChecks) == quiet.playbackChecks)
+        let observations = [
+            TapePlaybackCheck(kind:.darkMotion,interval:0..<160_000),
+            TapePlaybackCheck(kind:.unstable,interval:162_000..<165_000),
+            TapePlaybackCheck(kind:.darkMotion,interval:170_000..<260_000),
+            TapePlaybackCheck(kind:.darkMotion,interval:310_000..<400_000)
+        ]
+        for (start,end) in [(60_000,80_000),(145_000,333_000),(393_040,400_000)] {
+            edits.include(.init(cut:ReviewedCut(startMS:start,endMS:end,reason:"Excluded")))
+        }
+        precondition(edits.playbackChecks(observations) == [
+            .init(kind:.darkMotion,interval:0..<60_000),
+            .init(kind:.darkMotion,interval:80_000..<145_000),
+            observations[1],
+            .init(kind:.darkMotion,interval:333_000..<393_040)
+        ])
+        precondition(frames { $0.rightRMSDBFS = -60; $0.rightPeakDBFS = -42 }.playbackChecks.isEmpty)
+        precondition(frames { $0.lumaP99 = 110 }.playbackChecks.isEmpty)
+        precondition(frames { $0.incompleteFrames = 1 }.playbackChecks.isEmpty)
+        precondition(frames { $0.tapeFlag = true }.playbackChecks.isEmpty)
+        precondition(frames { $0.lumaSamples = 0 }.playbackChecks.isEmpty)
+        precondition(frames { $0.pcmFrames = 0 }.playbackChecks.isEmpty)
+        print("PASS dark noisy video stays protected motion. Faint audio, picture, tape flag and missing evidence break the review-only interval.")
+    }
+
     private static func playbackChecks() {
+        darkChecks()
         let rows = (0..<16).map { i in TapeSample(playbackReading(i),startMS:i*1_000,endMS:(i+1)*1_000) }
         let expected = [TapePlaybackCheck(kind:.unstable,interval:3_000..<5_000),
                         TapePlaybackCheck(kind:.held,interval:8_000..<12_000)]

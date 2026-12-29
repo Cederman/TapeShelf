@@ -118,11 +118,11 @@ struct TapeGuide: View {
             step(6,"Saved recordings","In Archive, click AirPlay beside the speaker and choose a TV. At the Tape Shelf logo, click Play on TV or press Space. A recording that’s already playing continues on the TV. Playing a recording ends live AirPlay.")
         case .review:
             step(1,"Archive · ⌘2","Use ⌘F to find a tape, moment or chapter. Press Return to select a match and again to open it. Capture Again in the ••• menu adds another pass to this tape. Use New Tape for a different cassette.")
-            step(2,"Tape · ⌥⌘1","Drag the playhead to scrub the original recording. Space plays or pauses. J and L skip five seconds. Press ← or → to step one frame. ⇧⌘M adds a moment.")
-            step(3,"Read the timeline","Drag to seek. The strip shows samples. Pause for the picture at the playhead. Stars mark moments. Point to a flag for its time, then click to jump or check a possible start. Press Z for detail.")
-            step(4,"Smart Trim · ⌥⌘2","Gold marks sections to check. Compare both sides and choose Keep or Remove. Coral stripes show cuts in the reviewed MP4. Select Likely Blanks can choose several cuts at once. Check each one before exporting.")
-            step(5,"Chapters · ⌥⌘3","Tape Shelf looks for scenes as each part passes verification. Check hollow flags before adding chapters. Preview transition plays both sides. Play chapter starts at the flag. Try Find Scenes or Scan Again for missed changes.")
-            step(6,"Export the recording","In Chapters, Export MKV saves the full recording. For an MP4 with your cuts and chapters, press ⌘E in Smart Trim. A separate range uses only the In and Out points.")
+            step(2,"Move around the tape · ⌥⌘1","Drag the ruler, handle or pictures. Scroll up or pinch to zoom at the pointer. Scroll sideways to pan. Space plays or pauses. Use ← and → for frames, J and L for five seconds. ⇧⌘M adds a bookmark.")
+            step(3,"Cut a section","Split (⌘B) at each end. Click the middle section under the pictures and choose Exclude. Choose Edited to watch without saving a movie. Restore puts the section back. Drag the mint handles to trim the ends.")
+            step(4,"Smart Trim · ⌥⌘2","Gold marks sections to check. Compare both sides and choose Keep or Exclude. Coral stripes show what Edited skips. Press ⌘Z to undo and ⇧⌘Z to redo.")
+            step(5,"Chapters · ⌥⌘3","Choose Add Chapter at the playhead and type a name. Click a solid flag to jump there. A hollow flag opens a possible start for review. Preview transition plays both sides. Find Scenes looks for more starts.")
+            step(6,"Export · ⌘E","Edited MP4 skips cuts and moves chapters to match. Excerpt MP4 uses only In and Out on the original. Full MKV saves all footage, including excluded sections. Check the extra space before exporting.")
             step(7,"Keep a backup","Choose ••• → Show Recording Folder. Back up the entire folder and Shelf.json from Add → Show Shelf Index. Double-click the .tapeshelf file after a move. Use Locate Recording to switch to a copy.")
         }
     }

@@ -187,6 +187,93 @@ import SwiftUI
         print("PASS solid, hollow and grouped flag hints, both edges, no seek on hover and one jump on click.")
     }
 
+    // Exercise the mounted view's real hit targets. Seeking on FamilyPlayer
+    // directly cannot detect a dead thumb or an overlay intercepting a drag.
+    static func scrubInput() throws {
+        let player = FamilyPlayer(), desk = ReviewDesk()
+        player.load(clip:UUID(),folder:nil,duration:92_000,session:nil)
+        let bounds = NSRect(x:0,y:0,width:996,height:100)
+        let win = FlagWindow(contentRect:bounds,styleMask:.borderless,backing:.buffered,defer:false)
+        win.isReleasedWhenClosed = false
+        defer { win.contentView = nil; win.close() }
+        let track = ActivityTrack(desk:desk,player:player,notes:[],plan:TapeEdits(),trim:ClipRange(),compact:false,
+                                  chooseFlag:{ _ in preconditionFailure("Drag selected a flag") })
+            .frame(width:bounds.width,height:bounds.height)
+            .tapeAppearance(ReadingStyle(large:false,strong:false))
+        let host = NSHostingView(rootView:track)
+        host.frame = bounds
+        win.contentView = host
+        win.setFrameOrigin(NSPoint(x:-30000,y:-30000))
+        win.orderBack(nil)
+        func layout() {
+            RunLoop.main.run(until:Date().addingTimeInterval(0.03))
+            host.layoutSubtreeIfNeeded()
+            win.layoutIfNeeded()
+        }
+        layout()
+        func send(_ x: CGFloat,_ y: CGFloat,_ type: NSEvent.EventType) throws {
+            let at = NSPoint(x:68+x,y:bounds.height-y)
+            win.pointer = at
+            guard let event = NSEvent.mouseEvent(with:type,location:at,modifierFlags:[],
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:win.windowNumber,context:nil,
+                eventNumber:1,clickCount:1,pressure:1) else { throw ArchiveError("Missing scrub event.") }
+            win.sendEvent(event)
+        }
+        for y: CGFloat in [25,38,43,48,53,99] {
+            let x = CGFloat(player.point)/100
+            try send(x,y,.leftMouseDown)
+            try send(810,y,.leftMouseDragged)
+            guard player.point == 81_000 else { throw ArchiveError("Scrub missed the pointer at height \(y), \(player.point) ms.") }
+            try send(200,y,.leftMouseDragged)
+            try send(230,y,.leftMouseUp)
+            guard player.point == 23_000 && desk.page == .notes && !desk.scrubbing else {
+                throw ArchiveError("Release did not settle on the requested frame.")
+            }
+        }
+        for (start,grab,release) in [(0,-6,314),(92_000,926,326)] {
+            player.seek(start)
+            layout()
+            try send(CGFloat(grab),43,.leftMouseDown)
+            try send(CGFloat(release),43,.leftMouseDragged)
+            try send(CGFloat(release),43,.leftMouseUp)
+            guard player.point == 32_000 && !desk.scrubbing else {
+                throw ArchiveError("Thumb edge at \(start) landed at \(player.point) instead of 32000.")
+            }
+        }
+        player.seek(23_000)
+        desk.zoom(to:10_000,anchor:23_000,length:player.length)
+        layout()
+        precondition(desk.viewport(player.length) == 20_500..<30_500)
+        try send(230,40,.leftMouseDown)
+        try send(920,40,.leftMouseDragged)
+        try send(920,40,.leftMouseUp)
+        layout()
+        precondition(desk.viewport(player.length) == 20_500..<30_500 && player.point == 30_500)
+        desk.pan(to:50_000,length:player.length)
+        precondition(desk.viewport(player.length) == 50_000..<60_000 && player.point == 30_500)
+        desk.zoom(to:1,anchor:56_000,length:player.length)
+        precondition(desk.viewport(player.length) == 55_400..<56_400)
+        desk.zoom(to:100_000,anchor:56_000,length:player.length)
+        precondition(!desk.zoomed && desk.viewport(player.length) == 0..<92_000)
+        print("PASS ruler, thumb, filmstrip, reverse drag, release at zoom boundary, pointer anchor, independent pan and fit.")
+
+        var value = 0
+        let slider = NSHostingView(rootView:PositionRail(name:"In",value:0,limits:0...92_000) { value = $0 }
+            .frame(width:480,height:26).frame(width:bounds.width,height:bounds.height))
+        slider.frame = bounds
+        win.contentView = slider
+        slider.layoutSubtreeIfNeeded()
+        win.layoutIfNeeded()
+        layout()
+        // 480 pt track with a 10 pt inset at each end, centred at 498.
+        try send(198,50,.leftMouseDown)
+        try send(428,50,.leftMouseDragged)
+        guard value == 46_000 else { throw ArchiveError("Missed the range handle, at \(value) ms.") }
+        try send(700,50,.leftMouseUp)
+        guard value == 92_000 else { throw ArchiveError("Range release missed the endpoint.") }
+        print("PASS excerpt and chapter time slider follows the pointer through release.")
+    }
+
     static func cursor() throws {
         let player = FamilyPlayer(), desk = ReviewDesk()
         let flags = [0,20_000,24_000,86_000,91_900].enumerated().map { index,t in
@@ -241,9 +328,10 @@ import SwiftUI
                 throw ArchiveError("Cursor mismatch at \(position) ms, x \(x), white \(observed), scale \(sx)x\(sy)")
             }
         }
-        try check(23_000,x:294)
-        try check(69_000,x:746)
-        try check(46_000,x:520)
+        // A 68 pt label gutter and 8 pt thumb overhang leave 900 pt.
+        try check(23_000,x:293)
+        try check(69_000,x:743)
+        try check(46_000,x:518)
         desk.zoomed = true
         desk.centerMS = 30_000
         RunLoop.main.run(until:Date().addingTimeInterval(0.02))
@@ -788,6 +876,11 @@ import SwiftUI
     static func main() throws {
 
         let app = NSApplication.shared
+        if CommandLine.arguments.contains("--test-timeline") {
+            do { try scrubInput(); try cursor(); try flagHints() }
+            catch { print("FAIL timeline: \(error)"); exit(EXIT_FAILURE) }
+            return
+        }
         if CommandLine.arguments.contains("--test-replay") {
             do { try ReplayTests.run() }
             catch { print("FAIL replay: \(error)"); exit(EXIT_FAILURE) }
@@ -824,6 +917,7 @@ import SwiftUI
         try CaptureBackendTests.run()
         try CameraTests.run()
         try ConnectionTests.run()
+        try scrubInput()
         try cursor()
         try flagHints()
         rapidCommands()

@@ -68,6 +68,15 @@ enum MKVTests {
         }
         var original = chapters
         let export = try plan(original.reversed())
+        var large = MKVExport.Space(chapters:2)
+        for _ in 0..<100 { try large.add(500_000_000,name:"Test master") }
+        precondition(large.movie == 50_000_000_000 && large.required == 50_532_809_600)
+        reject("original") { try large.add(Int64.max,name:"Test overflow") }
+        let measuredSpace = try export.space(for:session.segments,replacing:nil)
+        let sizes = try session.segments.map { try SegmentPaths(folder,$0).master.resourceValues(forKeys:[.fileSizeKey]).fileSize! }
+        precondition(measuredSpace.movie == Int64(sizes.reduce(0,+)))
+        reject("space") { try ReviewJob().exportMKV(export,space:{ _ in measuredSpace.required }) }
+        precondition(!fm.fileExists(atPath:movie.path))
         original[0].title = "Changed after export began"
         precondition(export.markers.map(\.startMS) == [0,2_040,5_016,6_520] && export.markers.map(\.title) == ["Chapter 1"]+names)
         let explicit = try plan([ApprovedChapter(atMS:0,title:"Start")])
@@ -98,6 +107,8 @@ enum MKVTests {
         precondition(probe.contains("chapter-00001.png") && !probe.contains("chapter-00002.png") && probe.contains("chapter-00003.png"))
         let digest = try LocalStore.hash(movie)
         let prior = try export.existing()!
+        let replaceSpace = try export.space(for:session.segments,replacing:prior)
+        precondition(measuredSpace == replaceSpace)
         let plain = try plan([])
         reject("Replace") { try ReviewJob().exportMKV(plain) }
         reject("space") { try ReviewJob().exportMKV(plain,replacing:prior,space:{ _ in 100 }) }

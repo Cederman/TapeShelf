@@ -153,16 +153,18 @@ struct KeyReference: View {
         ])
         group("Tape review",[
             ("⌥⌘1–3","Option Command 1, 2 or 3","Tape, Smart Trim or Chapters"),
-            ("Z","Z","Zoom to one minute or show the full tape"),
+            ("Z","Z","Zoom to the playhead or show the full tape"),
+            ("⌘B","Command B","Split at the playhead"),
+            ("Q  W","Q or W","Trim the start or end to this frame"),
             ("Tab  ⇧Tab","Tab or Shift Tab","Next or previous chapter title"),
-            ("⌘Z","Command Z","Undo a cut or chapter change"),
-            ("⌘E","Command E","Review MP4 export"),
+            ("⌘Z  ⇧⌘Z","Command Z or Shift Command Z","Undo or redo an edit"),
+            ("⌘E","Command E","Choose an MP4 or full MKV export"),
             ("Space","Space","Play or pause"),
             ("J  K  L","J, K, L","Back 5 seconds, pause, forward 5 seconds"),
             ("←  →","Left or Right arrow","Step one frame"),
             ("⌥⌘←  ⌥⌘→","Option Command Left or Right arrow","Previous or next item in the active tool"),
-            ("I  O","I or O","Set in or out point"),
-            ("⇧⌘M","Shift Command M","Add a moment"),
+            ("I  O","I or O","Set In or Out for an excerpt"),
+            ("⇧⌘M","Shift Command M","Add a bookmark"),
             ("⇧⌘S","Shift Command S","Save a still"),
             ("⇧⌘A","Shift Command A","Open AirPlay options")
         ])

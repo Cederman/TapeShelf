@@ -126,19 +126,19 @@ struct MovieChoices: Identifiable {
     let id = UUID()
     let sources: [TakeLink]
     var highlight: ClipRange?
-    var reviewed = false
+    var scope: ExportScope = .excerpt
     var heading: String {
         if highlight != nil { return "Clip highlight" }
         return sources.count == 1 ? "Export range" : "Combined movie"
     }
     var omittedEdits: String? {
-        guard !reviewed else { return nil }
+        guard scope == .excerpt else { return nil }
         let cuts = sources.contains { !$0.edits.removals.isEmpty }
         let chapters = sources.contains { !$0.edits.chapters.isEmpty }
         guard cuts || chapters else { return nil }
-        let edits = cuts && chapters ? "Smart Trim cuts and chapters" : cuts ? "Smart Trim cuts" : "chapters"
-        let route = sources.count == 1 ? "export from" : "export each clip separately from"
-        return "This MP4 leaves out \(edits). To include them, \(route) \(cuts ? "Smart Trim" : "Chapters")."
+        let edits = cuts && chapters ? "cuts and chapters" : cuts ? "cuts" : "chapters"
+        let route = sources.count == 1 ? "choose Edited MP4 in Export" : "export each clip separately as an Edited MP4"
+        return "This MP4 leaves out \(edits). To include them, \(route)."
     }
 }
 

@@ -4,6 +4,11 @@ import SwiftUI
 struct TrackScale {
     let span: Range<Int>
     let width: CGFloat
+    static let overhang: CGFloat = 8
+    static func gutter(large: Bool) -> CGFloat { large ? 78 : 68 }
+    static func ruler(_ span: Range<Int>, width: CGFloat, large: Bool) -> Self {
+        Self(span:span,width:max(1,width-gutter(large:large)-overhang))
+    }
 
     func x(_ ms: Int) -> CGFloat {
         min(1,max(0,CGFloat(ms-span.lowerBound)/CGFloat(span.count)))*width
