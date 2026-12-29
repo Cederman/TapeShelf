@@ -4,6 +4,8 @@
 
 **For a transfer you want to keep in full**, leave **After a gap → Alert only · keep recording** selected. A warning can help you find sections to review. It does not operate the Panasonic, cut frames, or prove what remains on the tape.
 
+After you permanently delete excluded parts, the sealed log and its source timestamps stay unchanged. `Capture report.md` lists the original time intervals that remain. The Archive timeline uses the shorter clock. It skips measurements that cross a cut. The command-line reader still shows the original measurements.
+
 ## Read the warning
 
 | What appears | What the capture device measured |

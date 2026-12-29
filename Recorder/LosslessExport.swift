@@ -177,7 +177,7 @@ struct MKVExport: Sendable {
     }
 }
 
-private struct MKVProbe: Decodable {
+struct MKVProbe: Decodable {
     struct Stream: Decodable, Equatable {
         struct Flags: Decodable, Equatable { let attached_pic: Int }
         let disposition: Flags?

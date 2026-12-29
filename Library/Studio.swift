@@ -110,7 +110,7 @@ enum StudioPage: String, CaseIterable {
 
     @discardableResult func select(_ destination: StudioPage, resumeReview: Bool = true) -> Bool {
         guard destination != page else { return true }
-        guard !screen.archiveWindow, screen.stopRequest == nil else { return false }
+        guard !screen.archiveWindow, screen.stopRequest == nil, library.trimReview == nil else { return false }
         if page == .live && screen.air.phase == .choose { screen.air.stop() }
         let leavingArchive = page == .archive
         if leavingArchive && library.inReview { deck?.releaseFocus() }

@@ -158,6 +158,9 @@ struct SavedReviewEdit: Identifiable, Equatable {
 
     @discardableResult
     func saveName(_ model: ShelfModel) -> Bool {
+        // Tape and chapter names share the same commit points, including
+        // switching clips, opening a sheet and quitting the app.
+        if self === model.reviewDraft.desk && !model.saveTapeTitle() { return false }
         guard let draft = pendingName else { return true }
         guard self === model.reviewDraft.desk, let clip = model.take,
               let row = chapters(clip.edits).first(where:{ $0.approval.id == draft.id }) else { return false }

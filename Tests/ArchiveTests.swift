@@ -42,7 +42,13 @@ import SwiftUI
         }
         let pieces = model.take!.edits.sections(duration:original.duration)
         precondition(pieces.count == 3 && desk.sectionRange == 22_000..<41_000)
+        precondition(!model.canFreeSpace)
         desk.toggleSection(pieces[1],in:model)
+        precondition(model.canFreeSpace)
+        desk.undo(model)
+        precondition(!model.canFreeSpace)
+        desk.redo(model)
+        precondition(model.canFreeSpace)
         player.seek(64_000)
         desk.addChapter(model)
         guard let marker = model.take?.edits.chapters.first else { throw ArchiveError(desk.issue ?? "Missing chapter.") }
@@ -71,6 +77,18 @@ import SwiftUI
         precondition(reopened.tiles.count == 14,reopened.scanIssue ?? "Incomplete timeline previews.")
         try render(model,"editor-kept",1060,784)
         try render(model,"editor-kept-large",706,522,enhanced:true)
+        guard let saving = model.ready?.footprint?.trimEstimate(for:map)?.saving, saving > 0 else {
+            throw ArchiveError("Missing space estimate above the timeline.")
+        }
+        model.reviewExclusions()
+        guard let review = model.trimReview else { throw ArchiveError("Could not review the exclusions.") }
+        PreviewTests.wait { if case .checking = review.phase { return false }; return true }
+        guard case let .ready(plan) = review.phase else { throw ArchiveError("Could not verify the cut.") }
+        precondition(plan.estimatedSaving == saving && plan.timeline.length == 73_000)
+        model.trimReview = nil
+        model.trimDismissed()
+        precondition(model.take == saved && model.canFreeSpace && player.point == 41_000)
+        print("PASS Delete Excluded Parts follows Undo and Redo. Reopening kept the estimate and cancelling the review kept the saved cut.")
         let samples = MovieSize.samples(in:map,parts:session.segments)
         precondition(samples.count == 3 && samples.allSatisfy {
             $0.range.count <= 3_000 && !$0.range.overlaps(22_000..<41_000)
@@ -84,6 +102,7 @@ import SwiftUI
         precondition(estimate > 0 && before == after && digests == checked)
         print("PASS real editor, split twice, exclude, name and reopen. Frame 21.960 to 41.000. Sampled \(estimate) bytes projected. No new files. \(checked.count) original files unchanged.")
         model.makeMovie([request],options:options)
+        precondition(!model.canManageTapes)
         PreviewTests.wait { !model.busy }
         guard let movie = model.latest else { throw ArchiveError(model.notice ?? "No MP4.") }
         try ChapterExportTests.inspect(movie,tools:MediaTools.locate(),starts:[0,45_000],
@@ -92,6 +111,41 @@ import SwiftUI
         precondition(final == digests)
         let bytes = try movie.resourceValues(forKeys:[.fileSizeKey]).fileSize!
         print("PASS verified \(bytes)-byte edited MP4. 73 seconds of audio and video, chapter at 45, source unchanged.")
+        if let page = model.exportPage { model.returnToReview(page.job) }
+        let projectHash = try LocalStore.hash(saved.document!)
+        let movieHash = try LocalStore.hash(movie)
+        guard let card = model.current else { throw ArchiveError("Missing selected test tape.") }
+        // Add Note, Back and Quit all finish the inline title first.
+        model.beginRename(card.id)
+        guard let draft = model.renaming else { throw ArchiveError("Missing title field.") }
+        draft.text = "  "
+        precondition(!model.reviewDraft.desk.saveName(model) && model.current == card)
+        model.cancelRename(draft)
+        precondition(model.renaming == nil && model.notice == nil)
+        model.beginRename(card.id)
+        model.renaming?.text = "  Harbour rehearsal  "
+        precondition(model.reviewDraft.desk.saveName(model) && model.renaming == nil)
+        let requestLabel = LabelRequest(model.current!,.add)
+        precondition(requestLabel.label.name == "Harbour rehearsal")
+        var label = requestLabel.label
+        label.noteEntries = ["Top label\nBlue sleeve","Lighthouse"]
+        precondition(model.saveLabel(label,for:card.id,replacing:requestLabel.label))
+        precondition(!model.removeFromArchive(card)) // stale before the rename
+        guard let renamed = model.current, model.removeFromArchive(renamed) else {
+            throw ArchiveError(model.notice ?? "Could not remove the test tape.")
+        }
+        precondition(!model.inReview && model.current == nil && player.link == nil && model.entries[saved.id] == nil)
+        model.refresh(fromDisk:true)
+        PreviewTests.wait { !model.busy }
+        precondition(model.index.tapes.isEmpty && model.index.removed.first?.label == label)
+        precondition(model.restoreToArchive(card.id))
+        PreviewTests.wait { !model.busy }
+        let restored = try open()
+        precondition(model.current?.label == label && restored.id == saved.id && restored.edits == saved.edits)
+        let restoredProject = try LocalStore.hash(saved.document!), restoredMovie = try LocalStore.hash(movie)
+        let restoredParts = try hashes()
+        precondition(restoredProject == projectHash && restoredMovie == movieHash && restoredParts == digests)
+        print("PASS rename, two notes, stale removal blocked, remove, reload and restore. Project, chapters, recording and MP4 unchanged.")
     }
 
     // Exercise the real, muted local decoder. The layout rehearsal uses a
@@ -428,7 +482,7 @@ import SwiftUI
         PreviewTests.wait { !model.player.pendingSeek }
         chapterPlayback(model)
         model.player.prepareTV(on:.loopback)
-        PreviewTests.wait { model.player.tvReady || model.player.tvIssue != nil }
+        PreviewTests.waitForInitialTVRoute(model.player)
         precondition(model.player.tvReady)
         model.player.externalPlaybackChanged(true)
         precondition(model.player.waitingForTVPlay)

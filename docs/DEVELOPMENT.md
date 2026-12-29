@@ -14,10 +14,12 @@ Run commands from the repository root. Start with [the build instructions](../CO
 | The illustrated TV shows the wrong state | [Setup](../Library/WaitingScene.swift), [export](../Library/ArchiveExport.swift), [bar](../Library/ExportStatus.swift), [reels](../Library/ExportReels.swift), [glass](../Library/TubeGlass.swift), [power](../Library/TubePower.swift), [sound](../Library/TubeSound.swift) | `make test-interface test-motion` |
 | A recording pauses, drops frames or runs low on disk | [Intake](../Recorder/Writer.swift), [clock](../Recorder/Packets.swift), [space](../Recorder/Storage.swift), [recovery](../Recorder/Recovery.swift) | [Recording](RECORDING.md) and [log format](CAPTURE-LOG.md) |
 | Plan predicts an unexpected file size | [Archive measurements](../Recorder/RecordingFootprint.swift), [estimate and budget](../Recorder/Storage.swift), [storage panel](../Library/RecordingSpace.swift) | [Plan storage](RECORDING.md#plan-storage-before-a-transfer) and `make test-recorder test-interface` |
+| A label, note or removed tape is missing | [Title and notes](../Library/TapeLabelEditor.swift), [removal and restore](../Library/ArchiveRemoval.swift), [catalog](../Recorder/FamilyCatalog.swift), [refresh](../Recorder/CatalogStore.swift) | `make test-recorder test-editor test-interface` and the [playable lab](#playable-archive) |
 | A blank warning or cut looks wrong | [Detector](../Diagnostics/Signal.swift), [end watch](../Recorder/EndWatch.swift), [activity](../Recorder/TapeActivity.swift), [edit decisions](../Recorder/TapeEdits.swift) | [Smart Trim and chapters](SMART-TRIM.md) |
 | A chapter starts late or a scene change is missing | [Frame analysis](../Recorder/ChapterScan.swift), [scene comparison](../Recorder/TapeScenes.swift), [full scan](../Recorder/TapeScanner.swift) | [Chapter detection and review](#chapter-detection-and-review) and `make test-recorder test-review-export` |
 | A click, drag, scroll or split misses | [Pointer](../Library/TimelineInput.swift), [ruler](../Library/ActivityTrack.swift), [section handles](../Library/SectionStrip.swift), [actions](../Library/TimelineActions.swift) | `make test-timeline` and the [playable lab](#playable-archive) |
 | The edited movie differs from playback | [Sections](../Recorder/EditSections.swift), [time map](../Recorder/ReviewMap.swift), [player](../Library/FamilyPlayer.swift), [fields](../Library/MasterReader.swift) | `make test-preview test-review-export` |
+| Delete Excluded Parts shows the wrong estimate or fails to finish | [Timeline button](../Library/TimelineTools.swift), [sizes](../Recorder/RecordingFootprint.swift), [review](../Library/TrimReview.swift), [plan](../Recorder/PermanentTrim.swift), [time map](../Recorder/PermanentTimeline.swift), [packets](../Recorder/TrimPackets.swift), [recovery](../Recorder/TrimTransaction.swift) | `make test-editor test-permanent-trim` |
 | The estimated size or duration looks wrong | [Export choices](../Library/ExportPlan.swift), [sheet](../Library/ReviewedMovie.swift), [samples](../Recorder/MovieSize.swift) | `make test-interface test-projects test-mkv` |
 | A flag or playhead picture is hard to follow | [Flags](../Library/ChapterFlags.swift), [comparison](../Library/ChapterInspection.swift), [paused picture](../Library/PlayheadFrame.swift) | [Interface Lab](#rehearse-in-interface-lab) and [snapshots](#snapshot-names) |
 | A new recording opens without chapters | [Background scan](../Recorder/LiveChapterScan.swift), [PAL fallback](../Recorder/CaptureScenes.swift), [writer](../Recorder/Writer.swift), [project](../Recorder/RecordingProject.swift) | `make test-live-chapters test-review-export` |
@@ -236,6 +238,29 @@ open --env "TAPESHELF_TEST_HELPERS=$PWD/.build/portable/bin" ".build/Interface L
 5. With Storage open, try **Q**, **W** and **⌘B**. The project should stay unchanged. Set a new In point in Export, open Advanced and press Escape. Only Advanced should close. A second Escape cancels the sheet.
 
 For the same test with the cut and title already saved, append `--edited` to `--editor`. To review a faint, flickering ending, use `--editor --dark`. Smart Trim should show **Dark and quiet** from 22 seconds with zero automatic cuts. At minimum size with Larger Text, try Original and Preview Join. Review Cut should propose 23–91 seconds. Cancel, seek to 25 seconds and press **W**. Expect 25.040 seconds of edited playback and one saved cut. Undo should restore the 92-second length and the suggestion.
+
+### Rehearse labels and missing tapes
+
+Launch the [playable lab](#playable-archive) with `--editor --edited --missing-tape`. This adds a second, offline entry to the temporary shelf.
+
+1. Open **Timeline rehearsal**. Click its title once, type and press Return. Try another title and press Esc. The first change should remain.
+2. In **Tape → Add Note**, enter two lines. Add a separate second note and save. Use ⌘F on the shelf to find the tape by the second note. Reopen it and check both entries.
+3. Open **Offline rehearsal**. Its original multiline note should appear as one entry. Cancel **Remove from Archive…** once, then confirm. Choose **Undo**. The restored tape should still offer **Locate Recording…**.
+4. Remove the playable tape. Choose **Add → Refresh** and verify it stays off the shelf. Restore it from **Add → Removed Tapes…**. Check both notes, the exclusion and the Lakeside chapter. `make test-editor` compares the project, recording and MP4 hashes across removal and restore.
+
+### Rehearse Delete Excluded Parts
+
+Use only the generated project in **Interface Lab · Editor** on APFS. Quit the lab between cases. Check **Delete Excluded Parts…** above the timeline at both text sizes. Restore a section and undo the change. The estimate should update each time. Restoring the last exclusion should disable the button and clear the estimate.
+
+Open the review from the button and the **Trim** menu. The estimate should match the button and cover every exclusion on this clip. Check that Return cannot authorize deletion and Escape keeps the cuts. Cancel during verification and compare the project and media. Then confirm on the dummy project, return to Archive and reopen. Check playback across each join, the chapter flags and **Export… → Full MKV**.
+
+| Arguments | Expected result after permanent deletion |
+| --- | --- |
+| `--editor --edited` | 73 seconds. The counter jumps from 21.24 to 41.00. Lakeside moves from 1:04 to 0:45. |
+| `--editor --dark --trim-ending` | Three adjacent exclusions appear as one ending. Keep 22.040 seconds and the chapter at 0:14. |
+| `--editor --trim-multiple` | Review three separate ranges. Keep 52 seconds and move Lakeside to 0:41. |
+
+`make test-permanent-trim` checks generated FFV1 and stereo PCM, bookmarks, projects, signal logs and subsequent MKV export. Two clips on the same tape share a title and have different saved exclusions. Only the open clip should change. Child processes stop during preparation, after verification, after each file exchange and after the catalog update. A further case resumes a partially completed cleanup. The saved catalog chooses which complete version to reopen. Only the local application support folder can supply the recovery record.
 
 For a simulated three-hour timeline with 540 chapters, use `--args --long`. The standard Studio lab and the long simulation both use a mock player.
 

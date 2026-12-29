@@ -52,6 +52,14 @@ struct ReviewMap: Equatable, Sendable {
         return spans[i].edited.lowerBound + (point-spans[i].source.lowerBound)
     }
 
+    // Excluded time collapses to the join. Use the actual endpoint, since
+    // playback can round the last partial frame up to a full PAL tick.
+    func keptBefore(_ point: Int) -> Int {
+        let i = index(at:point,by:\.source)
+        guard i < spans.count else { return spans.last!.edited.upperBound }
+        return spans[i].edited.lowerBound + max(0,point-spans[i].source.lowerBound)
+    }
+
     func sourceMS(at time: Int) -> Int? {
         let i = index(at:time,by:\.edited)
         guard i < spans.count, spans[i].edited.contains(time) else { return nil }

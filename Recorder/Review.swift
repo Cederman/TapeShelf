@@ -781,6 +781,15 @@ final class ReviewJob: @unchecked Sendable {
             }
             return
         }
+        try decodeRows(entries,part:part,paths:paths,tools:tools,log:log) { row, data in
+            try timeline.receive(row,data:data)
+        }
+    }
+
+    // Both paths need the original interlaced pictures and stereo packets.
+    // The movie renderer alone fills holes and applies viewing filters.
+    func decodeRows(_ entries: [PacketInfo], part: SegmentInfo, paths: SegmentPaths, tools: MediaTools,
+                    log: FileHandle = .nullDevice, receive: (PacketInfo, Data) throws -> Void) throws {
         let base = MediaTools.base + ["-protocol_whitelist","file","-f","matroska","-i",paths.master.path]
         var pcm = Data()
         if part.soundFrames > 0 {
@@ -795,10 +804,10 @@ final class ReviewJob: @unchecked Sendable {
                     try check()
                     if entry.video {
                         guard let frames else { throw ArchiveError("Missing video stream.") }
-                        try timeline.receive(entry,data:exactly(entry.length,from:frames))
+                        try receive(entry,exactly(entry.length,from:frames))
                     } else {
                         guard cursor+entry.length <= pcm.count else { throw ArchiveError("Missing PCM samples.") }
-                        try timeline.receive(entry,data:pcm[cursor..<(cursor+entry.length)])
+                        try receive(entry,pcm[cursor..<(cursor+entry.length)])
                         cursor += entry.length
                     }
                 }

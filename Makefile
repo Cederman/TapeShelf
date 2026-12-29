@@ -216,7 +216,14 @@ $(BUILD)/source-tests: $(ARCHIVE) Library/MasterReader.swift Library/MasterSampl
 	mkdir -p $(BUILD)
 	swiftc -D RECORDER_TEST -j 4 -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 
-.PHONY: test-recorder test-review-export test-mkv test-projects
+.PHONY: test-recorder test-review-export test-mkv test-projects test-permanent-trim
+test-permanent-trim: $(BUILD)/permanent-trim-tests
+	$(BUILD)/permanent-trim-tests
+
+$(BUILD)/permanent-trim-tests: $(ARCHIVE) Tests/EditorFixture.swift Tests/PermanentTrimTests.swift
+	mkdir -p $(BUILD)
+	swiftc -j 4 -D RECORDER_TEST -module-cache-path $(BUILD)/module-cache $^ -o $@
+
 test-projects: $(BUILD)/recorder-tests
 	$(BUILD)/recorder-tests --projects
 

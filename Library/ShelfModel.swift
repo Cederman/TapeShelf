@@ -3,7 +3,23 @@ import AppKit
 import SwiftUI
 import Combine
 
+// Only the field observes typing. Other views need to know when a rename
+// starts or ends so a menu or sheet can finish it before taking a snapshot.
+@MainActor final class TapeTitleDraft: ObservableObject {
+    let id: UUID
+    let original: TapeLabel
+    @Published var text: String
+    var fault: String?
+
+    init(_ tape: TapeCard) {
+        id = tape.id
+        original = tape.label
+        text = tape.label.name
+    }
+}
+
 @MainActor final class ShelfModel: ObservableObject {
+    @Published private(set) var renaming: TapeTitleDraft?
     @Published var index = FamilyCatalog() {
         didSet {
             cachedNotes = nil
@@ -18,6 +34,7 @@ import Combine
     @Published var filter = ShelfFilter.all { didSet { if oldValue != filter { cachedResults = nil } } }
     @Published var notice: String?
     @Published var progress: String?
+    @Published var trimReview: TrimReview?
     @Published private(set) var exportPage: ArchiveExport?
     var showingExport: Bool { exportPage?.minimized == false }
     var exportReturnTitle: String {
@@ -111,7 +128,7 @@ import Combine
         return current
     }
     var visible: [TapeCard] { results.cards }
-    var busy: Bool { progress != nil || loading || checking }
+    var busy: Bool { progress != nil || loading || checking || trimReview != nil }
     var fileBusy: Bool { busy || transferring || blocked }
     var canPlanRecording: Bool {
         !fileBusy && !reviewDraft.changing && alternate == nil && screen.canPlan
@@ -206,6 +223,7 @@ import Combine
     }
 
     func leaveArchive() {
+        _ = saveTapeTitle()
         showLastReview = false
         player.pause()
         player.stopTV()
@@ -271,6 +289,7 @@ import Combine
     // current scan, queued roots and new-take registrations commit in order.
     // Snapshot the final layout only after their catalog revisions arrive.
     func finishForQuit(_ completion: @escaping () -> Void) {
+        if trimReview?.working == false { trimReview = nil }
         guard !busy else { afterShelfWrites = completion; return }
         let retry = quitSaveError != nil
         if let prior = quitSaveError, notice == prior { notice = nil }
@@ -424,6 +443,11 @@ import Combine
                     self.bindPlayer()
                     self.reviewDraft.desk.page = .chapters
                     self.restoreReview()
+                    if opened.location == .archive, next.removed.count < snapshot.removed.count,
+                       let card = self.current, card.takes.count > 1 {
+                        // Reload the other projects on a restored grouped tape.
+                        self.refresh()
+                    }
                 }
             }
         }
@@ -475,7 +499,16 @@ import Combine
         let db = store
         DispatchQueue.global(qos:.utility).async { [weak self] in
             let result: Result<RefreshResult,Error> = Result {
-                var old = readIndex ? try db.load() : snapshot
+                let recovering = db.hasPendingTrim
+                var suspended: UUID?
+                if recovering {
+                    do { try db.resumeTrim() }
+                    catch {
+                        guard let clip = try? db.pendingClip(in:db.load(projects:false)) else { throw CatalogStore.trimInProgress }
+                        suspended = clip.id
+                    }
+                }
+                var old = readIndex || recovering ? try db.load() : snapshot
                 if let new = addRoot?.standardizedFileURL, !old.roots.contains(new.path), new.path != root.path {
                     _ = try LocalStore.free(new)
                     old.roots.append(new.path)
@@ -484,7 +517,7 @@ import Combine
                 // A drive can disappear or be replaced while the summary is open.
                 if let expectedID, session?.id != expectedID { return .differentRecording }
                 if open, let url = specific.first, let item = session, item.projectLayout == 1, item.finished,
-                   let (i,j) = old.positions(item.id), old.tapes[i].takes[j].path != url.standardizedFileURL.path {
+                   let link = old.savedLink(item.id), link.path != url.standardizedFileURL.path {
                     // A Finder copy shares its ID with the registered original.
                     // Use the project verifier before opening the other path.
                     var take = TakeLink(item,at:url)
@@ -492,7 +525,8 @@ import Combine
                     guard let document = take.document else { throw ArchiveError("Open the matching .tapeshelf project.") }
                     return .project(document)
                 }
-                var refreshed = CatalogStore.refresh(old,roots:[root],specific:specific,exclude:ignore)
+                var refreshed = CatalogStore.refresh(old,roots:[root],specific:specific,exclude:ignore,
+                                                    pendingTrim:suspended,restoreRemoved:open)
                 if let url = specific.first, let item = session,
                    let (i,j) = refreshed.catalog.positions(item.id) {
                     let mapped = refreshed.catalog.tapes[i].takes[j]
@@ -514,7 +548,7 @@ import Combine
                         return .shelf(refreshed,error.localizedDescription)
                     }
                 }
-                return .shelf(refreshed,nil)
+                return .shelf(refreshed,suspended == nil ? nil : CatalogStore.trimInProgress.description)
             }
             let rescue = Self.rescueRevision(after:result,readIndex:readIndex,store:db)
             DispatchQueue.main.async { [weak self] in
@@ -702,7 +736,7 @@ import Combine
     }
 
     func back() {
-        guard !showingExport, !reviewDraft.changing, reviewDraft.desk.saveName(self) else { return }
+        guard trimReview == nil, !showingExport, !reviewDraft.changing, reviewDraft.desk.saveName(self) else { return }
         reviewDraft.desk.cancelIfNeeded()
         reviewDraft = ReviewDraft()
         if alternate == nil || take.map({ index.review?.matches($0) == true }) == true { index.review = nil }
@@ -898,6 +932,185 @@ import Combine
                 self.screen.exportResult = outcome.feedback
                 self.screen.exportJob = nil
                 self.settle()
+            }
+        }
+    }
+}
+
+extension ShelfModel {
+    private var archiveIdle: Bool {
+        !transferring && !blocked && !screen.archiveWindow && screen.exportJob == nil &&
+        !screen.hasCapture && !screen.stills.busy && !screen.watchingReplay &&
+        !player.onTV && !player.checkingTV && !screen.airPickerOpen && !player.auditioning &&
+        !reviewDraft.changing && reviewDraft.movie == nil && !reviewDraft.desk.findingScenes &&
+        reviewDraft.desk.trimDrag.preview == nil
+    }
+
+    func beginRename(_ id: UUID) {
+        guard alternate == nil, !busy, !showingExport, reviewDraft.desk.saveName(self),
+              let tape = index.tapes.first(where:{ $0.id == id }) else { return }
+        renaming = TapeTitleDraft(tape)
+    }
+
+    func cancelRename(_ draft: TapeTitleDraft) {
+        guard renaming === draft else { return }
+        if let fault = draft.fault, notice == fault { notice = nil }
+        renaming = nil
+    }
+
+    func saveTapeTitle() -> Bool {
+        guard let draft = renaming else { return true }
+        var updated = draft.original
+        updated.name = draft.text.trimmingCharacters(in:.whitespacesAndNewlines)
+        if updated != draft.original, !saveLabel(updated,for:draft.id,replacing:draft.original) {
+            draft.fault = notice
+            return false
+        }
+        cancelRename(draft)
+        return true
+    }
+
+    func saveLabel(_ updated: TapeLabel, for id: UUID, replacing prior: TapeLabel) -> Bool {
+        guard alternate == nil else { return false }
+        return change { book in
+            guard let i = book.tapes.firstIndex(where:{ $0.id == id }), book.tapes[i].label == prior else {
+                throw ArchiveError("This tape label changed. Reopen it before saving.")
+            }
+            try updated.validate()
+            book.tapes[i].label = updated
+        }
+    }
+
+    var canManageTapes: Bool {
+        archiveSaved && archiveIdle && alternate == nil && exportPage == nil && !reviewDraft.desk.fixture
+    }
+
+    func canRemove(_ tape: TapeCard) -> Bool {
+        canManageTapes && (!inReview || index.selected == tape.id) &&
+            !tape.takes.contains(where:{ entries[$0.id]?.state == .busy })
+    }
+
+    func removeFromArchive(_ tape: TapeCard) -> Bool {
+        guard canRemove(tape), reviewDraft.desk.saveName(self),
+              change({ try $0.removeTape(tape) }) else { return false }
+        if inReview {
+            reviewDraft.desk.cancelIfNeeded()
+            reviewDraft = ReviewDraft()
+            player.clear()
+            inReview = false
+        }
+        let clips = Set(tape.takes.map(\.id))
+        picks.subtract(clips)
+        entries = entries.filter { !clips.contains($0.key) }
+        if index.tapes.isEmpty { search = ""; filter = .all }
+        return true
+    }
+
+    func restoreToArchive(_ id: UUID) -> Bool {
+        guard canManageTapes, !inReview, saveTapeTitle(), change({ book in
+            try book.restoreTape(id)
+            book.selected = id
+            book.focused = book.tapes.last?.takes.first?.id
+        }) else { return false }
+        search = ""
+        filter = .all
+        picks = []
+        refresh()
+        return true
+    }
+
+    var canFreeSpace: Bool {
+        guard archiveSaved, archiveIdle, alternate == nil, !reviewDraft.desk.fixture,
+              reviewDraft.desk.canCut(self), let clip = take else { return false }
+        return clip.portable && !clip.edits.removals.isEmpty
+    }
+
+    var trimHelp: String {
+        if alternate != nil || take?.portable != true { return "Open the original recording project in Archive." }
+        if take?.edits.removals.isEmpty != false { return "Exclude part of the recording first." }
+        if player.onTV || player.checkingTV || screen.watchingReplay { return "Stop Replay or AirPlay first." }
+        return canFreeSpace ? "Review all excluded sections on this clip. Nothing is deleted until you confirm. Actual free space may vary." :
+            "Finish any recording, export or other edits first."
+    }
+
+    func reviewExclusions() {
+        guard canFreeSpace, reviewDraft.desk.saveName(self), let clip = take else { return }
+        player.pause()
+        let review = TrimReview(title:current?.label.name ?? clip.title,clip:clip,
+                                multipleClips:(current?.takes.count ?? 0) > 1)
+        trimReview = review
+        let db = store, snapshot = index
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result = Result {
+                let plan = try PermanentTrim(clip:clip)
+                try plan.recheck(snapshot,store:db)
+                return plan
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard self?.trimReview === review else { return }
+                switch result {
+                case .success(let plan): review.phase = .ready(plan)
+                case .failure(let error): review.phase = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func trimDismissed() {
+        guard trimReview == nil else { return }
+        settle()
+    }
+
+    func deleteExclusions(_ review: TrimReview) {
+        guard trimReview === review, case let .ready(plan) = review.phase else { return }
+        guard archiveIdle, inReview, alternate == nil, take == plan.clip, player.link == plan.clip.id else {
+            review.phase = .failed("Finish other file work, then reopen the recording and check the exclusions again.")
+            return
+        }
+        let db = store, snapshot = index, job = ReviewJob()
+        review.phase = .working(job,plan.session.segments.count)
+        screen.backgroundWork = "Shortening the recording in Archive…"
+        screen.libraryExport = true
+        player.pause()
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result = Result {
+                try plan.apply(to:snapshot,store:db,job:job) { status in
+                    DispatchQueue.main.async { review.report(status) }
+                }
+            }
+            let needsRefresh = db.hasPendingTrim
+            DispatchQueue.main.async { [self] in
+                screen.libraryExport = false
+                screen.backgroundWork = nil
+                switch result {
+                case let .failure(error):
+                    if needsRefresh {
+                        saveFailed = true
+                        entries[plan.clip.id] = ShelfEntry(state:.busy)
+                        bindPlayer()
+                        notice = CatalogStore.trimInProgress.description
+                        review.phase = .failed(CatalogStore.trimInProgress.description)
+                    } else if job.progress.cancelling {
+                        review.phase = .cancelled
+                    } else { review.phase = .failed(error.localizedDescription) }
+                case let .success(receipt):
+                    let old = plan.clip.id, page = reviewDraft.desk.page
+                    if screen.capture?.folder == plan.clip.folder || screen.archive?.id == old {
+                        screen.returnToPreview()
+                    }
+                    player.clear()
+                    entries.removeValue(forKey:old)
+                    entries[receipt.clip.id] = receipt.entry
+                    if picks.remove(old) != nil { picks.insert(receipt.clip.id) }
+                    index = receipt.catalog
+                    saveFailed = needsRefresh
+                    notice = receipt.warning
+                    bindPlayer()
+                    reviewDraft.desk.page = page
+                    let join = plan.timeline.boundary(plan.timeline.cuts[0].startMS)
+                    player.seek(min(join,(receipt.clip.duration-1)/40*40))
+                    review.phase = .finished(receipt.clip.duration,receipt.reduction,receipt.warning)
+                }
             }
         }
     }

@@ -120,7 +120,7 @@ struct Inlay: View {
 // A raised key with different pressed, focused, disabled and hovered states.
 // Scale only the drawing. The interactive bounds stay fixed throughout.
 struct DeckButton: ButtonStyle {
-    enum Finish { case light, primary, glass, plain, warm }
+    enum Finish { case light, primary, glass, plain, warm, destructive }
     var finish: Finish = .glass
     var compact = false
     @Environment(\.isEnabled) private var enabled
@@ -131,7 +131,7 @@ struct DeckButton: ButtonStyle {
 
     private var foreground: Color {
         switch finish {
-        case .light,.warm,.primary: return Enamel.night
+        case .light,.warm,.primary,.destructive: return Enamel.night
         case .glass,.plain: return Enamel.type
         }
     }
@@ -140,6 +140,7 @@ struct DeckButton: ButtonStyle {
         case .light: return Enamel.mint
         case .primary: return Enamel.mint
         case .warm: return Enamel.gold
+        case .destructive: return Enamel.flame
         case .glass: return Enamel.raised.opacity(0.97)
         case .plain: return .clear
         }

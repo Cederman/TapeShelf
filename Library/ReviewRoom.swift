@@ -8,8 +8,11 @@ struct ReviewRoom: View {
     let message: String?
     let height: CGFloat
     let editingRange: Bool
+    var remove: ((TapeCard) -> Void)? = nil
     @Environment(\.readingStyle) private var style
-    private var compact: Bool { height < 240 }
+    private var compact: Bool {
+        height < 240 || (height < 330 && state == .missing && model.alternate == nil)
+    }
     private var state: TakeState { model.entry(for:clip)?.state ?? .missing }
     private var heading: String {
         switch state {
@@ -44,6 +47,12 @@ struct ReviewRoom: View {
                 Button("Refresh") { model.refresh() }.buttonStyle(DeckButton(finish:.glass,compact:compact))
             }
             Button("Locate Recording…") { model.locate(clip) }.disabled(editingRange)
+            if let tape = model.current, model.alternate == nil, let remove {
+                Button("Remove from Archive…") { remove(tape) }
+                    .buttonStyle(DeckButton(finish:.glass,compact:compact))
+                    .disabled(!model.canRemove(tape))
+                    .help("Remove the entire tape from Archive. Its recording files stay on disk.")
+            }
         case .unfinished,.incomplete:
             if model.screen.camera == nil {
                 Button("Open in Viewfinder") { model.restore(clip) }.disabled(editingRange)
@@ -56,14 +65,20 @@ struct ReviewRoom: View {
         }
     }
 
+    private var explanation: some View {
+        Text(detail).font(compact ? style.label : style.body).lineSpacing(2)
+            .foregroundStyle(Enamel.type.opacity(0.92)).fixedSize(horizontal:false,vertical:true)
+    }
+
     var body: some View {
-        RoomCaption(progress:nil,transition:nil) {
+        RoomCaption(progress:nil,transition:nil,preferCompact:compact) {
             Text(heading).font(Paper.title(compact ? 18 : style.large ? 25 : 23)).tapeHeading()
-            Text(detail).font(compact ? style.label : style.body).lineSpacing(2)
-                .foregroundStyle(Enamel.type.opacity(0.92)).fixedSize(horizontal:false,vertical:true)
+            let buttonsFirst = compact && (state == .missing || state == .changed)
+            if !buttonsFirst { explanation }
             VStack(alignment:.leading,spacing:7) { actions }
                 .buttonStyle(DeckButton(finish:.primary,compact:compact))
                 .disabled(model.fileBusy)
+            if buttonsFirst { explanation }
             if state == .missing && model.alternate == nil {
                 VStack(alignment:.leading,spacing:2) {
                     Text("Last location").font(style.note.weight(.medium)).foregroundStyle(Enamel.gold)
@@ -78,13 +93,14 @@ struct ReviewRoom: View {
 struct RoomCaption<Content: View>: View {
     let progress: MovieProgress?
     let transition: TubeTransition?
+    var preferCompact = false
     @ViewBuilder let content: () -> Content
     @Environment(\.readingStyle) private var style
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let compact = h < 240
+            let compact = preferCompact || h < 240
             let narrow = w < 500 || style.large && w < 570
             let tall = h > w
             let caption = tall ? h - ReviewBackdrop.artHeight(geo.size)*0.78 : h

@@ -260,6 +260,9 @@ struct CaptureLogInfo: Codable, Equatable {
     var measurements = 0
     var sha256: String?
     var issue: String?
+    // The original log stays sealed. A shorter recording uses only these
+    // intervals of its clock, in order, even after several permanent cuts.
+    var retained: [Range<Int>]?
 }
 
 // All parts in a recording need the same FFV1 header for a stream-copy
@@ -370,7 +373,12 @@ struct ArchiveSession: Codable, Identifiable {
                      "Each complete line is one JSON record. Times are milliseconds from the Mac recording’s origin. Match signal samples to the host_ns column in Part-*.csv. The first interval can overlap the start.",
                      "A likely blank interval estimates what reached the capture device. More recorded scenes may follow. The app preserves these intervals.",
                      "Source recording ID \(log.sourceSessionID.uuidString)."]
-            if log.sourceSessionID != id { rows += ["The log uses the original recording’s part numbers. Match by session time in this recovered copy."] }
+            if let kept = log.retained {
+                rows += ["The log keeps the original clock and part numbers. The shorter recording joins these source intervals in order (milliseconds, end excluded).",
+                         kept.map { "\($0.lowerBound)–\($0.upperBound)" }.joined(separator:", ")]
+            } else if log.sourceSessionID != id {
+                rows += ["The log uses the original recording’s part numbers. Match by session time in this recovered copy."]
+            }
             if let hash = log.sha256 { rows += ["Log SHA-256 \u{60}\(hash)\u{60}"] }
             if let issue = log.issue { rows += ["",issue] }
         }

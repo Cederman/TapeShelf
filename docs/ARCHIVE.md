@@ -17,11 +17,27 @@ Filter for **To review**, **Locate folder**, **Undated** or **With moments**. Ch
 - If the drive is disconnected, reconnect it and choose **Add → Refresh**. When all the recording folders are unavailable, **Refresh** also appears under **Archive**.
 - If you moved a folder, select the tape to see its last location and choose **Locate Recording…**. For a tape with several clips, open the tape and select the missing clip first. Choose the [whole recording folder](#move-or-back-up). Tape Shelf checks that the files match before changing the link.
 
-- **Record** (⌘R in the viewfinder) starts a separate recording immediately, with a date and time for a label. After the file checks, choose **Back to Viewfinder** and click **Name…** or rename the tape here with **… → Edit Tape Label…** (⌘I). The shelf stores your label, so keep its index with your backup.
+## Label a tape
+
+Click the title above the player or in the bottom bar of a selected tape. Type the new title and press **Return** to save or **Esc** to cancel. The recording folder keeps its name.
+
+On the **Tape** tab, click **Description** for a short summary. Use **Add Note** for each list or inscription on the cassette or sleeve. A note can span several lines. Click an existing note to edit it, or use its minus button to remove it. Choose **Save Label** to keep your changes. **⌘F** searches all saved notes.
+
+The title, description and notes belong to the whole tape. Include **Shelf.json** in your backup. Use Tape Shelf 1.3 or later on this Mac to keep extra notes and the list of removed tapes when you save. **Recording notes** for an individual clip stay with its project.
+
+- Use **… → Edit Tape Label…** (⌘I) to choose VHS, VHS-C or Video8, a sleeve colour and a filming date. Enter a year, year and month, or full date such as `1989-06-12`. Leave uncertain dates blank. The Mac keeps the capture date separately.
+- **Record** (⌘R in the viewfinder) starts a separate recording immediately, with a date and time for a label. After the file checks you can also choose **Back to Viewfinder** and click **Name…**.
 - **New Tape…** opens the recording setup with a fresh identity. Use it for a different cassette even when the sleeve matches a previous one.
 - **Capture Again…** adds a clip to the tape named at the top of Plan. You can change the clip title without changing which tape it belongs to. Check which cassette is in the player yourself. The Mac cannot read a physical label or know the tape position.
-- Use **Edit Tape Label…** to label a tape, set VHS, VHS-C or Video8, choose a sleeve colour and add notes. Film dates accept a year, year and month, or full date such as `1989-06-12`. Leave uncertain dates blank. The date the Mac recorded the tape is kept separately.
 - The **…** beside a clip lets you reorder it, move it to another tape or separate it. This changes the index only. An emptied label with notes, a description or a film date is retained.
+
+## Remove a tape from Archive
+
+Control-click a tape and choose **Remove from Archive…**, or use **Remove…** in the bottom bar. With a tape focused, the **Delete** key opens the same confirmation. If a folder is missing, you can also use **Remove from Archive…** beside the prompt to locate it. You can leave the drive disconnected.
+
+Check the title, six-character code and clip count before confirming. This removes the whole tape from the shelf, including any clips you can still play. **All recording files, projects and exports stay on disk. This frees no space.**
+
+Click **Undo** to bring it back, or choose **Add → Removed Tapes… → Restore** later. The label, notes and clip locations come back together. **Refresh** skips removed recordings. Adding the original recording explicitly brings the tape back. Opening a separate backup leaves the original in **Removed Tapes**.
 
 ## Recording sizes
 
@@ -30,6 +46,8 @@ See the size beside each tape in **Shelf**, **Sleeves** or **Catalog**. If you h
 - **—** means the size is unavailable. **≥** marks a partial total, for example when one clip is on a disconnected drive. Reconnect it and use **Refresh**.
 - Totals count the logical lengths of known recording files, including indexes, logs and retained work files. Hard links within a tape count once. Unrelated files and separate MP4 exports are excluded. Cloned files and filesystem overhead can change how much space the volume actually uses.
 - For a new recording, use [Plan storage](RECORDING.md#plan-storage-before-a-transfer) in the viewfinder. An earlier tape's compression rate may be very different.
+
+**Exclude** leaves your recording files in place. The [Delete Excluded Parts…](SMART-TRIM.md#free-up-space-without-exporting) button above the timeline estimates how much space you could free on the open clip. Click it to review all excluded sections. Confirming permanently shortens the original without creating a separate movie.
 
 ## Watch and check
 
@@ -121,7 +139,7 @@ Both modes use a short memory buffer and a temporary, unencrypted link on the se
 | --- | --- | --- |
 | A smaller movie with your edits | [Export… → Edited MP4](SMART-TRIM.md#check-the-exported-movie) | Skips exclusions and moves chapter times to match. Ignores excerpt points. |
 | A section of the original | **Export… → Excerpt MP4** | Uses In and Out only. Includes excluded footage in that range and omits chapters. |
-| The full lossless recording | [Export… → Full MKV](SMART-TRIM.md#export-the-full-recording-as-mkv) | Keeps all footage and the original chapter times. |
+| The full lossless recording | [Export… → Full MKV](SMART-TRIM.md#export-the-full-recording-as-mkv) | Keeps the current recording and its chapter times, including sections still marked Excluded. |
 | A highlight or several clips | **Highlight…** or **Export Selected…** | Leaves out chapters and cuts. |
 
 Press **⌘E** from any review tool. Check the movie duration, chapter count, destination and free space. Editing a 50 GB recording and watching **Edited** needs only the small saved decisions. A standalone full MKV needs roughly another 50 GB, plus working space. The previous MKV stays in place during verification.

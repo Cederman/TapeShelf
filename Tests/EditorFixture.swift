@@ -4,7 +4,7 @@ import Foundation
 // An opt-in, playable Interface Lab project. The display reads SS.FF (25 fps).
 // Generate one part at a time so the 92-second exercise fits on a small disk.
 enum EditorFixture {
-    static func generate(in root: URL) throws {
+    static func generate(in root: URL, withLog: Bool = false) throws {
         try LocalStore.directory(root)
         let capture = try RecordingFolder.create(at:root.appendingPathComponent("VHS Timeline rehearsal"))
         let tools = try MediaTools.locate()
@@ -52,13 +52,29 @@ enum EditorFixture {
         session.closed = Date()
         session.state = "Verified"
         session.incomingMS = 92_000
-        if dark { session.captureLog = try darkLog(in:capture,session:session) }
+        if dark || withLog { session.captureLog = try darkLog(in:capture,session:session) }
         try session.finishRecording(in:capture)
-        if CommandLine.arguments.contains("--edited") {
+        if CommandLine.arguments.contains("--missing-tape") {
+            var book = FamilyCatalog()
+            var offline = session
+            offline.id = UUID()
+            offline.tapeID = UUID()
+            offline.title = "Offline rehearsal"
+            try book.include(offline,at:root.appendingPathComponent("Unavailable/Capture"))
+            book.tapes[0].label.notes = "From the sleeve\nSecond line"
+            _ = try CatalogStore(directory:root.appendingPathComponent("Shelf")).commit(book)
+        }
+        let ending = CommandLine.arguments.contains("--trim-ending")
+        let multiple = CommandLine.arguments.contains("--trim-multiple")
+        if CommandLine.arguments.contains("--edited") || ending || multiple {
             let file = capture.deletingLastPathComponent().appendingPathComponent(RecordingFolder.projectName)
             var project = try RecordingProject.load(file)
-            project.edits.include(.init(cut:ReviewedCut(startMS:22_000,endMS:41_000,reason:"Test interval")))
-            try project.edits.approve(ApprovedChapter(atMS:64_000,title:"Lakeside"))
+            let ranges = ending ? [22_040..<41_000,41_000..<64_000,64_000..<92_000] :
+                multiple ? [0..<4_000,22_000..<41_000,75_000..<92_000] : [22_000..<41_000]
+            for range in ranges {
+                project.edits.include(.init(cut:ReviewedCut(startMS:range.lowerBound,endMS:range.upperBound,reason:"Test interval")))
+            }
+            try project.edits.approve(ApprovedChapter(atMS:ending ? 14_000 : 64_000,title:"Lakeside"))
             try LocalStore.save(try project.bytes(),to:file)
         }
     }

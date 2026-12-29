@@ -12,6 +12,14 @@ struct RecordingFootprint {
 
     private var ordinaryBytes: Int64 = 0
     private var linkedBytes = [FileID:Int64]()
+    private struct Part {
+        let start: Int
+        let end: Int
+        let size: Int64
+        let raw: Int64
+    }
+    private var parts = [Part]()
+    private var length = 0
     private(set) var hasFiles = false
     private(set) var complete = true
     private(set) var typicalPALBytesPerMinute: Int64?
@@ -76,6 +84,7 @@ struct RecordingFootprint {
         guard let index = file(ArchiveSession.indexName,in:fd) else { return nil }
         var result = Self()
         result.complete = session.finished
+        result.length = session.lengthMS
         result.record(index)
         @discardableResult func include(_ name: String,required: Bool = false) -> Int64 {
             if let info = file(name,in:fd) { result.record(info); return info.st_size }
@@ -95,9 +104,12 @@ struct RecordingFootprint {
             let index = include(files.index.lastPathComponent)
             include(files.staging.lastPathComponent)
             let ms = part.duration
+            let bytes = add(master,add(journal,index))
+            if result.complete, part.verified, master > 0, journal > 0, index > 0, let raw = Int64(exactly:part.bytes) {
+                result.parts.append(Part(start:part.startMS,end:part.endMS,size:bytes,raw:raw))
+            }
             guard sample, result.complete, ms >= 10_000,
                   master > Int64(part.soundFrames*session.media.audioStride), journal > 0 else { continue }
-            let bytes = add(master,add(journal,index))
             guard StorageRate.usable(bytes:bytes,ms:ms,pictures:part.videoFrames,samples:part.soundFrames),
                   bytes <= StorageBudget.planningRate * Int64(ms) / 1000 else { continue }
             rates.append(bytes * 60_000 / Int64(ms))
@@ -114,7 +126,43 @@ struct RecordingFootprint {
             include(files.index.lastPathComponent)
             include(files.staging.lastPathComponent)
         }
+        if result.parts.count != session.segments.count { result.parts = [] }
         return result
+    }
+
+    struct TrimEstimate {
+        let saving: Int64
+        let workspace: Int64
+        let whole: Int
+        let mixed: Int
+    }
+
+    // Archive already measured these files. Only prorate parts that cross
+    // a cut, since a blank stretch can take much less space than a scene.
+    func trimEstimate(for map: ReviewMap) -> TrimEstimate? {
+        guard complete, !parts.isEmpty, linkedBytes.isEmpty, map.sourceLength == length,
+              !map.joins.isEmpty, ordinaryBytes < Int64.max else { return nil }
+        var saving: Int64 = 0, staging: Int64 = 0, longest: Int64 = 0, mixed = 0, whole = 0
+        for part in parts {
+            let duration = part.end-part.start
+            guard duration > 0 else { return nil }
+            let kept = map.keptBefore(part.end)-map.keptBefore(part.start)
+            if kept == 0 {
+                whole += 1
+                saving += part.size
+            } else if kept < duration {
+                mixed += 1
+                let estimate = Int64(Double(part.size)*Double(kept)/Double(duration))
+                saving += part.size-estimate
+                staging += estimate
+                longest = max(longest,part.raw)
+            }
+        }
+        // The lossless writer reserves the raw input size again while it
+        // encodes. Only one boundary is spooled at a time.
+        let overhead = Int64(parts.count)*144_000+64_000_000
+        let room = Self.add(Self.add(staging,overhead),Self.add(longest,longest))
+        return TrimEstimate(saving:saving,workspace:room,whole:whole,mixed:mixed)
     }
 
     static func viewingCopyBytes(_ movie: URL) -> Int64? {

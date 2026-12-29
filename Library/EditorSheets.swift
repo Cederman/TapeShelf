@@ -2,64 +2,6 @@
 import SwiftUI
 import AppKit
 
-struct LabelSheet: View {
-    @ObservedObject var model: ShelfModel
-    let id: UUID
-    @State var label: TapeLabel
-    @Environment(\.dismiss) var dismiss
-    @State private var fault: String?
-    @FocusState private var naming: Bool
-
-    var body: some View {
-        VStack(alignment:.leading,spacing:13) {
-            HStack {
-                TapeStripes(height:18)
-                Text("Tape label").font(Paper.title(23)).tapeHeading()
-                Spacer()
-                Text(String(id.uuidString.prefix(6))).font(.system(.body,design:.monospaced))
-            }
-            TextField("Title",text:$label.name).textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Tape title").focused($naming)
-                .onAppear { naming = true }
-            HStack {
-                Picker("Cassette",selection:$label.format) {
-                    ForEach(TapeSize.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }
-                Picker("Sleeve",selection:$label.ink) {
-                    ForEach(TapeInk.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }
-                Circle().fill(label.ink.paint).frame(width:17).accessibilityHidden(true)
-            }
-            Text("Filmed").font(.headline)
-            TextField("Year, YYYY-MM or YYYY-MM-DD",text:$label.filmed).textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Date filmed").accessibilityHint("Enter the year, year and month, or full date. Leave blank if unknown.")
-            Text("Leave the filming date blank if you don’t know it. Each clip keeps its capture date.").foregroundStyle(Sleeve.muted).font(.callout)
-            Text("Description").font(.headline)
-            TextField("Places, people, events…",text:$label.about,axis:.vertical).lineLimit(1...3).textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Tape description")
-            Text("Notes").font(.headline)
-            TextEditor(text:$label.notes).frame(height:78).scrollContentBackground(.hidden).padding(5)
-                .background(Paper.sheet,in:RoundedRectangle(cornerRadius:5))
-                .overlay(RoundedRectangle(cornerRadius:5).stroke(Sleeve.muted,lineWidth:0.8)).accessibilityLabel("Tape notes")
-            if let fault { Text(fault).foregroundStyle(Sleeve.red).fixedSize(horizontal:false,vertical:true) }
-            HStack {
-                Text("Master files stay unchanged.").font(.callout).foregroundStyle(Sleeve.muted)
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Label") {
-                    label.name = label.name.trimmingCharacters(in:.whitespacesAndNewlines)
-                    label.filmed = label.filmed.trimmingCharacters(in:.whitespacesAndNewlines)
-                    if model.change({ book in
-                        try label.validate()
-                        guard let idx = book.tapes.firstIndex(where:{ $0.id == id }) else { throw ArchiveError("Missing tape.") }
-                        book.tapes[idx].label = label
-                    }) { dismiss() } else { fault = model.notice }
-                }.buttonStyle(DeckButton(finish:.primary,compact:true)).keyboardShortcut(.defaultAction)
-            }
-        }.frame(width:449,alignment:.leading).padding(23).background(Paper.base).foregroundStyle(Sleeve.ink)
-    }
-}
-
 struct LocationSheet: View {
     @ObservedObject var model: ShelfModel
     @Environment(\.dismiss) var dismiss
@@ -79,7 +21,7 @@ struct LocationSheet: View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.frame(height:137)
-            Text("Back up Shelf.json for tape labels, clip order, locations and older edits. New recordings keep notes and edits in their .tapeshelf project.")
+            Text("Back up Shelf.json for tape labels and notes, clip order, locations and older edits. Each new .tapeshelf project holds its own recording notes and edits.")
                 .fixedSize(horizontal:false,vertical:true).foregroundStyle(Sleeve.muted)
             HStack {
                 Button("Show Shelf File") { NSWorkspace.shared.activateFileViewerSelecting([CatalogStore.personal.index]) }.disabled(model.index.tapes.isEmpty)
