@@ -72,6 +72,16 @@ extension PreviewTests {
         print("PASS 50p fields and matching mono/stereo PCM, black or silence only on the missing track, partial ticks, part and cut boundaries.")
     }
 
+    @MainActor static func waitForInitialTVRoute(_ deck: FamilyPlayer) {
+        wait { deck.tvReady || deck.tvIssue != nil }
+        // ArchiveTV queues AVPlayer's initial local route on the main queue
+        // before reporting ready. Let it run before simulating a connection,
+        // or the local route can immediately disconnect the simulated TV.
+        var delivered = false
+        DispatchQueue.main.async { delivered = true }
+        wait { delivered }
+    }
+
     // Only the route change is simulated. AVPlayer decodes the title and
     // the same HLS presentation the TV would request over the network.
     @MainActor static func archiveAirPlay(_ deck: FamilyPlayer, _ anchor: Int, _ cut: ReviewedCut) throws {
@@ -80,7 +90,7 @@ extension PreviewTests {
             deck.pickerChanged(true)
             precondition(choice != nil && deck.live?.airPickerOpen == true && !deck.onTV)
             deck.pickerChanged(false)
-            wait { deck.tvReady || deck.tvIssue != nil }
+            waitForInitialTVRoute(deck)
             guard let tv = deck.tv else { throw ArchiveError(deck.tvIssue ?? "No AirPlay player.") }
             precondition(choice === tv.player && deck.live?.airPickerOpen == false && !deck.onTV)
             precondition(!tv.player.allowsExternalPlayback && tv.player.isMuted && !tv.streaming)

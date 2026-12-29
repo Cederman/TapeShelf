@@ -482,7 +482,7 @@ import SwiftUI
         PreviewTests.wait { !model.player.pendingSeek }
         chapterPlayback(model)
         model.player.prepareTV(on:.loopback)
-        PreviewTests.wait { model.player.tvReady || model.player.tvIssue != nil }
+        PreviewTests.waitForInitialTVRoute(model.player)
         precondition(model.player.tvReady)
         model.player.externalPlaybackChanged(true)
         precondition(model.player.waitingForTVPlay)
