@@ -12,5 +12,5 @@
 
 ## Finish
 
-- `make personal-app` stages a local build. Follow the [release guide](docs/RELEASING.md) for candidates. Only `make release` publishes. Installation, version changes, publication and access changes each require authorization. Keep private branches, old tags and the website out of release pushes.
+- `make personal-app` stages a local build. Follow the [release guide](docs/RELEASING.md) for candidates. Use `make release-pr` to commit the reviewed changes, push the release branch and open a pull request. Merge it and update local `main` before publishing with `make release`. Installation, version changes, publication and access changes each require authorization. Keep private branches, old tags and the website out of release pushes.
 - Review the diff and update affected guides. Follow the [PR template](.github/pull_request_template.md) in your handoff. Report commands, results, gaps and next checks. Separate simulated and device results. For UI changes, compare [fresh, matched renders](CONTRIBUTING.md#show-the-same-scene-twice).

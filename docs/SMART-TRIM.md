@@ -33,7 +33,7 @@ Splitting alone keeps every frame. Select a kept section and use **Trim → Join
 
 **Undo** (⌘Z) and **Redo** (⇧⌘Z) work across review tools. One handle drag counts as one change. The project saves decisions as you go. You can reopen it and watch the edits without making a movie.
 
-If you edit the same project on two Macs, use Tape Shelf 1.2 or later on both. An older version can drop the split points when it saves the project.
+For numbered recordings, use Tape Shelf 1.2 or later on both Macs. A [consolidated recording](#keep-one-editable-mkv) needs 1.4 or later on both. An older version can drop the split points when it saves the project.
 
 ## Review a cut
 
@@ -107,7 +107,7 @@ Choose this when you want one playable movie and still want to edit the recordin
 3. If you already exported `Recording.mkv` beside this project with the same chapters, **Move MKV & Consolidate** can reuse that file. Tape Shelf checks the entire movie before moving it into `Capture/`. To keep your export separate, move it elsewhere first. A different or outdated export must also be moved aside.
 4. Confirm and keep the drive connected. You can cancel until Tape Shelf starts updating the folder. Tape Shelf verifies the picture, sound, timing and every original part before removing the numbered movies. If interrupted, leave the files in place, reconnect the drive and choose **Add → Refresh**.
 
-**Show Recording MKV** reveals `Capture/Recording.mkv`. Play that file in a compatible player. To edit, open `Recording.tapeshelf` in this version of Tape Shelf or later. Keep the whole folder together, including the small indexes in `Capture/`. Older versions can’t open a consolidated recording.
+**Show Recording MKV** reveals `Capture/Recording.mkv`. Play that file in a compatible player. To edit, open `Recording.tapeshelf` in Tape Shelf 1.4 or later. Keep the whole folder together, including the small indexes in `Capture/`. Older versions can’t open a consolidated recording.
 
 Chapters, cuts and notes still save in the project. Choose **Update MKV Chapters…** to put changed chapter names, times and pictures in the MKV for other players. The update verifies a replacement movie and needs temporary space again. Exclusions stay reversible. Choose **Edited MP4** for a copy with your cuts applied.
 

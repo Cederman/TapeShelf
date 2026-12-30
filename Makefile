@@ -11,7 +11,7 @@ CAPTURE += Diagnostics/AVFoundationCapture.swift Diagnostics/CaptureDevices.swif
 CAPTURE += Diagnostics/CameraMovie.swift Diagnostics/CameraRecording.swift
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
-.PHONY: test-updates test-docs test-publisher prepare-release release version
+.PHONY: test-updates test-docs test-publisher release-pr prepare-release release version
 test-updates: $(BUILD)/update-tests
 	$(BUILD)/update-tests
 
@@ -28,6 +28,9 @@ test-publisher:
 
 version:
 	python3 -B Packaging/publish.py version "$(VERSION)"
+
+release-pr: test-publisher test-docs
+	python3 -B Packaging/publish.py pr
 
 prepare-release: test-publisher test-quit
 	python3 -B Packaging/publish.py prepare

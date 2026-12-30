@@ -35,6 +35,8 @@ If the warning is about an unverified developer and you trust the download, try 
 3. Choose **Stop… → Finish Recording**. Stop the player separately. Keep the drive connected through verification.
 4. Choose **Review in Archive** and press **Space**. Check picture and sound. For a full pass, start recording on the Mac before pressing Play on the player.
 
+For an unfamiliar tape, leave **End watch** on **Alert only**. More scenes can follow a long gap. To [finish automatically](docs/RECORDING.md#blank-sections-and-logs), choose an idle limit. The 10- and 20-minute settings also recognize players that switch from playback to a dark, noisy PAL picture with very little sound.
+
 [Storage and recording](docs/RECORDING.md) · [Replay during capture](docs/RECORDING.md#watch-while-recording) · [Watch on TV](docs/ARCHIVE.md#watch-on-an-airplay-tv) · [Back up the whole folder](docs/ARCHIVE.md#move-or-back-up)
 
 ## Organize your tapes
