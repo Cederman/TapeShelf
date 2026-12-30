@@ -2,15 +2,20 @@
 import SwiftUI
 
 @MainActor final class TrimReview: ObservableObject, Identifiable {
+    enum Operation { case trim, consolidate, update }
     enum Phase {
         case checking
         case ready(PermanentTrim)
+        case storage(Consolidation)
+        case stored(URL)
         case working(ReviewJob,Int)
         case failed(String)
         case cancelled
         case finished(Int,Int64,String?)
     }
     let id = UUID()
+    let operation: Operation
+    @Published var progress = MovieProgress()
     let title: String
     let subtitle: String?
     @Published var phase = Phase.checking
@@ -18,7 +23,8 @@ import SwiftUI
     @Published var part = 0
     @Published var canCancel = true
 
-    init(title: String, clip: TakeLink, multipleClips: Bool) {
+    init(title: String, clip: TakeLink, multipleClips: Bool, operation: Operation = .trim) {
+        self.operation = operation
         self.title = title
         subtitle = multipleClips ? "Only this clip · " + clip.recordingFolder.lastPathComponent : nil
     }
@@ -192,7 +198,9 @@ struct TrimReviewSheet: View {
         exclusions(plan)
         VStack(alignment:.leading,spacing:6) {
             Text(outcome(plan))
-            Text("No export or full copy is needed. Earlier exports stay as they are. The space your drive frees may vary.")
+            Text(plan.session.master == nil
+                 ? "No export or full copy is needed. Earlier exports stay as they are. The space your drive frees may vary."
+                 : "The shorter recording will use numbered files again. Choose Consolidate Recording to combine them. Earlier exports stay as they are.")
                 .foregroundStyle(Enamel.muted)
             if plan.original.trim.trimmed {
                 Text("Your In and Out points only set the excerpt. They don’t select what gets deleted.")
@@ -212,6 +220,85 @@ struct TrimReviewSheet: View {
         }
     }
 
+    @ViewBuilder private func storage(_ plan: Consolidation) -> some View {
+        let enough = plan.free > plan.workspace
+        let moving = plan.adopting != nil
+        let title = plan.updating ? "Update chapters in the MKV?" : "Keep one editable recording?"
+        let button = plan.updating ? "Update MKV Chapters" : moving ? "Move MKV & Consolidate" : "Consolidate Recording"
+        heading(title)
+        VStack(alignment:.leading,spacing:9) {
+            HStack(alignment:.firstTextBaseline) {
+                Label("Recording.mkv",systemImage:"film").font(style.title)
+                Spacer()
+                Text("About " + StorageText.size(plan.movieBytes)).font(style.body.weight(.semibold))
+            }
+            HStack {
+                Text(time(plan.request.duration))
+                Spacer()
+                Text(Spoken.count(plan.request.markers.count,"chapter"))
+            }.font(style.label).foregroundStyle(Enamel.mint)
+            Text((plan.movie.path as NSString).abbreviatingWithTildeInPath).font(style.note).foregroundStyle(Enamel.muted)
+                .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(plan.movie.path)
+        }
+        .monospacedDigit().padding(14).background(Enamel.night,in:RoundedRectangle(cornerRadius:Enamel.radius))
+        VStack(alignment:.leading,spacing:8) {
+            if plan.updating {
+                Text("Tape Shelf will verify a new MKV with your current chapter names, times and thumbnails before replacing the original. The picture and sound stay the same.")
+            } else {
+                if moving {
+                    Text("Tape Shelf will verify the Full MKV beside this project and move it into Capture. It will remove the numbered recording files only after checking every part.")
+                } else {
+                    Text("Tape Shelf will combine the numbered recording files into one MKV in Capture. It will remove those files only after checking every part.")
+                }
+                Text("All footage stays, including excluded sections. Keep the whole folder and open Recording.tapeshelf to edit. Use Update MKV Chapters to put later chapter changes in the movie.")
+            }
+        }.fixedSize(horizontal:false,vertical:true)
+        VStack(alignment:.leading,spacing:5) {
+            Text("Temporary space on " + plan.source.volume).font(style.label).foregroundStyle(Enamel.muted)
+            Text(StorageText.size(plan.workspace) + " needed · " + StorageText.size(plan.free) + " free")
+                .monospacedDigit().foregroundStyle(enough ? Enamel.type : Enamel.flame)
+            if !enough {
+                Text("Free space on this drive, then reopen this sheet.").font(style.label)
+            }
+        }.fixedSize(horizontal:false,vertical:true)
+        Label("This changes your original files. Keep a backup of the recording folder.",systemImage:"exclamationmark.triangle")
+            .font(style.label.weight(.medium)).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
+        HStack {
+            Spacer()
+            close("Cancel")
+            Button(button) { model.consolidate(review) }
+                .buttonStyle(DeckButton(finish:.primary,compact:true)).disabled(!enough)
+        }.onAppear { cancelFocused = true }
+    }
+
+    private func checkingMovie(_ job: ReviewJob, parts: Int) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            if !review.canCancel {
+                ProgressView()
+                    .controlSize(.small)
+                Text(review.status)
+            } else if review.part > 0 {
+                ProgressView(value:Double(review.part),total:Double(parts)).accessibilityLabel("Original parts checked")
+                Text(review.status)
+            } else {
+                let progress = review.progress
+                ProgressView(value:progress.total > 0 ? progress.fraction : nil)
+                    .accessibilityLabel(review.status)
+                Text(review.status)
+                if !progress.detail.isEmpty {
+                    Text(progress.detail).font(style.label).foregroundStyle(Enamel.muted)
+                }
+            }
+        }
+        .monospacedDigit()
+        .task {
+            for await progress in job.readings() {
+                guard !Task.isCancelled, review.working else { break }
+                review.progress = progress
+            }
+        }
+    }
+
     private func message(_ title: String, _ detail: String) -> some View {
         VStack(alignment:.leading,spacing:15) {
             heading(title)
@@ -224,23 +311,42 @@ struct TrimReviewSheet: View {
         VStack(alignment:.leading,spacing:15) {
             switch review.phase {
             case .checking:
-                heading("Checking the exclusions…")
+                heading(review.operation == .trim ? "Checking the exclusions…" : "Checking the recording…")
                 HStack { ProgressView().controlSize(.small); Spacer(); close("Cancel") }
             case .ready(let plan): confirm(plan)
-            case let .working(_,count):
-                heading("Shortening the recording…")
-                ProgressView(value:count > 1 && review.part > 0 && review.canCancel ? Double(review.part-1) : nil,
-                             total:Double(count))
-                    .accessibilityLabel("Recording parts checked")
-                Text(review.status).monospacedDigit()
+            case .storage(let plan): storage(plan)
+            case let .working(job,count):
+                if review.operation == .trim {
+                    heading("Shortening the recording…")
+                    ProgressView(value:count > 1 && review.part > 0 && review.canCancel ? Double(review.part-1) : nil,
+                                 total:Double(count))
+                        .accessibilityLabel("Recording parts checked")
+                    Text(review.status).monospacedDigit()
+                } else {
+                    heading(review.operation == .update ? "Updating MKV chapters…" : "Consolidating the recording…")
+                    checkingMovie(job,parts:count)
+                }
                 HStack {
                     Text("Keep the recording drive connected.").foregroundStyle(Enamel.muted)
                     Spacer()
                     Button("Cancel",action:review.cancel).disabled(!review.canCancel)
                         .buttonStyle(DeckButton(compact:true)).keyboardShortcut(.cancelAction)
                 }
-            case .failed(let reason): message("Couldn’t finish the trim",reason)
-            case .cancelled: message("Trim cancelled","The original recording and your exclusions are unchanged.")
+            case .failed(let reason):
+                message(review.operation == .trim ? "Couldn’t finish the trim" : "Couldn’t finish the MKV change",reason)
+            case .cancelled:
+                message(review.operation == .trim ? "Trim cancelled" : "Change cancelled",
+                        "The original recording and your edits are unchanged.")
+            case .stored(let file):
+                heading(review.operation == .update ? "MKV chapters updated" : "Recording consolidated")
+                Text("Recording.mkv is now the original in Capture. Keep the whole folder together and open Recording.tapeshelf to continue editing.")
+                    .fixedSize(horizontal:false,vertical:true)
+                HStack {
+                    Button("Show MKV in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                        .buttonStyle(DeckButton(compact:true))
+                    Spacer()
+                    close("Done")
+                }
             case let .finished(length,bytes,warning):
                 message("Recording shortened","The recording now runs for " + time(length) + " and uses " + StorageText.size(bytes) +
                         " less space. " + (warning ?? "The shorter version is open in Archive."))

@@ -142,7 +142,8 @@ enum FullReviewTests {
 
     static func run() throws {
         let start = Date()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ReviewTape-"+UUID().uuidString)
+        let root = URL(fileURLWithPath:".build",isDirectory:true).resolvingSymlinksInPath()
+            .appendingPathComponent("ReviewTape-"+UUID().uuidString,isDirectory:true)
         try LocalStore.directory(root)
         defer { try? FileManager.default.removeItem(at:root) }
         let tools = try MediaTools.locate()
@@ -224,6 +225,23 @@ enum FullReviewTests {
         let after = try ArchiveSession.read(folder)
         precondition(after.segments.map(\.masterSHA256) == hashes && after.moments.count == 2)
         try stalled(root,original:session,expected:changes.map(\.atMS))
+        // Use the writer's actual packet journals, marks, signal log and
+        // live scan results. A fresh reader must see the same evidence and
+        // suggest the same cuts when the only media file is the new MKV.
+        let original = reopened.tapes[0].takes[0]
+        let document = try LocalStore.hash(file)
+        let storage = try Consolidation(clip:original)
+        let entry = try storage.apply(to:reopened,store:store,job:ReviewJob())
+        guard let one = entry.session, one.master?.chapters == original.project?.snapshot,
+              one.segments.map(\.masterSHA256) == hashes,
+              try LocalStore.jsonBytes(one.moments) == LocalStore.jsonBytes(session.moments),
+              try LocalStore.hash(file) == document, try TapeActivity.read(folder:folder,session:one) == report else {
+            throw ArchiveError("The consolidated take lost the original decisions or capture evidence.")
+        }
+        let again = try TapeScanner.chapters(folder:folder,session:one,check:{},progress:{ _ in })
+        precondition(again.chapters.filter { !$0.possible }.map(\.atMS) == starts)
+        precondition(again.thumbnails.map(\.rgb) == detailed.thumbnails.map(\.rgb))
+        print("PASS one MKV from the capture writer. Same signal log, marks, project, chapter starts and sampled pictures.")
         print("PASS 92 s synthetic PAL, \(sampled) pictures sampled, return 42 s, quick estimate \(scene.atMS) ms, live and full scans at 64 s.")
         print("PASS FFprobe audio and video both 73 s, 3,650 pictures, Chapter 1 at 0 and Kväll hemma at 45 s, original references unchanged in \(Int(-start.timeIntervalSinceNow)) s.")
     }

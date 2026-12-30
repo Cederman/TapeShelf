@@ -6,7 +6,7 @@ import Darwin
 // The enclosing directory is the unit a person moves or copies in Finder.
 enum RecordingFolder {
     static let projectName = "Recording.tapeshelf"
-    static let movieName = "Recording.mkv"
+    static let movieName = RecordingMaster.filename
 
     static func directory(_ url: URL) -> Bool {
         var info = stat()

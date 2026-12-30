@@ -290,6 +290,7 @@ extension Screen {
         latestCopy = nil
         originalProfile = profile
         originalControls = RestoreOptions(adjusted:decoder.active,levels:levels)
+        endPolicyChangedAt = DispatchTime.now().uptimeNanoseconds
         resetEndWatch()
         gate = PlaybackGate()
         endRemaining = nil
@@ -372,7 +373,7 @@ extension Screen {
         }
     }
 
-    func observePlayback(_ s: MonitorSnapshot) {
+    func observePlayback(_ s: MonitorSnapshot, observedAt: UInt64?) {
         if capture?.phase == .interrupted {
             guard choice.resumeOnPlayback, canResume, lastFrameAge == nil, stopRequest == nil,
                   let writer = activeWriter, !writer.recording else {
@@ -393,10 +394,10 @@ extension Screen {
         if stage == .armed && storageHold != nil { gate = PlaybackGate(); return }
         var result = gate.add(s,armed:stage == .armed,endSeconds:nil)
         if stage == .armed {
-            if PlaybackEvidence(s) == .movingWithAudio { _ = updateWatch(s,current:current) }
+            if PlaybackEvidence(s) == .movingWithAudio { _ = updateWatch(s,current:current,observedAt:observedAt) }
             else { resetEndWatch() }
         } else if current.recording {
-            let action = updateWatch(s,current:current)
+            let action = updateWatch(s,current:current,observedAt:observedAt)
             if choice.endPolicy.limit != nil {
                 switch action {
                 case .watch: result = .none
@@ -415,12 +416,13 @@ extension Screen {
             if endRemaining == nil { current.control("endCountdownStarted"); attention(true) }
             endRemaining = remaining
         case .finish:
-            current.control("endCountdownFinished")
+            let note = choice.endPolicy.videoOnly ? CaptureProgress.videoLossReason :
+                watch.darkMS > 0 ? CaptureProgress.darkReason : CaptureProgress.idleReason
+            guard finishCountdown(current,observedAt:observedAt,note:note) else { return }
             endRemaining = nil
             resetEndWatch()
             automaticFinish = true
             attention(true)
-            current.finish(note:choice.endPolicy.videoOnly ? CaptureProgress.videoLossReason : CaptureProgress.idleReason)
         }
     }
     func cancelCountdown() {
@@ -512,7 +514,9 @@ extension Screen {
                     item.segments[id-1].verified = false
                     item.segments[id-1].error = "Master or packet index unavailable."
                 }
-                item.failure = "Missing files in \(missing.count) parts. Find the complete folder or recover the sections Tape Shelf can read."
+                item.failure = item.master == nil
+                    ? "Missing files in \(missing.count) parts. Find the complete folder or recover the sections Tape Shelf can read."
+                    : "The recording MKV or its indexes are incomplete. Locate a backup of the whole folder in Archive."
             }
             let phase: CaptureProgress.Phase = item.finished ? (item.hasIssues ? .review : .verified) : .failed
             captureTitle = item.title == "Untitled VHS" ? "" : item.title
@@ -812,7 +816,7 @@ struct CapturePanel: View {
     }
     private func recording(_ folder: URL) -> URL {
         folder.lastPathComponent == "Capture" &&
-            (screen.archive == nil || screen.archive?.projectLayout == 1) ? folder.deletingLastPathComponent() : folder
+            (screen.archive == nil || screen.archive?.portable == true) ? folder.deletingLastPathComponent() : folder
     }
     private func reveal(_ folder: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([recording(folder)])
@@ -1074,7 +1078,7 @@ struct CapturePanel: View {
                                 if let session = screen.archive { CaptureReport(item:session,folder:folder) }
                             }
                     }
-                    if screen.archive?.finished == false {
+                    if screen.archive?.finished == false && screen.archive?.master == nil {
                         Button("Recover…") {
                             if let root = screen.chooseFolder("Choose where to save a recovered copy",prompt:"Recover",initial:recording(folder).deletingLastPathComponent(),create:true) {
                                 screen.recover(folder,to:root)
@@ -1184,7 +1188,7 @@ struct ReviewSetup: View {
     @State private var range = ClipRange()
     private var length: Int { max(1,item.lengthMS) }
     private var destination: URL {
-        options.destination ?? RecordingFolder.exports(for:folder,portable:item.projectLayout == 1)
+        options.destination ?? RecordingFolder.exports(for:folder,portable:item.portable)
     }
     var body: some View {
         VStack(alignment:.leading,spacing:13) {
@@ -1342,7 +1346,7 @@ struct CaptureReport: View {
             Divider()
             HStack {
                 Button("Show Recording Folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.projectLayout == 1 ? folder.deletingLastPathComponent() : folder])
+                    NSWorkspace.shared.activateFileViewerSelecting([item.portable ? folder.deletingLastPathComponent() : folder])
                 }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)

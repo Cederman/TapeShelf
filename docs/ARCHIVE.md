@@ -51,7 +51,7 @@ See the size beside each tape in **Shelf**, **Sleeves** or **Catalog**. If you h
 
 ## Watch and check
 
-Open a tape and choose a clip. Press **Space** to play or pause. Drag on the timeline to scrub. Archive reads the original parts in `Capture/` and checks each part the first time you use it. Keep the drive connected. Playback, Smart Trim and chapter previews leave the originals in place. Tape Shelf saves a separate movie only when you export.
+Open a tape and choose a clip. Press **Space** to play or pause. Drag on the timeline to scrub. Archive reads the numbered parts or the [consolidated MKV](SMART-TRIM.md#keep-one-editable-mkv) in `Capture/`. It checks each part as you play it. Keep the drive connected. Playback, Smart Trim and chapter previews leave the originals in place. Tape Shelf saves a separate movie only when you export.
 
 Control-click the speaker to choose **White input · mono** for the Panasonic or Canon, or **Both inputs · stereo** for a stereo source. Live listening pauses during playback and returns on Pause. The tape deck continues to run independently.
 
@@ -139,7 +139,8 @@ Both modes use a short memory buffer and a temporary, unencrypted link on the se
 | --- | --- | --- |
 | A smaller movie with your edits | [Export… → Edited MP4](SMART-TRIM.md#check-the-exported-movie) | Skips exclusions and moves chapter times to match. Ignores excerpt points. |
 | A section of the original | **Export… → Excerpt MP4** | Uses In and Out only. Includes excluded footage in that range and omits chapters. |
-| The full lossless recording | [Export… → Full MKV](SMART-TRIM.md#export-the-full-recording-as-mkv) | Keeps the current recording and its chapter times, including sections still marked Excluded. |
+| One editable original | [… → Consolidate Recording…](SMART-TRIM.md#keep-one-editable-mkv) | Combines the numbered files into one MKV. Keeps your edits and all footage, including excluded sections. |
+| A separate lossless copy | [Export… → Full MKV](SMART-TRIM.md#export-the-full-recording-as-mkv) | Copies the entire recording with its current chapters, including sections still marked Excluded. |
 | A highlight or several clips | **Highlight…** or **Export Selected…** | Leaves out chapters and cuts. |
 
 Press **⌘E** from any review tool. Check the movie duration, chapter count, destination and free space. Editing a 50 GB recording and watching **Edited** needs only the small saved decisions. A standalone full MKV needs roughly another 50 GB, plus working space. The previous MKV stays in place during verification.
@@ -152,7 +153,7 @@ To share an MP4 or edit it in another app, follow these steps.
 2. To combine several captures, tick the clips on **Tape**, choose **Export Selected…** and use the arrows to order them. You can apply their saved ranges. The movie joins the clips directly.
 3. In **Advanced…**, start with **4∶3**, **Top field first**, **White input · mono** and **Keep elapsed time** for the tested Panasonic setup. Use **16∶9** only for an anamorphic wide recording. Compare the other field order on a short moving scene if motion judders. These choices affect the exported movie.
 4. **Keep elapsed time** uses black or silence only on the missing track. For excerpts, **Cut missing sections** removes both tracks in each affected 40 ms interval, so valid sound or picture may be lost. Actual blue video or snow received from the player can remain in either version.
-5. Choose a destination and confirm the MP4 export. **Show in Finder** reveals the result. The app builds from the checked masters and saves a timing summary next to the movie. Keep the JSON with the export for its timing details. Archive continues to play from the original parts. Cancellation leaves previous copies and masters intact.
+5. Choose a destination and confirm the MP4 export. **Show in Finder** reveals the result. The app builds from the checked masters and saves a timing summary next to the movie. Keep the JSON with the export for its timing details. Archive continues to play from the original recording. Cancellation leaves previous copies and masters intact.
 
 The top bar shows overall progress. Each of the three steps fills a third of the bar. They may take different amounts of time. For an MP4, Tape Shelf measures the source time, checks playback, then verifies the original parts and saves the movie with its timing notes.
 
@@ -175,9 +176,11 @@ Choose **… → Show Recording Folder**. Once recording, checks and exports fin
 | In a new recording folder | What to keep |
 | --- | --- |
 | `Recording.tapeshelf` | Chapters, recording notes, saved moments, edits, MP4 export link and the last exported chapter list |
-| `Capture/` | Numbered original parts, packet indexes, `Capture.json` and the signal log |
+| `Capture/` | The numbered movies or one `Recording.mkv`, plus `Capture.json`, part indexes, any `.tsmap` files and the signal log |
 | `Exports/` | Default location for MP4s, their timing summaries and stills from the recording |
-| `Recording.mkv` | The full recording with chapters, once exported |
+| `Recording.mkv` beside the project | A separate Full MKV export, if you made one |
+
+After consolidation, `Capture/Recording.mkv` is the original. You can play the MKV by itself. To keep editing, leave it and all its indexes inside `Capture/`. If any are missing, use **Locate Recording…** to select a complete backup.
 
 Double-click the project in Finder. Tape Shelf checks the recording and opens **Chapters** or resumes your previous review of that project. A new recording gets one Archive entry. If you moved the folder and the original drive is available, Archive can reconnect it. If both folders exist or the old drive is offline, **Copy** appears beside the title. Edits go to the opened copy. Use **… → Locate Recording…** to switch Archive to that folder.
 

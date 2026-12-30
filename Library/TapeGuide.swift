@@ -107,7 +107,7 @@ struct TapeGuide: View {
             step(5,"Pause and resume","Choose Pause on the Mac, then pause the player separately. Choose Resume to join the next section. Use Smart Trim to review repeats or gaps.")
             step(6,"Stop · ⇧⌘Return","Choose Stop, then Finish Recording. Stop the player separately. Keep the drive connected during checks. Choose Review in Archive and press Space to watch the original.")
             step(7,"If USB disconnects","Stop the player. Reconnect the same adapter and check the picture. Choose Resume unless you enabled automatic resume for this recording. A manual pause always waits for you.")
-            step(8,"After a gap","Tape Shelf keeps recording by default. In Plan or End watch, choose 2, 5, 10 or 20 minutes. Idle waits for low, steady sound. No video ignores sound and can cut off audio or later scenes. Choose Keep Recording to cancel the countdown. Stop the player separately.")
+            step(8,"After a gap","Leave End watch on Alert only for unfamiliar tapes. Idle looks for blue video with low sound. At 10 or 20 minutes it also checks for a switch to near-black noise with very low sound. No video ignores sound. Choose Keep Recording to cancel the countdown.")
             step(9,"Signal log","Choose Log while recording, or Show Log in the report afterward. CaptureLog.jsonl stores settings and readings beside the original files.")
         case .watch:
             step(1,"Full screen · ⌃⌘F","Double-click the picture or use the diagonal arrows. Move the pointer for controls. Press Esc to return. Window → Widescreen Preview is for 16∶9 sources.")
@@ -123,10 +123,11 @@ struct TapeGuide: View {
             step(4,"Smart Trim · ⌥⌘2","Gold marks sections to check. Compare both sides and choose Keep or Exclude. Coral stripes show what Edited skips. Press ⌘Z to undo and ⇧⌘Z to redo.")
             step(5,"Chapters · ⌥⌘3","Choose Add Chapter at the playhead and type a name. Click a solid flag to jump there. A hollow flag opens a possible start for review. Preview transition plays both sides. Find Scenes looks for more starts.")
             step(6,"Delete Excluded Parts","Preview the cuts in Edited. Restore anything you want to keep. The button above the timeline estimates how much space you could free. Click it to review all exclusions on this clip. Confirming permanently deletes them from the original.")
-            step(7,"Export · ⌘E","Edited MP4 skips cuts and moves chapters to match. Excerpt MP4 uses only In and Out on the original. Full MKV saves the current recording, including sections still marked Excluded. Check the extra space before exporting.")
-            step(8,"Keep a backup","Choose ••• → Show Recording Folder. Back up the entire folder and Shelf.json from Add → Show Shelf Index. Double-click the .tapeshelf file after a move. Use Locate Recording to switch to a copy.")
-            step(9,"Remove from Archive","Control-click a tape and choose Remove from Archive, even if its drive is missing. All files stay on disk. Choose Add → Removed Tapes to restore the label and its clips.")
-            step(10,"Record another pass","Choose ••• → Capture Again to add a clip to this tape. Use New Tape for a different cassette.")
+            step(7,"Export · ⌘E","Edited MP4 skips cuts and moves chapters to match. Excerpt MP4 uses only In and Out on the original. Full MKV saves a separate copy with all footage, including excluded sections.")
+            step(8,"Keep one editable MKV","Choose ••• → Consolidate Recording to combine the numbered movies without cutting any footage. Keep the whole folder and open Recording.tapeshelf to edit. Use Update MKV Chapters to save new chapters in the movie.")
+            step(9,"Keep a backup","Choose ••• → Show Recording Folder. Back up the entire folder and Shelf.json from Add → Show Shelf Index. Double-click the .tapeshelf file after a move. Use Locate Recording to switch to a copy.")
+            step(10,"Remove from Archive","Control-click a tape and choose Remove from Archive, even if its drive is missing. All files stay on disk. Choose Add → Removed Tapes to restore the label and its clips.")
+            step(11,"Record another pass","Choose ••• → Capture Again to add a clip to this tape. Use New Tape for a different cassette.")
         }
     }
 

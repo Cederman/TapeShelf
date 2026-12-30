@@ -121,9 +121,10 @@ enum TrimFiles {
     // The compressed packets use part-relative time. Reuse them without
     // touching their bytes, and translate only the session clock.
     static func reuse(_ piece: TrimPiece, shift: Int, id: Int, from folder: URL, to output: URL,
-                      timeline: PermanentTimeline) throws -> SegmentInfo {
+                      timeline: PermanentTimeline, check: () throws -> Void = {}) throws -> SegmentInfo {
         var part = piece.part
         let original = SegmentPaths(folder,part)
+        part.slice = nil
         part.id = id
         part.startMS -= shift
         part.endMS -= shift
@@ -131,7 +132,16 @@ enum TrimFiles {
         if let first = part.audioLimits?.left.firstMS { part.audioLimits?.left.firstMS = first-shift }
         if let first = part.audioLimits?.right.firstMS { part.audioLimits?.right.firstMS = first-shift }
         let paths = SegmentPaths(output,part)
-        try clone(original.master,to:paths.master)
+        if piece.part.slice != nil {
+            let file = try LocalStore.writer(paths.master)
+            let movie = try MasterMap.open(original.master)
+            try MasterMap.extract(original,part:piece.part,movie:movie,to:file,check:check)
+            try file.synchronize()
+            try file.close()
+            guard chmod(paths.master.path,0o400) == 0 else { throw PermanentTrim.changed }
+        } else {
+            try clone(original.master,to:paths.master)
+        }
         if shift == 0 {
             try clone(original.journal,to:paths.journal)
         } else {

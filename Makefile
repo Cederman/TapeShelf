@@ -11,7 +11,7 @@ CAPTURE += Diagnostics/AVFoundationCapture.swift Diagnostics/CaptureDevices.swif
 CAPTURE += Diagnostics/CameraMovie.swift Diagnostics/CameraRecording.swift
 UPDATES := $(sort $(wildcard Updates/*.swift))
 
-.PHONY: test-updates test-docs test-publisher prepare-release release version
+.PHONY: test-updates test-docs test-publisher release-pr prepare-release release version
 test-updates: $(BUILD)/update-tests
 	$(BUILD)/update-tests
 
@@ -28,6 +28,9 @@ test-publisher:
 
 version:
 	python3 -B Packaging/publish.py version "$(VERSION)"
+
+release-pr: test-publisher test-docs
+	python3 -B Packaging/publish.py pr
 
 prepare-release: test-publisher test-quit
 	python3 -B Packaging/publish.py prepare
@@ -216,7 +219,23 @@ $(BUILD)/source-tests: $(ARCHIVE) Library/MasterReader.swift Library/MasterSampl
 	mkdir -p $(BUILD)
 	swiftc -D RECORDER_TEST -j 4 -O -module-cache-path $(BUILD)/module-cache $^ -o $@
 
-.PHONY: test-recorder test-review-export test-mkv test-projects test-permanent-trim
+.PHONY: test-recorder test-review-export test-mkv test-projects test-permanent-trim test-consolidation test-consolidation-long
+test-consolidation: $(BUILD)/consolidation-tests
+	$(BUILD)/consolidation-tests
+
+test-consolidation-long: $(BUILD)/consolidation-scale
+	$(BUILD)/consolidation-scale --long
+
+CONSOLIDATION_TESTS := $(ARCHIVE) Library/MasterReader.swift Tests/EditorFixture.swift Tests/ConsolidationTests.swift Tests/ConsolidationScale.swift
+
+$(BUILD)/consolidation-scale: $(CONSOLIDATION_TESTS)
+	mkdir -p $(BUILD)
+	swiftc -j 4 -O -D RECORDER_TEST -module-cache-path $(BUILD)/module-cache $^ -o $@
+
+$(BUILD)/consolidation-tests: $(CONSOLIDATION_TESTS)
+	mkdir -p $(BUILD)
+	swiftc -j 4 -D RECORDER_TEST -module-cache-path $(BUILD)/module-cache $^ -o $@
+
 test-permanent-trim: $(BUILD)/permanent-trim-tests
 	$(BUILD)/permanent-trim-tests
 

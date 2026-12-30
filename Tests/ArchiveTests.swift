@@ -146,6 +146,124 @@ import SwiftUI
         let restoredParts = try hashes()
         precondition(restoredProject == projectHash && restoredMovie == movieHash && restoredParts == digests)
         print("PASS rename, two notes, stale removal blocked, remove, reload and restore. Project, chapters, recording and MP4 unchanged.")
+        try consolidate(model)
+    }
+
+    static func sheet<V: View>(_ view: V, _ name: String, large: Bool) throws {
+        let host = NSHostingView(rootView:view.tapeAppearance(ReadingStyle(large:large,strong:large))
+            .dynamicTypeSize(large ? .xxxLarge : .large).environment(\.legibilityWeight,large ? .bold : nil))
+        host.appearance = NSAppearance(named:large ? .accessibilityHighContrastDarkAqua : .darkAqua)
+        let size = host.fittingSize
+        host.frame = NSRect(origin:.zero,size:size)
+        host.layoutSubtreeIfNeeded()
+        guard let image = host.bitmapImageRepForCachingDisplay(in:host.bounds) else {
+            throw ArchiveError("Missing offscreen display.")
+        }
+        host.cacheDisplay(in:host.bounds,to:image)
+        try ScreenProof.check(image,named:"archive-"+name+(large ? "-large" : ""))
+    }
+
+    static func exportSheet(_ model: ShelfModel, _ name: String) throws {
+        for large in [false,true] {
+            try sheet(ExportSheet(model:model,clip:model.take!,scope:.full),name,large:large)
+        }
+    }
+
+    static func consolidate(_ model: ShelfModel) throws {
+        let player = model.player, draft = model.reviewDraft, desk = draft.desk
+        guard let clip = model.take, let session = model.ready?.session, let doc = clip.document else {
+            throw ArchiveError("Missing portable project")
+        }
+        if desk.loadingFilm || desk.readingLog { precondition(!model.canConsolidate()) }
+        PreviewTests.wait { !desk.loadingFilm && !desk.readingLog }
+        try exportSheet(model,"full-mkv")
+        // A separate confirmation must be reached before any file changes.
+        let original = try LocalStore.hash(doc)
+        draft.movie = MovieChoices(sources:[clip],scope:.full)
+        precondition(model.canConsolidate(fromExport:true) && !model.canConsolidate())
+        draft.consolidationID = clip.id
+        draft.movie = nil
+        model.exportSheetClosed(draft)
+        func ready() throws -> TrimReview {
+            guard let review = model.trimReview else { throw ArchiveError("Missing consolidation review") }
+            PreviewTests.wait { if case .checking = review.phase { return false }; return true }
+            if case let .failed(reason) = review.phase { throw ArchiveError(reason) }
+            guard case .storage = review.phase else { throw ArchiveError("Wrong review") }
+            return review
+        }
+        let cancel = try ready()
+        for large in [false,true] {
+            try sheet(TrimReviewSheet(model:model,review:cancel),"consolidate",large:large)
+        }
+        model.trimReview = nil
+        model.trimDismissed()
+        let untouched = try LocalStore.hash(doc)
+        precondition(untouched == original && model.canConsolidate() && model.recordingMKV == nil)
+        model.consolidate(cancel)
+        precondition(!cancel.working && !model.screen.libraryExport)
+        desk.page = .chapters
+        let chapter = ApprovedChapter(atMS:48_000,title:"Pier")
+        precondition(desk.edit(model) { try $0.approve(chapter) })
+        // A minimized Full MKV receipt points to the movie beside the
+        // project. Once that movie moves into Capture the receipt must go.
+        model.makeMKV(try MKVExport(clip:model.take!,session:session),replacing:nil)
+        guard let page = model.exportPage else { throw ArchiveError("Missing export receipt") }
+        model.returnToReview(page.job)
+        PreviewTests.wait { !model.busy }
+        guard case let .saved(summary) = model.exportPage?.outcome, let edited = model.take else {
+            throw ArchiveError(model.notice ?? "Missing verified export")
+        }
+        precondition(summary.file == edited.mkv && model.latest == edited.mkv && !model.showingExport)
+        let hash = try LocalStore.hash(doc)
+        let map = try ReviewMap(edited.edits.cuts,duration:clip.duration)
+        player.setEdited(map)
+        player.seek(63_960)
+        model.reviewConsolidation()
+        let review = try ready()
+        guard case let .storage(plan) = review.phase, plan.adopting != nil else { throw ArchiveError("Missing MKV move") }
+        try sheet(TrimReviewSheet(model:model,review:review),"consolidate-move",large:true)
+        player.seek(64_000)
+        model.consolidate(review)
+        precondition(review.working && !model.canFreeSpace && !model.canConsolidate())
+        precondition(model.screen.libraryExport && model.screen.backgroundWork != nil && !player.pendingSeek)
+        PreviewTests.wait { !review.working }
+        if case .failed(let reason) = review.phase { throw ArchiveError(reason) }
+        guard case let .stored(movie) = review.phase else { throw ArchiveError("No recording MKV.") }
+        precondition(model.recordingMKV == movie && !model.needsChapterUpdate)
+        precondition(model.exportPage == nil && model.latest == nil && !RecordingFolder.regular(edited.mkv))
+        precondition(!model.screen.libraryExport && model.screen.backgroundWork == nil)
+        let saved = try LocalStore.hash(doc)
+        precondition(hash == saved && model.take == edited && model.reviewDraft === draft)
+        precondition(desk.page == .chapters && player.edited == map && player.point == 64_000)
+        PreviewTests.wait { !player.pendingSeek && (player.available || player.message != nil) }
+        precondition(player.master?.current?.stamp == 64_000 && player.message == nil)
+        try sheet(TrimReviewSheet(model:model,review:review),"consolidated",large:false)
+        model.trimReview = nil
+        model.trimDismissed()
+        precondition(model.ready?.session?.mediaKey == session.mediaKey && desk.canUndo(edited))
+        try exportSheet(model,"full-mkv-stored")
+        desk.undo(model)
+        precondition(model.needsChapterUpdate && model.canConsolidate() && model.canFreeSpace)
+        try exportSheet(model,"full-mkv-changed")
+        model.reviewConsolidation()
+        let update = try ready()
+        precondition(update.operation == .update)
+        try sheet(TrimReviewSheet(model:model,review:update),"update-mkv",large:true)
+        model.consolidate(update)
+        update.cancel()
+        PreviewTests.wait { !update.working }
+        guard case .cancelled = update.phase else { throw ArchiveError("Update did not cancel.") }
+        model.trimReview = nil
+        model.trimDismissed()
+        precondition(model.needsChapterUpdate && model.take?.edits == clip.edits)
+        precondition(trySavedLayout(model))
+        print("PASS consolidate from Export and More, cancel, busy guards, seek in flight, same playhead, Edited mode, Undo and safe chapter update cancellation.")
+    }
+
+    private static func trySavedLayout(_ model: ShelfModel) -> Bool {
+        guard let clip = model.take, let saved = try? ArchiveSession.read(clip.folder),
+              let master = saved.master else { return false }
+        return (try? master.verify(in:clip.folder)) != nil
     }
 
     // Exercise the real, muted local decoder. The layout rehearsal uses a

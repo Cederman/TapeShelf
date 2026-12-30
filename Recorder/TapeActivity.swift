@@ -31,12 +31,18 @@ struct TapeSample: Equatable, Sendable {
         }
     }
 
+    // Independent of the editing classification. Some players keep PAL
+    // sync when switching from tape to a very dark, noisy camera signal.
+    enum PALInput: Equatable, Sendable {
+        case other, tape, switching, darkNoise(left: Double, right: Double)
+    }
+    private(set) var palInput = PALInput.other
     fileprivate(set) var startMS: Int
     fileprivate(set) var endMS: Int
     fileprivate(set) var kind: Kind
     fileprivate var picture: Picture = .unverified
     // Analog noise can register as movement in a black picture. Keep the
-    // motion classification for capture and auto-finish. Only the manual
+    // motion classification for editing. Only the manual
     // playback checklist uses this extra observation.
     fileprivate var darkMotion = false
     var videoLost: Bool { picture == .decoderBlue }
@@ -76,7 +82,9 @@ struct TapeSample: Equatable, Sendable {
         leftFloorDB = max(-62,reading.leftRMSDBFS ?? -62)
         rightFloorDB = max(-62,reading.rightRMSDBFS ?? -62)
         let rms = rmsDB ?? -.infinity, peak = peakDB ?? -.infinity
-        if Self.usable(reading,rms:rms) {
+        let valid = Self.validInput(reading,rms:rms)
+        let steady = valid && Self.steadyDelivery(reading)
+        if steady {
             picture = Self.assessPicture(reading,rms:rms,peak:peak)
             kind = Self.classify(reading,rms:rms,peak:peak,picture:picture)
             if kind == .motion, picture == .moving, !reading.tapeFlag,
@@ -87,12 +95,16 @@ struct TapeSample: Equatable, Sendable {
         } else {
             kind = .unknown
         }
+        if valid {
+            palInput = Self.palInput(reading,kind:kind,steady:steady)
+        }
     }
 
     fileprivate mutating func exclude() {
         kind = .unknown
         picture = .unverified
         darkMotion = false
+        palInput = .other
     }
 
     // Missing audio packets or incomplete peak measurements must never be
@@ -104,18 +116,17 @@ struct TapeSample: Equatable, Sendable {
         return (-180...0).contains(rms) && (-180...0).contains(peak) && rms <= peak + 0.001
     }
 
-    private static func usable(_ m: CaptureReading, rms: Double) -> Bool {
+    private static func validInput(_ m: CaptureReading, rms: Double) -> Bool {
         guard (800...1_200).contains(m.intervalMS), (3...32).contains(m.polls),
               (0...m.polls).contains(m.stablePAL), m.failedReads == 0,
               (0...m.polls).contains(m.vcrPolls), (0...m.vcrPolls).contains(m.vcr),
               (0...m.polls).contains(m.colourPolls), (0...m.colourPolls).contains(m.colour),
               m.idleFrames >= 0, m.idleFrames <= m.videoFrames,
               (23...27).contains(Double(m.videoFrames)*1000/Double(m.intervalMS)),
-              let gap = m.longestFrameMS, gap > 0, gap < 70,
+              let gap = m.longestFrameMS, gap > 0, gap.isFinite,
               (45...51).contains(Double(m.pcmFrames)/Double(m.intervalMS)),
               m.incompleteFrames == 0, m.videoUSBErrors == 0, m.audioUSBErrors == 0,
-              m.shortFields == 0, m.longFields == 0,
-              !m.flags.contains(where:{ ["usbErrors","missingPCM","incompleteVideo","fieldLength","lowDelivery","lineShift"].contains($0) }),
+              !m.flags.contains(where:{ ["usbErrors","missingPCM","incompleteVideo","lineShift"].contains($0) }),
               !(m.transport?.contains(where:{ ($0.key.hasSuffix("Errors") || $0.key == "audioDiscardedBytes") && $0.value > 0 }) ?? false),
               m.leftFullScale >= 0, m.rightFullScale >= 0,
               valid(m.leftRMSDBFS,m.leftPeakDBFS), valid(m.rightRMSDBFS,m.rightPeakDBFS)
@@ -125,6 +136,49 @@ struct TapeSample: Equatable, Sendable {
         case "digital silence": return !rms.isFinite
         default: return rms.isFinite
         }
+    }
+
+    private static func steadyDelivery(_ m: CaptureReading) -> Bool {
+        (m.longestFrameMS ?? .infinity) < 70 && m.shortFields == 0 && m.longFields == 0 &&
+        !m.flags.contains("fieldLength") && !m.flags.contains("lowDelivery")
+    }
+
+    private static func palInput(_ m: CaptureReading, kind: Kind, steady: Bool) -> PALInput {
+        guard m.stablePAL == m.polls, m.vcrPolls == m.polls, m.colourPolls == m.polls,
+              m.idleFrames == 0, m.analysedFrames == m.videoFrames, m.slantedFrames == 0,
+              m.lumaSamples > 0, let lo = m.lumaP01, let hi = m.lumaP99, lo >= 0, lo <= hi, hi <= 255,
+              let motion = m.meanLumaChange, (0...255).contains(motion),
+              let detail = m.spatialLumaDifference, (0...255).contains(detail),
+              let chroma = m.chromaRowDifference, (0...255).contains(chroma),
+              let left = m.leftRMSDBFS, let right = m.rightRMSDBFS,
+              let leftPeak = m.leftPeakDBFS, let rightPeak = m.rightPeakDBFS,
+              m.leftFullScale == 0, m.rightFullScale == 0, let audio = m.audioStatus
+        else { return .other }
+        if m.vcr == 0 {
+            // Every counted second needs measured stereo, a neutral picture
+            // in both fields and a little noise. Protect frozen black, muted
+            // inputs, fine detail and even a single short sound on one side.
+            guard steady, m.flags.isEmpty, m.colour == m.polls, !m.tapeFlag, m.quietCamera,
+                  m.uniformDark == true, hi <= 32, (3...24).contains(hi-lo),
+                  (0.5...4).contains(motion), (0.5...6).contains(detail), chroma <= 0.5,
+                  audio == "both channels quiet", max(left,right) <= -68,
+                  max(leftPeak,rightPeak) <= -48 else { return .other }
+            return .darkNoise(left:left,right:right)
+        }
+        let audible = ["activity on left only","activity on right only","activity on both channels"].contains(audio)
+        if m.vcr < m.vcrPolls {
+            // A switch can disturb a field. EndWatch can bridge one mixed
+            // reading but never credits it to either playback or idle time.
+            guard audible || audio == "both channels quiet", (m.longestFrameMS ?? .infinity) <= 100,
+                  m.longFields <= 2, m.shortFields <= 2 - m.longFields,
+                  m.flags.allSatisfy({ ["fieldLength","lowDelivery","highlightLimit","shadowLimit"].contains($0) })
+            else { return .other }
+            return .switching
+        }
+        guard steady, m.tapeFlag, !m.quietCamera, kind == .program || kind == .sound,
+              audible, max(left,right) > -50, hi > 48, detail > 1,
+              m.flags.allSatisfy({ $0 == "highlightLimit" || $0 == "shadowLimit" }) else { return .other }
+        return .tape
     }
 
     private static func classify(_ m: CaptureReading, rms: Double, peak: Double, picture: Picture) -> Kind {

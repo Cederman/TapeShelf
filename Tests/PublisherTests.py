@@ -138,8 +138,10 @@ class PublisherTests(unittest.TestCase):
             if args[0] == 'gh':
                 return json.dumps([[]])
             return base[args]
-        with patch.object(publisher, 'run', side_effect=execute), patch.object(publisher, 'public_repo'), patch.object(publisher, 'info', return_value=self.data):
+        with patch.object(publisher, 'run', side_effect=execute), patch.object(publisher, 'public_repo'), patch.object(publisher, 'info', return_value=self.data), \
+             patch.object(publisher, 'merged_release') as merged:
             self.assertEqual(publisher.preflight()[:2], ('a'*40, 'v1.0'))
+            merged.assert_called_once_with('a'*40, 'v1.0')
             with patch.object(publisher, 'info', return_value={**self.data, 'CFBundleVersion': '34'}), self.assertRaises(SystemExit):
                 publisher.preflight()
             for key, bad in [(('git','branch','--show-current'), 'work'),
@@ -155,6 +157,127 @@ class PublisherTests(unittest.TestCase):
             return base[args]
         with patch.object(publisher, 'run', side_effect=collision), patch.object(publisher, 'public_repo'), patch.object(publisher, 'info', return_value=self.data), self.assertRaises(SystemExit):
             publisher.preflight()
+
+    def test_release_requires_the_merged_tree_on_current_main(self):
+        main = 'a' * 40
+        head = 'b' * 40
+        tree = 'c' * 40
+        source = {'ref': 'release/v1.4', 'repo': {'full_name': publisher.REPO}, 'sha': head}
+        good = {'merged_at': 'yesterday', 'merge_commit_sha': main, 'head': source,
+                'base': {'ref': 'main'}, 'number': 11}
+        ref = {'object': {'sha': main}}
+        pulls = [good]
+        remote_tree = {'tree': {'sha': tree}}
+
+        def api(path):
+            if path.endswith('/git/ref/heads/main'): return ref
+            if path.endswith('/commits/' + main + '/pulls'): return pulls
+            if path.endswith('/git/commits/' + head): return remote_tree
+            raise AssertionError(path)
+
+        with patch.object(publisher, 'gh_api', side_effect=api), patch.object(publisher, 'run', return_value=tree):
+            publisher.merged_release(main, 'v1.4')
+            for invalid in [[], [{**good, 'merged_at': None}], [{**good, 'merge_commit_sha': head}],
+                            [{**good, 'head': {**source, 'ref': 'release/v1.3'}}],
+                            [{**good, 'base': {'ref': 'other'}}],
+                            [{**good, 'head': {**source, 'repo': None}}]]:
+                pulls = invalid
+                with self.assertRaises(SystemExit):
+                    publisher.merged_release(main, 'v1.4')
+            pulls = [good]
+            remote_tree = {'tree': {'sha': 'd' * 40}}
+            with self.assertRaisesRegex(SystemExit, 'tree'):
+                publisher.merged_release(main, 'v1.4')
+            ref = {'object': {'sha': head}}
+            with self.assertRaisesRegex(SystemExit, 'main'):
+                publisher.merged_release(main, 'v1.4')
+
+    def test_release_pr_commits_only_reviewed_work_and_resumes(self):
+        # Exercise the Git operations against a local, disposable remote.
+        work = self.root / 'work'
+        work.mkdir()
+        remote = self.root / 'origin.git'
+        def git(*args):
+            return subprocess.check_output(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                                            '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null', *args],
+                                           cwd=work, text=True, stderr=subprocess.PIPE).strip()
+        git('init', '-q', '-b', 'main')
+        git('init', '--bare', '-q', str(remote))
+        git('remote', 'add', 'origin', str(remote))
+        (work / 'App').write_text('previous')
+        git('add', 'App')
+        git('commit', '-qm', 'Published')
+        base = git('rev-parse', 'HEAD')
+        git('push', '-q', 'origin', 'main')
+        git('tag', 'old-private-tag')
+        git('branch', 'unrelated')
+        build = work / '.build'
+        build.mkdir()
+        (work / '.git/info/exclude').write_text('.build/\n')
+        (build / 'pr-v1.4.md').write_text('Reviewed release description')
+        changes = work / 'App'
+        changes.write_text('reviewed')
+        git('add', 'App')
+        app = {**self.data, 'CFBundleShortVersionString': '1.4', 'CFBundleVersion': '39'}
+        requests = []
+        created = []
+
+        def api(path):
+            if path.endswith('/git/ref/heads/main'): return {'object': {'sha': base}}
+            if '/pulls?' in path:
+                if requests: requests[0]['head']['sha'] = git('--git-dir=' + str(remote), 'rev-parse', 'release/v1.4')
+                return requests
+            raise AssertionError(path)
+
+        def execute(*args, **kwargs):
+            if args[0] == 'git':
+                return git(*args[1:])
+            if args[:3] == ('gh', 'pr', 'create'):
+                created.append(args)
+                self.assertEqual(kwargs.get('input'), b'Reviewed release description')
+                requests.append({'number': 12, 'head': {'ref': 'release/v1.4', 'repo': {'full_name': publisher.REPO}},
+                                 'base': {'ref': 'main'}})
+                return 'https://github.com/Cederman/TapeShelf/pull/12'
+            raise AssertionError(args)
+
+        with patch('builtins.print'), patch.multiple(publisher, ROOT=work, BUILD=build, REMOTE=str(remote)), \
+             patch.object(publisher, 'public_repo'), patch.object(publisher, 'available_tag'), \
+             patch.object(publisher, 'info', return_value=app), patch.object(publisher, 'gh_api', side_effect=api), \
+             patch.object(publisher, 'run', side_effect=execute):
+            with self.assertRaisesRegex(SystemExit, 'branch'):
+                publisher.release_pr()
+            git('switch', '-qc', 'release/v1.4')
+            changes.write_text('late change')
+            with self.assertRaisesRegex(SystemExit, 'unstaged'):
+                publisher.release_pr()
+            changes.write_text('reviewed')
+            (work / 'New.swift').write_text('new')
+            with self.assertRaisesRegex(SystemExit, 'untracked'):
+                publisher.release_pr()
+            self.assertEqual(git('rev-parse', 'HEAD'), base)
+            git('add', 'New.swift')
+            (build / 'private.txt').write_text('ignored')
+            git('add', '--force', '.build/private.txt')
+            with self.assertRaisesRegex(SystemExit, 'ignored'):
+                publisher.release_pr()
+            git('restore', '--staged', '.build/private.txt')
+            expected = git('write-tree')
+            publisher.release_pr()
+            tip = git('rev-parse', 'HEAD')
+            self.assertEqual(git('rev-parse', 'HEAD^{tree}'), expected)
+            self.assertEqual(git('status', '--porcelain'), '')
+            publisher.release_pr()
+            self.assertEqual(git('rev-parse', 'HEAD'), tip)
+            changes.write_text('follow-up')
+            git('add', 'App')
+            publisher.release_pr()
+            self.assertNotEqual(git('rev-parse', 'HEAD'), tip)
+            refs = git('ls-remote', '--refs', 'origin')
+            self.assertEqual(set(refs.splitlines()), {base + '\trefs/heads/main',
+                                                       git('rev-parse', 'HEAD') + '\trefs/heads/release/v1.4'})
+            self.assertEqual(len(created), 1)
+            self.assertEqual(created[0][created[0].index('--base')+1], 'main')
+            self.assertEqual(created[0][created[0].index('--head')+1], 'release/v1.4')
 
     def test_source_bundle_checks_pinned_bytes(self):
         deps = self.root / 'update-deps'; deps.mkdir()
@@ -283,7 +406,7 @@ class PublisherTests(unittest.TestCase):
             publisher.release()
             self.assertTrue(any('TAPESHELF_RELEASE_COMMIT=' + commit in c for c in calls if c[0] == 'make'))
             self.assertTrue(any(c[:3] == ('gh', 'release', 'edit') for c in calls))
-            self.assertTrue(any(c[-1] == commit + ':refs/heads/main' for c in calls if c[0] == 'git'))
+            self.assertFalse(any('push' in c for c in calls))
             calls.clear(); broken[0] = True
             with self.assertRaisesRegex(SystemExit, 'checksum'):
                 publisher.release()

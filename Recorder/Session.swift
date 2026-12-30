@@ -26,14 +26,25 @@ enum LocalStore {
         guard fd >= 0 else { throw ArchiveError("Couldn’t create " + path.lastPathComponent + ". Check available space and access.") }
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
-    static func syncFolder(_ path: URL) throws {
+    static func syncFolder(_ path: URL, strict: Bool = false) throws {
         let fd = open(path.path,O_RDONLY | O_CLOEXEC | O_DIRECTORY)
         guard fd >= 0 else { throw ArchiveError("Cannot reopen the recording folder.") }
         defer { close(fd) }
-        if fsync(fd) != 0 && errno != EINVAL && errno != ENOTSUP {
+        if fsync(fd) != 0 && (strict || (errno != EINVAL && errno != ENOTSUP)) {
             throw ArchiveError("The disk could not confirm the folder update.")
         }
     }
+    // Staged files belong to a new private directory. Never replace
+    // an unexpected occupant. The transaction syncs the directory once
+    // all its files are complete, before publishing it.
+    static func stage(_ bytes: Data, at path: URL) throws {
+        let handle = try writer(path)
+        defer { try? handle.close() }
+        try handle.write(contentsOf:bytes)
+        try handle.synchronize()
+        try handle.close()
+    }
+
     static func save(_ bytes: Data, to path: URL) throws {
         let folder = path.deletingLastPathComponent()
         let temp = folder.appendingPathComponent("." + UUID().uuidString + ".writing")
@@ -45,11 +56,14 @@ enum LocalStore {
         guard rename(temp.path, path.path) == 0 else { throw ArchiveError("The recording index could not be updated.") }
         try syncFolder(folder)
     }
-    static func json<T: Encodable>(_ value: T, at path: URL) throws {
+    static func jsonBytes<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
-        try save(encoder.encode(value), to:path)
+        return try encoder.encode(value)
+    }
+    static func json<T: Encodable>(_ value: T, at path: URL) throws {
+        try save(jsonBytes(value),to:path)
     }
     // Indexes come from folders the user can move or copy. Reject truncated,
     // oversized or linked files before using their counts or running a helper.
@@ -82,8 +96,10 @@ enum LocalStore {
         defer { try? f.close() }
         return try hash(f,check:check)
     }
-    static func hash(_ f: FileHandle, check: () throws -> Void = {}) throws -> String {
+    static func hash(_ f: FileHandle, reporting bytes: Int64 = 0, progress: (Int) -> Void = { _ in },
+                     check: () throws -> Void = {}) throws -> String {
         var hash = SHA256()
+        var read: Int64 = 0, percent = 0
         // A multi-hour archive can be hundreds of GB. Reuse this allocation
         // even on worker threads with a long-lived autorelease pool.
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount:1<<20,alignment:64)
@@ -95,6 +111,11 @@ enum LocalStore {
             if n < 0 && errno == EINTR { continue }
             guard n > 0 else { throw ArchiveError("Could not read the file for verification.") }
             hash.update(bufferPointer:UnsafeRawBufferPointer(rebasing:buffer[..<n]))
+            if bytes > 0 {
+                read += Int64(n)
+                let value = Int(min(100,read*100/bytes))
+                if value > percent { percent = value; progress(value) }
+            }
         }
         return digest(hash)
     }
@@ -183,7 +204,7 @@ struct CaptureEvidence: Codable, Equatable {
 
 // This identity lives only in the open recorder. It lets a separate reader
 // reopen an already-written prefix without inheriting the writer's file offset.
-struct SpoolIdentity: Sendable {
+struct SpoolIdentity: Sendable, Equatable {
     let device: dev_t
     let inode: ino_t
     var journalBytes: Int
@@ -197,7 +218,32 @@ struct SpoolIdentity: Sendable {
     }
 }
 
-struct SegmentInfo: Codable, Identifiable {
+// Layout 2 has one physical Matroska movie. Part digests and journal
+// clocks still describe the original, independently decodable inputs.
+struct MKVMarker: Codable, Equatable, Sendable {
+    let startMS: Int
+    let title: String
+}
+
+struct RecordingMaster: Codable, Equatable, Sendable {
+    static let filename = "Recording.mkv"
+    let bytes: Int64
+    let sha256: String
+    let chapters: [MKVMarker]
+}
+
+struct MasterSlice: Codable, Equatable, Sendable {
+    // Limit a single seek even when opening an untrusted, moved project.
+    static let maximumBytes: Int64 = 1 << 30
+    let bytes: Int64
+    let mapSHA256: String
+}
+
+func validRecordingDigest(_ text: String) -> Bool {
+    text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+}
+
+struct SegmentInfo: Codable, Identifiable, Equatable {
     // Excluded from CodingKeys, so a saved project can never request access
     // to unfinished media.
     var spool: SpoolIdentity?
@@ -207,10 +253,11 @@ struct SegmentInfo: Codable, Identifiable {
     var stem: String { String(format:"Part-%05d",id) }
     // A verified, renamed file can be used without editing Capture.json.
     var locatedMaster: String?
-    var file: String { locatedMaster ?? stem + ".mkv" }
+    var slice: MasterSlice?
+    var file: String { slice == nil ? (locatedMaster ?? stem + ".mkv") : RecordingMaster.filename }
     private enum CodingKeys: String, CodingKey {
         case id, startMS, endMS, videoFrames, soundFrames, audioPackets, audioLimits, damaged, bytes
-        case pictureSHA256, soundSHA256, indexSHA256, masterSHA256, verified, error, events, negotiated
+        case pictureSHA256, soundSHA256, indexSHA256, masterSHA256, verified, error, events, negotiated, slice
     }
     var negotiated: RecordingFormat?
     var media: RecordingFormat { negotiated ?? .elgatoPAL }
@@ -241,11 +288,12 @@ struct SegmentInfo: Codable, Identifiable {
         if let counts = audioLimits, !counts.left.valid(self) || !counts.right.valid(self) { return false }
         let rawBytes = UInt64(videoFrames * media.videoSize + soundFrames * media.audioStride + media.header.count)
         guard bytes >= rawBytes, bytes <= rawBytes + UInt64(videoFrames + audioPackets)*64 else { return false }
-        func digest(_ text: String) -> Bool {
-            text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        if let slice {
+            guard verified, (1...MasterSlice.maximumBytes).contains(slice.bytes),
+                  validRecordingDigest(slice.mapSHA256) else { return false }
         }
-        return digest(pictureSHA256) && digest(soundSHA256) && digest(indexSHA256) &&
-            (masterSHA256.map(digest) ?? !verified)
+        return validRecordingDigest(pictureSHA256) && validRecordingDigest(soundSHA256) &&
+            validRecordingDigest(indexSHA256) && (masterSHA256.map(validRecordingDigest) ?? !verified)
     }
 }
 
@@ -274,6 +322,8 @@ enum FFV1Coder: String, Codable, Sendable {
 struct ArchiveSession: Codable, Identifiable {
     var format = 1
     var projectLayout: Int?
+    var portable: Bool { projectLayout == 1 || projectLayout == 2 }
+    var master: RecordingMaster?
     var id = UUID()
     var tapeID = UUID()
     var created = Date()
@@ -331,7 +381,7 @@ struct ArchiveSession: Codable, Identifiable {
               session.segments.allSatisfy({ $0.negotiated == session.profile.negotiated }) else {
             throw ArchiveError("This capture uses an unsupported or inconsistent recording format.")
         }
-        guard session.projectLayout == nil || session.projectLayout == 1, times.contains(session.incomingMS),
+        guard session.validLayout, times.contains(session.incomingMS),
               session.evidence.map({ (0...3_000_000).contains($0.windows) }) ?? true,
               session.clockEvidence?.valid ?? true,
               session.activePart == nil || session.activePart == session.segments.count+1,
@@ -345,6 +395,23 @@ struct ArchiveSession: Codable, Identifiable {
         }
         return session
     }
+    private var validLayout: Bool {
+        guard projectLayout == 2 else {
+            return (projectLayout == nil || projectLayout == 1) && master == nil && segments.allSatisfy { $0.slice == nil }
+        }
+        guard let master, finished, let origin = segments.first?.startMS, Self.times.contains(origin),
+              (1...Int64(1<<44)).contains(master.bytes), validRecordingDigest(master.sha256),
+              segments.allSatisfy({ $0.slice != nil && Self.times.contains($0.endMS) }) else { return false }
+        let length = (segments.map(\.endMS).max() ?? 0)-origin
+        var last = -1
+        for marker in master.chapters {
+            guard marker.startMS > last, marker.startMS < length, last >= 0 || marker.startMS == 0,
+                  !marker.title.isEmpty, marker.title.utf8.count <= 4096 else { return false }
+            last = marker.startMS
+        }
+        return length > 0
+    }
+
     static func time(_ ms: Int) -> String {
         let s = max(0,ms)/1000
         return String(format:"%02d:%02d:%02d",s/3600,s/60%60,s%60)

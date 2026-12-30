@@ -66,6 +66,7 @@ struct CaptureProgress: Sendable {
     static let videoLossReason = "Ended after sustained video loss. The timer ignored sound. Check for later scenes and stop the player."
     static let manualReason = "Finished manually."
     static let idleReason = "Ended after sustained idle video and low sound. Check for later scenes and stop the player."
+    static let darkReason = "Idle timer expired after the picture went dark and both channels stayed quiet. Check for later scenes and stop the player."
     var stoppedForTime: Bool { stopReason == Self.timeLimitReason }
     var stoppedForVideoLoss: Bool { stopReason == Self.videoLossReason }
     var checkedBytes: Int64 = 0
@@ -542,16 +543,19 @@ final class CaptureWriter: @unchecked Sendable {
         return .accepted(packet)
     }
 
-    @discardableResult func finish(reason: String? = nil, note: String? = nil, disarmOnly: Bool = false) -> Bool {
+    @discardableResult func finish(reason: String? = nil, note: String? = nil, disarmOnly: Bool = false,
+                                   endWatch: Bool = false) -> Bool {
         lock.withLock {
             // A trigger can run before its UI update reaches the main queue.
             guard began && !closing && (!disarmOnly || waiting) else { return false }
+            guard !endWatch || (accepting && !suspended) else { return false }
             accepting = false
             waiting = false
             closing = true
             io.async { [self] in
                 guard !ending else { return }
                 if progress.phase == .armed { disarmed(); return }
+                if endWatch { log("control") { $0.reason = "endCountdownFinished" } }
                 session.finishReason = note ?? CaptureProgress.manualReason
                 end(reason)
             }

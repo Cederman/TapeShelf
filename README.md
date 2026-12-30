@@ -35,6 +35,8 @@ If the warning is about an unverified developer and you trust the download, try 
 3. Choose **Stop… → Finish Recording**. Stop the player separately. Keep the drive connected through verification.
 4. Choose **Review in Archive** and press **Space**. Check picture and sound. For a full pass, start recording on the Mac before pressing Play on the player.
 
+For an unfamiliar tape, leave **End watch** on **Alert only**. More scenes can follow a long gap. To [finish automatically](docs/RECORDING.md#blank-sections-and-logs), choose an idle limit. The 10- and 20-minute settings also recognize players that switch from playback to a dark, noisy PAL picture with very little sound.
+
 [Storage and recording](docs/RECORDING.md) · [Replay during capture](docs/RECORDING.md#watch-while-recording) · [Watch on TV](docs/ARCHIVE.md#watch-on-an-airplay-tv) · [Back up the whole folder](docs/ARCHIVE.md#move-or-back-up)
 
 ## Organize your tapes
@@ -56,6 +58,8 @@ Open a recording in **Archive**. Drag the playhead, then choose **Add Chapter** 
 After your first cut, choose **Edited** to watch the shorter version on your Mac. Tape Shelf saves the edits in the project and plays the original files directly. Excluding a scene from a 50 GB recording leaves the 50 GB on disk.
 
 To [free up space without exporting](docs/SMART-TRIM.md#free-up-space-without-exporting), look above the timeline. **Delete Excluded Parts…** shows how much space you could free. Click it to review all the striped sections on the open clip. The final confirmation permanently deletes them from the original recording. This works on finished PAL projects on a local APFS drive.
+
+To [keep one editable MKV](docs/SMART-TRIM.md#keep-one-editable-mkv), open the clip and choose **… → Consolidate Recording…**. Tape Shelf checks every part before replacing the numbered movies with one lossless `Capture/Recording.mkv`. Keep the whole recording folder together and open `Recording.tapeshelf` to edit.
 
 Use **Export…** (⌘E) when you want a separate file. **Edited MP4** applies your cuts and moves chapters to match. **Excerpt MP4** takes a range from the original. **Full MKV** includes everything still in the recording, even sections marked **Excluded**, and needs space for another full-size movie.
 

@@ -71,7 +71,7 @@ struct DeskHeader: View {
                 Text("Exclude skips footage in edited playback and the edited MP4. To remove it from this recording, choose Delete Excluded Parts above the timeline.")
                     .font(style.label).fixedSize(horizontal:false,vertical:true)
                 Text(total.bytes == nil ? "Refresh Archive when the recording drive is available." :
-                    total.complete ? "This total covers the recording parts and their logs. Exports are separate. The drive may report different disk usage." :
+                    total.complete ? "This total covers the recording and its logs. Exports are separate. The drive may report different disk usage." :
                     "This total covers the files Archive could read. Refresh after reconnecting a drive or finishing a recording.")
                     .font(style.note).foregroundStyle(Enamel.muted).fixedSize(horizontal:false,vertical:true)
             }
@@ -113,6 +113,14 @@ struct DeskHeader: View {
                     Button("Show Recording Folder") { NSWorkspace.shared.activateFileViewerSelecting([clip.recordingFolder]) }
                         .disabled((model.ready?.state == .missing && model.alternate == nil) || desk.fixture)
                     Button("Locate Recording…") { model.locate(clip) }.disabled(model.fileBusy || desk.fixture || draft.changing)
+                    if let movie = model.recordingMKV {
+                        Button("Show Recording MKV") { NSWorkspace.shared.activateFileViewerSelecting([movie]) }
+                            .disabled(desk.fixture || model.fileBusy)
+                    }
+                    if clip.portable, model.alternate == nil, model.recordingMKV == nil || model.needsChapterUpdate {
+                        Button(model.consolidationAction,action:commands { model.reviewConsolidation() })
+                            .disabled(!model.canConsolidate())
+                    }
                 }
                 if let tape = model.current, model.alternate == nil {
                     Divider()
@@ -121,7 +129,7 @@ struct DeskHeader: View {
                 }
             } label: { Image(systemName:"ellipsis.circle").font(.title3).frame(width:24,height:28) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("More tape actions").help("Edit the tape label, show its folder or locate a recording")
+                .accessibilityLabel("More tape actions").help("Edit the tape label, find its files or consolidate the recording")
                 .background {
                     // Keep the shortcut live before the menu is first opened.
                     Button("",action:commands(label)).keyboardShortcut("i",modifiers:.command)

@@ -24,11 +24,82 @@ enum SignalTests {
         timedCheck()
         recentInput()
         rasterChecks()
+        darkFrameChecks()
         timingAndLevels()
         transitions()
         channels()
         gateChecks()
         blankChecks()
+    }
+
+    static func darkFrameChecks() {
+        let width = 720, height = 576
+        var noise = [UInt8](repeating:128,count:width*height*2)
+        for i in 0..<(width*height) {
+            noise[i*2+1] = UInt8(13 + i%16)
+            noise[i*2] = UInt8(124 + i%9)
+        }
+        func check(_ image: [UInt8], width: Int = 720) -> ImageLevels {
+            var levels = ImageLevels()
+            levels.add(image,width:width,height:height)
+            return levels
+        }
+        var levels = check(noise)
+        precondition(levels.uniformDark && levels.frames == 1 && levels.count > 0)
+        precondition(!check(noise,width:704).uniformDark)
+        for field in 0...1 {
+            // Detail in just one field, outside the sparse histogram grid.
+            let start = (720*(16+field)+24)*2
+            var flash = noise
+            flash[start+1] = 160
+            let bright = check(flash)
+            precondition(!bright.uniformDark && bright.y == levels.y)
+            var detail = noise, coloured = noise
+            for row in 0..<4 {
+                for x in 0..<8 {
+                    let offset = start + (row*2*720+x)*2
+                    detail[offset+1] = 36
+                    if x%2 == field { coloured[offset] = 144 }
+                }
+            }
+            precondition(!check(detail).uniformDark && !check(coloured).uniformDark)
+            // These subjects are too dim for an absolute brightness test.
+            // Move the patch off the tile grid and show it in one field.
+            for (shade,w,h) in [(10,64,24),(30,64,24),(64,1,24),(64,64,1)] {
+                var subject = noise
+                for dy in 0..<h {
+                    for dx in 0..<w {
+                        subject[((180+field+2*dy)*width+283+dx)*2+1] = UInt8(shade)
+                    }
+                }
+                var final = levels
+                final.add(subject,width:width,height:height)
+                precondition(!final.uniformDark)
+            }
+            // Centre each edge inside a block. The adjacent means can
+            // differ by less than five levels even with a visible title.
+            for columns in [82..<146,24..<696] {
+                var band = noise
+                for dy in 0..<24 {
+                    for x in columns { band[((88+field+2*dy)*width+x)*2+1] = 30 }
+                }
+                precondition(!check(band).uniformDark)
+            }
+            var tint = noise
+            for i in stride(from:field*2,to:tint.count,by:4) { tint[i] = 134 }
+            precondition(!check(tint).uniformDark)
+            var patch = noise
+            for row in 0..<8 {
+                for x in 0..<8 { patch[start+row*4*width+4*x] = 138 }
+            }
+            precondition(!check(patch).uniformDark)
+        }
+        var last = noise
+        last[(559*width+695)*2] = 52
+        levels.add(last,width:width,height:height)
+        levels.add(noise,width:width,height:height)
+        precondition(!levels.uniformDark && levels.frames == 3 && levels.count == 3*check(noise).count)
+        print("PASS PAL dark frame checks cover both fields, a single highlight, local detail, tint and a late colour change.")
     }
 
     static func blankChecks() {

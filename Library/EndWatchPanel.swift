@@ -17,6 +17,7 @@ import AppKit
         }
         let gap = ArchiveSession.time(watch.gapMS)
         if choice.endPolicy.videoOnly { return "No video for \(gap). Sound won’t reset the timer." }
+        if watch.darkMS > 0 { return "Dark picture and very low sound for \(gap). More scenes may follow." }
         return "\(gap) of idle video and low sound. More scenes may follow."
     }
     func attention(_ show: Bool) {
@@ -34,15 +35,17 @@ import AppKit
         if endRemaining != nil { activeWriter?.control("endCountdownReset"); endRemaining = nil }
         watch.reset()
     }
-    func updateWatch(_ value: MonitorSnapshot, current: CaptureWriter) -> EndWatch.Decision {
+    func updateWatch(_ value: MonitorSnapshot, current: CaptureWriter, observedAt: UInt64?) -> EndWatch.Decision {
         let was = watch.alert
         let observation = CaptureReading(sample:value,hint:blankReading,at:0)
         let sample = TapeSample(observation,startMS:0,endMS:observation.intervalMS)
         let saving = capture?.phase == .writing
         // Fast test timers also require the original, stricter no-VCR reading.
         let eligible = saving && (!choice.endPolicy.short || PlaybackEvidence(value) == .idle)
+        // Do not credit a reading that straddles the user's setting change.
+        let fresh = observedAt.map { $0 >= endPolicyChangedAt && Double($0-endPolicyChangedAt) >= value.interval*1e9 } ?? true
         let decision = watch.add(sample,second:value.elapsed,receivedMS:capture?.receivedMS ?? 0,
-                                  policy:eligible ? choice.endPolicy : .alertOnly)
+                                  policy:eligible ? choice.endPolicy : .alertOnly,countTime:fresh)
         if saving, was != watch.alert {
             current.control(watch.alert ? (watch.possibleEnd ? "possibleEnd" : "checkPlayback") : "inputCheckCleared")
             attention(watch.alert)
@@ -54,6 +57,7 @@ import AppKit
         let was = watch.alert || endRemaining != nil
         if endRemaining != nil { activeWriter?.control("endCountdownCancelled"); endRemaining = nil }
         watch.select(value)
+        endPolicyChangedAt = DispatchTime.now().uptimeNanoseconds
         if was != watch.alert { attention(watch.alert) }
         choice.endPolicy = value
         activeWriter?.control(value.logReason)
@@ -100,9 +104,13 @@ struct EndPolicyPicker: View {
             }
             if let limit = policy.limit, let grace = policy.countdown {
                 let unit = limit >= 120 ? "\(limit/60) min" : "\(limit) s"
-                let condition = policy.videoOnly
-                    ? "If the adapter shows its blue screen for \(unit) after playback, recording stops even if sound continues. You could miss audio or later scenes."
-                    : "After playback, the timer needs \(unit) of blue video and steady low sound. Changes in sound can restart it."
+                let condition = if policy.videoOnly {
+                    "If the adapter shows its blue screen for \(unit) after playback, recording stops even if sound continues. You could miss audio or later scenes."
+                } else if policy.includesDarkPAL {
+                    "After playback, \(unit) of blue video with low sound can stop recording. A switch to near-black noise with very low sound also counts."
+                } else {
+                    "After playback, the timer needs \(unit) of blue video and steady low sound. Changes in sound can restart it."
+                }
                 let extra = policy.short ? " Requires no VCR flag and very low sound." : ""
                 Text(condition + extra + " Choose Keep Recording in the last \(grace) s to cancel. Stop the player separately.")
                     .foregroundStyle(Enamel.gold)
@@ -148,7 +156,7 @@ struct EndWatchButton: View {
         .accessibilityValue(screen.choice.endPolicy.limit.map {
             "Finish after " + Spoken.time($0*1000) + (screen.choice.endPolicy.videoOnly ? " without video, ignoring sound" : " idle")
         } ?? "Alert only")
-        .help("Check the last scene and choose when to stop after video loss")
+        .help("Check the last scene and choose when to stop after a gap")
         .popover(isPresented:$shown,arrowEdge:.top) { EndPanel(screen:screen) }
     }
 }
@@ -163,7 +171,9 @@ struct EndPanel: View {
             VStack(spacing:9) {
                 line("Last motion with sound",screen.watch.lastSceneMS)
                 line("No video signal",screen.watch.videoLossMS)
-                if !screen.choice.endPolicy.videoOnly {
+                if screen.watch.darkMS > 0 {
+                    line("Dark picture and low sound",screen.watch.darkMS)
+                } else if !screen.choice.endPolicy.videoOnly {
                     line("No video and low sound",screen.watch.idleMS)
                 }
                 if let limit = screen.choice.endPolicy.limit {
@@ -180,7 +190,7 @@ struct EndPanel: View {
             if screen.choice.endPolicy.limit != nil && !screen.watch.dismissed {
                 Text("Changing this setting restarts the timer.").font(style.note)
             }
-            Text("Dark scenes and quiet shots stay in. A long pause, a loose video cable or a blank section can look alike.")
+            Text("More scenes can follow a long gap. Choose Alert only if you’re unsure.")
                 .font(style.note).foregroundStyle(Enamel.muted)
             if screen.endRemaining != nil || screen.watch.alert {
                 Button(screen.canHold ? "Keep Recording" : "Dismiss Gap") { screen.cancelCountdown() }.buttonStyle(DeckButton(finish:screen.canHold ? .warm : .glass))

@@ -5,65 +5,36 @@ import Darwin
 // The sheet holds an immutable snapshot. The playhead, selection and
 // Smart Trim suggestions cannot grant permission to remove anything.
 struct PermanentTrim: Sendable {
-    let clip: TakeLink
-    let original: RecordingProject
-    let session: ArchiveSession
+    let source: RecordingOriginal
+    var clip: TakeLink { source.clip }
+    var original: RecordingProject { source.original }
+    var session: ArchiveSession { source.session }
+    var inventory: TrimInventory { source.inventory }
+    var before: Int64 { source.before }
+    var volume: String { source.volume }
+    var volumeID: String { source.volumeID }
     let timeline: PermanentTimeline
-    let inventory: TrimInventory
-    let before: Int64
     let estimatedSaving: Int64
     let workspace: Int64
     let wholeParts: Int
     let mixedParts: Int
-    let volume: String
-    let volumeID: String
 
-    static let changed = ArchiveError("This recording changed. Reopen it and review the exclusions again.")
+    static let changed = RecordingOriginal.changed
     static let space = ArchiveError("There isn’t enough room to verify the shorter recording. Free some space on this drive first.")
 
     init(clip: TakeLink) throws {
-        guard let doc = clip.document, let project = clip.project, project == clip.originalProject,
-              clip.projectName == RecordingFolder.projectName,
-              clip.folder.lastPathComponent == "Capture", clip.folder.isFileURL,
-              clip.folder.resolvingSymlinksInPath().standardizedFileURL.path == clip.path,
-              RecordingFolder.directory(clip.recordingFolder), RecordingFolder.directory(clip.folder) else {
-            throw ArchiveError("Open the original Recording.tapeshelf project from Archive to free up space.")
-        }
-        let root = clip.recordingFolder
-        let directories = try FileManager.default.contentsOfDirectory(atPath:root.path)
-        guard directories.filter({ $0.lowercased().hasSuffix(".tapeshelf") }) == [RecordingFolder.projectName] else {
-            throw ArchiveError("More than one project may use this Capture folder. Keep the original files together.")
-        }
-        let disk = try root.resourceValues(forKeys:[.volumeNameKey,.volumeSupportsFileCloningKey,.volumeIsLocalKey,.volumeUUIDStringKey])
-        guard disk.volumeIsLocal == true, disk.volumeSupportsFileCloning == true, let diskID = disk.volumeUUIDString else {
-            throw ArchiveError("To delete excluded parts, use a local drive that supports APFS file cloning.")
-        }
-        guard clip.volumeID == nil || clip.volumeID == diskID else { throw Self.changed }
-        volumeID = diskID
-        volume = disk.volumeName ?? "Local disk"
-        let snapshot = try TrimInventory(root:root)
-        let session = try ArchiveSession.read(clip.folder)
-        guard clip.matches(session), clip.duration == project.durationMS,
-              try RecordingProject.load(doc) == project, session.segments.allSatisfy({ $0.verified && $0.locatedMaster == nil }) else {
-            throw Self.changed
-        }
-        try snapshot.checkNames(session)
-        let timeline = try PermanentTimeline(project,session:session)
-        guard let footprint = RecordingFootprint.measure(session,in:clip.folder),
-              let before = footprint.bytes, let estimate = footprint.trimEstimate(for:timeline.map) else {
+        let source = try RecordingOriginal(clip:clip)
+        let timeline = try PermanentTimeline(source.original,session:source.session)
+        guard let estimate = source.footprint.trimEstimate(for:timeline.map) else {
             throw ArchiveError("Check the recording files before removing footage.")
         }
-        self.clip = clip
-        self.original = project
-        self.session = session
-        self.inventory = snapshot
+        self.source = source
         self.timeline = timeline
-        self.before = before
         wholeParts = estimate.whole
         mixedParts = estimate.mixed
         estimatedSaving = estimate.saving
         workspace = estimate.workspace
-        guard try LocalStore.free(root) > workspace else { throw Self.space }
+        guard try LocalStore.free(clip.recordingFolder) > workspace else { throw Self.space }
     }
 
     struct Receipt {
@@ -81,19 +52,7 @@ struct PermanentTrim: Sendable {
     }
 
     func recheck(_ catalog: FamilyCatalog, store: CatalogStore) throws {
-        let current = try store.load(projects:false)
-        let siblings = try FileManager.default.contentsOfDirectory(atPath:clip.recordingFolder.path)
-        guard current.revision == catalog.revision, let (i,j) = current.positions(clip.id),
-              siblings.filter({ $0.lowercased().hasSuffix(".tapeshelf") }) == [RecordingFolder.projectName],
-              try clip.recordingFolder.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString == volumeID,
-              let (a,b) = catalog.positions(clip.id),
-              catalog.tapes[a].takes[b] == clip,
-              current.tapes[i].takes[j].path == clip.path,
-              current.tapes[i].takes[j].projectName == clip.projectName,
-              current.tapes[i].takes[j].matches(session),
-              current.tapes.flatMap(\.takes).allSatisfy({ $0.id == clip.id || $0.path != clip.path }),
-              let file = clip.document, try RecordingProject.load(file) == original,
-              try TrimInventory(root:clip.recordingFolder) == inventory else { throw Self.changed }
+        try source.recheck(catalog,store:store)
     }
 
     // One part of lookahead lets a very short audio or video fragment
@@ -101,6 +60,7 @@ struct PermanentTrim: Sendable {
     func stage(in stage: URL, job: ReviewJob, status: (Progress) -> Void) throws -> TakeLink {
         let output = stage.appendingPathComponent("Capture",isDirectory:true)
         let source = clip.folder
+        try session.master?.verify(in:source,check:job.check)
         var tools = try MediaTools.locate()
         tools.ffv1Coder = session.ffv1Coder ?? .rice
         var clock = TrimPacketClock(timeline)
@@ -117,7 +77,7 @@ struct PermanentTrim: Sendable {
             let part: SegmentInfo
             let copied = pending.count == 1 && pending[0].shift != nil
             if copied, let shift = pending[0].shift {
-                part = try TrimFiles.reuse(pending[0],shift:shift,id:id,from:source,to:output,timeline:timeline)
+                part = try TrimFiles.reuse(pending[0],shift:shift,id:id,from:source,to:output,timeline:timeline,check:job.check)
             } else {
                 status(Progress(message:"Shortening part \(pending[0].part.id) and checking picture and sound…"))
                 let raw = pending.reduce(Int64(0)) { $0 + Int64($1.part.bytes) }

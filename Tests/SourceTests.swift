@@ -298,6 +298,17 @@ private final class SourceProgress: @unchecked Sendable {
             try refused({ _ = try MovieChapter.mapped(saved.edits.chapters,duration:session.lengthMS) },contains:"40 ms")
             try export(session,folder:folder,root:root,chapters:saved.edits.chapters)
             try playback(session,folder:folder)
+            let store = CatalogStore(directory:root.appendingPathComponent("Synthetic Shelf"))
+            let shelf = try store.commit(CatalogStore.refresh(FamilyCatalog(),specific:[folder]).catalog)
+            guard let clip = shelf.tapes.first?.takes.first else { throw ArchiveError("Missing portable test recording.") }
+            let plan = try Consolidation(clip:clip)
+            let result = try plan.apply(to:shelf,store:store,job:ReviewJob())
+            guard let opened = result.session, let master = opened.master else { throw ArchiveError("Missing recording MKV.") }
+            try check(master.chapters == saved.snapshot && opened.media == mode && opened.mediaKey == session.mediaKey,
+                      "Consolidation changed the source timing, chapters or media key.")
+            try check(try RecordingProject.load(file) == saved,"The project changed during consolidation.")
+            try playback(opened,folder:folder)
+            print("PASS consolidated 480i source, native chapter, original clock and playback after reopening.")
         }
     }
 
@@ -626,7 +637,16 @@ private final class SourceProgress: @unchecked Sendable {
                 try shortAudioPackets(root)
                 try recovery(root)
             }
-            try fixture(root,long:long)
+            // Consolidation refuses symlinks in a recording path. On
+            // macOS the default temporary path often goes through /var.
+            if long { try fixture(root,long:true) }
+            else {
+                let direct = URL(fileURLWithPath:".build",isDirectory:true).resolvingSymlinksInPath()
+                    .appendingPathComponent("SourceFixture-"+UUID().uuidString,isDirectory:true)
+                try LocalStore.directory(direct)
+                defer { try? FileManager.default.removeItem(at:direct) }
+                try fixture(direct,long:false)
+            }
         } catch { print("FAIL \(error.localizedDescription)"); exit(1) }
     }
 }

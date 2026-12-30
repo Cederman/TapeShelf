@@ -23,7 +23,7 @@ READING = """endHostNS intervalMS classification blankState idleRunMS playbackSe
 vcr vcrPolls colour colourPolls videoFrames incompleteFrames idleFrames videoUSBErrors audioUSBErrors
 shortFields longFields longestFrameMS meanLumaChange spatialLumaDifference slantedFrames analysedFrames
 chromaRowDifference lumaSamples lumaP01 lumaP99 lowLimitSamples highLimitSamples pcmFrames leftRMSDBFS
-rightRMSDBFS leftPeakDBFS rightPeakDBFS leftFullScale rightFullScale flags tapeFlag quietCamera audioStatus""".split()
+rightRMSDBFS leftPeakDBFS rightPeakDBFS leftFullScale rightFullScale flags tapeFlag quietCamera audioStatus uniformDark""".split()
 TRANSPORT = """videoPackets audioPackets videoPacketErrors audioPacketErrors videoTransferErrors
 audioTransferErrors videoBytes audioBytes videoEmpty audioEmpty audioDiscardedBytes field1Lines field2Lines
 field1Runs field2Runs emptyLines lowTagLines""".split()

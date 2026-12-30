@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
 import CryptoKit
+import Darwin
 
 // Only read the elements the muxer needs to prove. Seek over clusters so
 // the size of the picture and sound never determines memory use.
@@ -9,6 +10,7 @@ enum MatroskaChapters {
 
     private struct Element {
         let id: UInt64
+        let start: UInt64
         let payload: Range<UInt64>
     }
 
@@ -17,8 +19,20 @@ enum MatroskaChapters {
 
         func bytes(_ range: Range<UInt64>, limit: Int) throws -> Data {
             guard range.count <= limit else { throw invalid }
-            try file.seek(toOffset:range.lowerBound)
-            guard let data = try file.read(upToCount:range.count), data.count == range.count else { throw invalid }
+            // Reading a long capture visits millions of small block headers.
+            // Avoid moving a shared file offset or keeping Foundation read
+            // buffers alive for the lifetime of the export worker.
+            var data = Data(count:range.count)
+            try data.withUnsafeMutableBytes { region in
+                var i = 0
+                while i < region.count {
+                    let count = pread(file.fileDescriptor,region.baseAddress!.advanced(by:i),region.count-i,
+                                      off_t(range.lowerBound)+off_t(i))
+                    if count < 0 && errno == EINTR { continue }
+                    guard count > 0 else { throw invalid }
+                    i += count
+                }
+            }
             return data
         }
 
@@ -41,7 +55,7 @@ enum MatroskaChapters {
                 let id = try vint(id:true), length = try vint(id:false)
                 offset += UInt64(cursor)
                 guard length <= region.upperBound-offset else { throw invalid }
-                try visit(Element(id:id,payload:offset..<(offset+length)))
+                try visit(Element(id:id,start:offset-UInt64(cursor),payload:offset..<(offset+length)))
                 offset += length
             }
         }
@@ -77,7 +91,7 @@ enum MatroskaChapters {
             guard index == pictures.count else { throw invalid }
         }
 
-        func checkEdition(_ entry: Element, against markers: [MKVMarker]) throws {
+        func checkEdition(_ entry: Element, against markers: [MKVMarker], duration: Int?) throws {
             var uids = Set<UInt64>()
             var index = 0
             try elements(in:entry.payload) { field in
@@ -87,7 +101,7 @@ enum MatroskaChapters {
                 case 0xb6:
                     guard index < markers.count else { throw invalid }
                     let expected = markers[index]
-                    var uid: UInt64?, start: UInt64?, title: Data?
+                    var uid: UInt64?, start: UInt64?, end: UInt64?, title: Data?
                     try elements(in:field.payload) { atom in
                         switch atom.id {
                         case 0x73c4:
@@ -96,6 +110,9 @@ enum MatroskaChapters {
                         case 0x91:
                             guard start == nil else { throw invalid }
                             start = try uint(atom)
+                        case 0x92:
+                            guard end == nil else { throw invalid }
+                            end = try uint(atom)
                         case 0x80:
                             guard title == nil else { throw invalid }
                             try elements(in:atom.payload) { text in
@@ -108,6 +125,10 @@ enum MatroskaChapters {
                         default: break
                         }
                     }
+                    if let duration {
+                        let until = index+1 == markers.count ? duration : markers[index+1].startMS
+                        guard end == UInt64(until)*1_000_000 else { throw invalid }
+                    }
                     guard let uid, uid > 0, uids.insert(uid).inserted,
                           start == UInt64(expected.startMS)*1_000_000, title == Data(expected.title.utf8) else { throw invalid }
                     index += 1
@@ -119,7 +140,7 @@ enum MatroskaChapters {
     }
 
     static func verify(_ movie: URL, markers: [MKVMarker], pictures: [MKVPicture]? = nil,
-                       check: () throws -> Void = {}) throws {
+                       duration: Int? = nil, check: () throws -> Void = {}) throws {
         let file = try FileHandle(forReadingFrom:movie)
         defer { try? file.close() }
         let reader = Reader(file:file)
@@ -138,12 +159,88 @@ enum MatroskaChapters {
                 try reader.elements(in:element.payload) { child in
                     guard child.id == 0x45b9 else { return }
                     editions += 1
-                    try reader.checkEdition(child,against:markers)
+                    try reader.checkEdition(child,against:markers,duration:duration)
                 }
             }
         }
         if let pictures, attachments != (pictures.isEmpty ? 0 : 1) { throw invalid }
         let expected = markers.isEmpty ? 0 : 1
         guard segments == 1, chapters == expected, editions == expected else { throw invalid }
+    }
+}
+
+// The recorder and the stream-copy muxer use one un-laced SimpleBlock
+// per packet, with a one-byte track number (RFC 9559 §10.2). Never treat
+// a raw spool offset, a timestamp or a guessed byte sequence as a block.
+extension MatroskaChapters {
+    static func packets(_ file: FileHandle, checkSeeks: Bool, check: () throws -> Void,
+                        visit: (Bool,Range<UInt64>) throws -> Void) throws {
+        let reader = Reader(file:file)
+        let unsupported = ArchiveError("The MKV has an unsupported packet layout or seek index. Keep the original recording.")
+        var segments = 0, frames = 0, cues = 0
+        // Compare the entire cue list to the keyframes in order. Streaming
+        // the two lists avoids retaining a seek table for a long tape.
+        var expected = SHA256(), actual = SHA256()
+        func record(_ hash: inout SHA256, _ time: UInt64, _ cluster: UInt64, _ relative: UInt64) {
+            for n in [time,cluster,relative] { withUnsafeBytes(of:n.bigEndian) { hash.update(bufferPointer:$0) } }
+        }
+        try reader.elements(in:0..<(try file.seekToEnd())) { top in
+            guard top.id == 0x18538067 else { return }
+            segments += 1
+            try reader.elements(in:top.payload) { element in
+                try check()
+                if checkSeeks && element.id == 0x1c53bb6b {
+                    try reader.elements(in:element.payload) { point in
+                        guard point.id == 0xbb else { return }
+                        try check()
+                        var time: UInt64?, cluster: UInt64?, relative: UInt64?, track: UInt64?
+                        try reader.elements(in:point.payload) { item in
+                            if item.id == 0xb3 { time = try reader.uint(item) }
+                            if item.id == 0xb7 {
+                                try reader.elements(in:item.payload) { entry in
+                                    switch entry.id {
+                                    case 0xf7: track = try reader.uint(entry)
+                                    case 0xf1: cluster = try reader.uint(entry)
+                                    case 0xf0: relative = try reader.uint(entry)
+                                    default: break
+                                    }
+                                }
+                            }
+                        }
+                        guard track == 1, let time, let cluster, let relative else { throw unsupported }
+                        record(&actual,time,cluster,relative)
+                        cues += 1
+                    }
+                }
+                guard element.id == 0x1f43b675 else { return }
+                var timestamp: UInt64?
+                try reader.elements(in:element.payload) { block in
+                    switch block.id {
+                    case 0xe7: timestamp = try reader.uint(block)
+                    case 0xbf,0xec: break
+                    case 0xa3:
+                        try check()
+                        let base = block.payload.lowerBound
+                        guard block.payload.count > 4, let timestamp, timestamp <= ArchiveSession.times.upperBound else {
+                            throw unsupported
+                        }
+                        let head = try reader.bytes(base..<(base+4),limit:4)
+                        guard head[0] == 0x81 || head[0] == 0x82, head[3] & 0x06 == 0 else { throw unsupported }
+                        let video = head[0] == 0x81
+                        if checkSeeks, video, head[3] & 0x80 != 0 {
+                            let relative = Int16(bitPattern:UInt16(head[1]) << 8 | UInt16(head[2]))
+                            guard let ms = UInt64(exactly:Int64(timestamp)+Int64(relative)) else { throw unsupported }
+                            record(&expected,ms,element.start-top.payload.lowerBound,block.start-element.payload.lowerBound)
+                            frames += 1
+                        }
+                        try visit(video,(base+4)..<block.payload.upperBound)
+                    default: throw unsupported
+                    }
+                }
+            }
+        }
+        guard segments == 1, !checkSeeks || (frames > 0 && cues == frames && expected.finalize() == actual.finalize()) else {
+            throw unsupported
+        }
     }
 }

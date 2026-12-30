@@ -158,6 +158,7 @@ final class MasterReader {
     private let tools: MediaTools
     var media: RecordingFormat { replay?.snapshot.media ?? segments.first?.media ?? .elgatoPAL }
     private var verified = [Int:MediaStamp]()
+    private var lastSlice: (part:SegmentInfo,input:MasterInput)?
     private var indexes = [(id:Int, stamp:MediaStamp, rows:[PacketInfo])]()
 
     init(folder: URL, session: ArchiveSession, check: () throws -> Void) throws {
@@ -340,7 +341,17 @@ final class MasterReader {
             input = nil
             video = first < end ? try raw.video(tools,pictures:pictures,frames:first..<end) : nil
         } else {
-            let file = try MasterInput(files.master,part:part,verified:verified[part.id],check:check)
+            let file: MasterInput
+            if let prior = lastSlice, prior.part == part {
+                lastSlice = nil
+                try check()
+                try prior.input.rewindSlice()
+                file = prior.input
+            } else {
+                lastSlice = nil
+                file = try MasterInput(files.master,part:part,verified:verified[part.id],check:check)
+            }
+            if part.slice != nil { lastSlice = (part,file) }
             input = file
             verified[part.id] = file.stamp
             video = first < end ? try videoDecoder(file,part:part,pictures:pictures,frames:first..<end) : nil

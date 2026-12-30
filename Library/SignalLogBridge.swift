@@ -41,6 +41,7 @@ extension CaptureReading {
                   leftPeakDBFS:number(c.peakDB),rightPeakDBFS:number(c.rightPeakDB),
                   leftFullScale:c.whiteFullScale,rightFullScale:max(0,s.rails-c.whiteFullScale),
                   flags:flags,tapeFlag:s.tapeFlag,quietCamera:s.quietCameraPossible,
-                  audioStatus:s.audio.rawValue,transport:c.transport)
+                  audioStatus:s.audio.rawValue,transport:c.transport,
+                  uniformDark:levels.frames > 0 && levels.frames == s.picture.flat+s.picture.other ? levels.uniformDark : nil)
     }
 }

@@ -7,8 +7,9 @@
 | Command | Result |
 | --- | --- |
 | `make personal-app` | A local build for development. Read `.build/prepared-path` for its location. No publisher key or GitHub account is needed. |
+| `make release-pr` | Commits the staged changes, pushes the release branch and opens or updates the pull request on GitHub. |
 | `make prepare-release` | A signed candidate in `.build/candidates/v<version>-<commit>/`. It stays on this Mac. The command creates no tag, draft or push. |
-| `make release` | A fresh build, a push of the reviewed commit to `main`, then a GitHub draft, upload checks and publication. Requires the public repository and its owner. |
+| `make release` | Checks the merged pull request and rebuilds from that commit. Creates a GitHub draft, checks the uploads and publishes. Requires the public repository and its owner. |
 
 None of these commands installs an app, changes repository visibility or opens a capture device. Never replace a running installation. Wait until recording, verification, recovery and exports have finished before quitting or installing.
 
@@ -26,12 +27,23 @@ Only do this when a personal installation is requested. For the public disk imag
 
 Use an Apple silicon Mac running macOS 26 or later with the Xcode command line tools, Python 3.11 or later and libusb for the [test suite](../CONTRIBUTING.md#build-on-a-mac). Release builds also need the existing Ed25519 publisher key. Only the publisher needs GitHub CLI to publish. Keep the private key and its encrypted backup outside the checkout. The app carries the [public verification key](../Diagnostics/Info.plist). Losing the private key without a backup would require a separately trusted reinstall.
 
-1. For a new version, run `make version VERSION=1.1`, substituting the next version. The build number must always increase, including a release that reverts a change. The first public release was 1.0, build 35.
+1. Start a release branch from the latest public `main`. For example, use `git switch -c release/v1.4` and `make version VERSION=1.4`, substituting the next version in both commands. The build number must always increase, including a release that reverts a change. The first public release was 1.0, build 35.
 2. Update [the release notes](RELEASE-NOTES.md) and their tagged installer, installation and source links. Keep the README download on `releases/latest/download/TapeShelf.dmg`.
 3. Review the code, build scripts and dependency changes. Check the [license](../LICENSE), [name and logo policy](BRANDING.md), [artwork](../Artwork/README.md) and [notices](../Packaging/Notices.md). Preserve upstream notices and the matching sources for every shipped binary.
 4. Run `make test test-docs test-publisher test-updates test-install test-quit` and the [checks for the changed areas](../CONTRIBUTING.md#choose-a-check-that-can-fail). Use `make test-release-media` to test the packaged encoders with generated video. Use a disposable catalog for any restart or recovery test.
-5. Review the full staged diff, run `git diff --cached --check` and commit on `main`. Confirm `git status --short` is empty. Check both origin URLs against `https://github.com/Cederman/TapeShelf.git`.
-6. Run `make prepare-release`. Keep the candidate private until release approval. A second preparation of the same commit refuses to overwrite the previous candidate.
+5. Stage the reviewed files by name, including new sources and tests. Check `git status --short`, `git log origin/main..HEAD` and `git diff --cached origin/main`. Run `git diff --cached --check origin/main`. Check both origin URLs against `https://github.com/Cederman/TapeShelf.git`.
+
+## Open and merge the release pull request
+
+After approval to push and open a pull request, sign in to GitHub CLI as the owner. Fill in the [PR template](../.github/pull_request_template.md) in `.build/pr-v1.4.md`, using the actual version. Remove the template comments and check the description for private details.
+
+Run `make release-pr` on the release branch. It stops if you have unstaged changes or untracked files, or if you staged an ignored file. It commits the staged changes and pushes only the versioned branch. A retry reuses the open pull request. Stage any follow-up edits and run it again. Update the description on GitHub if the scope changes.
+
+Review the PR files and checks. Merge the exact head you checked. Switch to `main` and run `git pull --ff-only --no-tags origin main`. Confirm that `git status --short` is empty.
+
+## Build from the merged commit
+
+Run `make prepare-release` on clean `main` to rehearse the release locally. Keep the candidate private until release approval. A second preparation of the same commit refuses to overwrite the previous candidate.
 
 The publisher rebuilds the helpers from verified sources and checks the app signature, embedded tools and minimum macOS. It extracts the ZIP and compares the files with the staged bundle. It mounts the disk image without opening Finder and checks the app, Applications link, artwork and layout. The update rehearsal verifies the signed candidate and tests a corrupt download, replacement and rollback on a temporary app.
 
@@ -55,7 +67,7 @@ Before any visibility change, obtain separate approval and check history, author
 
 ## Publish and verify
 
-After publication is approved, sign in to GitHub CLI as the owner of `Cederman/TapeShelf`. Verify the repository is public, the checkout is clean and the reviewed commit is still current. Run `make release` once. It rebuilds and tests, then checks the remote commit, draft and five asset digests before promoting the draft. The publication build can have different hashes from a rehearsal. Use the hashes from the published build.
+After publication is approved, sign in to GitHub CLI as the owner of `Cederman/TapeShelf`. Verify the repository is public, the checkout is clean and the reviewed commit is still current. Run `make release` once. Before and after the build, it checks that local and remote `main` match the merge commit and that the files match the release pull request. It checks the draft and all five asset digests before publishing. The publication build can have different hashes from a rehearsal. Use the hashes from the published build.
 
 | File | Purpose |
 | --- | --- |

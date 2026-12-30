@@ -66,6 +66,7 @@ struct CaptureSpeech: Equatable {
     var stoppedForSpace = false
     var stoppedForTime = false
     var stoppedForVideoLoss = false
+    var stoppedForDarkPicture = false
     var finishedRecording = false
     var reviewInput = false
 
@@ -84,6 +85,7 @@ struct CaptureSpeech: Equatable {
                     connectedModel:screen.hardware?.name,
                     stoppedForSpace:p?.stoppedForSpace == true,stoppedForTime:p?.stoppedForTime == true,
                     stoppedForVideoLoss:p?.stoppedForVideoLoss == true,
+                    stoppedForDarkPicture:p?.stopReason == CaptureProgress.darkReason,
                     finishedRecording:screen.visibleSummary != nil,reviewInput:screen.visibleSummary?.warning != nil)
     }
 
@@ -91,6 +93,7 @@ struct CaptureSpeech: Equatable {
         if stoppedForSpace && !prior.stoppedForSpace { return "Recording stopped to save disk space. Stop the player while the Mac checks the files." }
         if stoppedForTime && !prior.stoppedForTime { return "Time limit reached. Stop the player while the Mac checks the files." }
         if stoppedForVideoLoss && !prior.stoppedForVideoLoss { return "Recording stopped after video loss. Stop the player separately." }
+        if stoppedForDarkPicture && !prior.stoppedForDarkPicture { return "Recording stopped after a dark picture and low sound. Stop the player separately." }
         if finishedRecording && !prior.finishedRecording {
             return reviewInput ? "Recording finished with a warning. Stop the player separately and review the recording in Archive." :
                 "Recording finished. Stop the player separately. Choose Review in Archive to watch."

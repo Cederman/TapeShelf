@@ -86,6 +86,9 @@ with tempfile.TemporaryDirectory(dir=".build") as root:
     records = [json.loads(line) for line in (fixture / log.name).read_bytes().splitlines()]
     readings = [r for r in records if r["kind"] == "sample"]
     first, latest = readings[0], readings[15]
+    first["reading"].pop("uniformDark", None)
+    readings[1]["reading"]["uniformDark"] = False
+    latest["reading"]["uniformDark"] = True
     fields = ["workingSpaceBytes", "verifiedBytes", "measuredBytesPerMinute"]
     for key in fields:
         first.pop(key, None)
@@ -103,6 +106,7 @@ with tempfile.TemporaryDirectory(dir=".build") as root:
     live = snapshot()
     assert live["latestStorage"]["seq"] == latest["seq"] and live["latestStorage"]["kind"] == "sample"
     csv_rows = list(csv.DictReader(io.StringIO(read(log, "--csv"))))
+    assert [csv_rows[i]["reading.uniformDark"] for i in [0, 1, -1]] == ["", "False", "True"]
     assert list(csv_rows[0])[-3:] == fields
     for key in fields:
         assert csv_rows[0][key] == "" and csv_rows[-1][key] == str(live["latestStorage"][key]) == str(latest[key])

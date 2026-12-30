@@ -80,24 +80,30 @@ def public_repo():
             repo.get('owner', {}).get('login') == 'Cederman', 'Publication requires the public Tape Shelf repository and owner access. Use make prepare-release for a local candidate.')
 
 
-def reviewed():
-    require(run('git', 'branch', '--show-current') == 'main', 'Release requires main.')
-    require(not run('git', 'status', '--porcelain=v1', '--untracked-files=all'), 'Commit or remove all changes before releasing.')
+def check_origin():
     require(run('git', 'remote', 'get-url', '--all', 'origin') == REMOTE, 'Origin must be ' + REMOTE)
     require(run('git', 'remote', 'get-url', '--push', '--all', 'origin') == REMOTE, 'Push URL must match origin.')
-    commit = run('git', 'rev-parse', 'HEAD')
-    require(bool(re.fullmatch('[0-9a-f]{40}', commit)), 'Invalid commit.')
+
+
+def app_version():
     app = info()
     v = app.get('CFBundleShortVersionString', '')
     require(bool(VERSION.fullmatch(v)) and str(app.get('CFBundleVersion', '')).isdigit(), 'Invalid app version.')
     require(app.get('CFBundleIdentifier') == 'local.vhscapture.signalmonitor', 'Unexpected app identity.')
     require(int(v.split('.')[0]) >= 1 and int(app['CFBundleVersion']) >= 35, 'The public series starts at 1.0, build 35.')
-    return commit, 'v' + v, app
+    return 'v' + v, app
 
 
-def preflight():
-    commit, tag, app = reviewed()
-    public_repo()
+def reviewed(branch='main'):
+    require(run('git', 'branch', '--show-current') == branch, 'Release requires ' + branch + '.')
+    require(not run('git', 'status', '--porcelain=v1', '--untracked-files=all'), 'Review all changes before releasing.')
+    check_origin()
+    commit = run('git', 'rev-parse', 'HEAD')
+    require(bool(re.fullmatch('[0-9a-f]{40}', commit)), 'Invalid commit.')
+    return commit, *app_version()
+
+
+def available_tag(tag):
     # Slurp makes all paginated responses one JSON array. Errors never mean absent.
     tags = json.loads(run('gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp', 'repos/' + REPO + '/tags?per_page=100'))
     releases = json.loads(run('gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp', 'repos/' + REPO + '/releases?per_page=100'))
@@ -105,6 +111,79 @@ def preflight():
         require(not any(tags) and not any(releases), 'Check the release and tag history before the first public release.')
     require(not any(row.get('name') == tag for page in tags for row in page), 'Tag already exists.')
     require(not any(row.get('tag_name') == tag for page in releases for row in page), 'Release already exists.')
+
+
+def remote_main():
+    sha = gh_api('repos/' + REPO + '/git/ref/heads/main')['object']['sha']
+    require(bool(re.fullmatch('[0-9a-f]{40}', sha)), 'Check the main branch on GitHub.')
+    return sha
+
+
+def from_release_branch(pull, branch):
+    head = pull.get('head') or {}
+    return (head.get('ref') == branch and (head.get('repo') or {}).get('full_name') == REPO
+            and pull.get('base', {}).get('ref') == 'main')
+
+
+def release_pr():
+    tag, app = app_version()
+    branch = 'release/' + tag
+    require(run('git', 'branch', '--show-current') == branch, 'Use the release branch ' + branch + '.')
+    check_origin()
+    require(not run('git', 'diff', '--name-only', '--'), 'Review the unstaged changes before opening the pull request.')
+    require(not run('git', 'ls-files', '--others', '--exclude-standard'), 'Review the untracked files before opening the pull request.')
+    require(not run('git', 'ls-files', '--cached', '--ignored', '--exclude-standard'), 'Check the ignored files in the index.')
+    description = BUILD / ('pr-' + tag + '.md')
+    require(description.is_file() and not description.is_symlink(), 'Fill in the pull request template at ' + str(description))
+    body = description.read_bytes()
+    require(body.strip() and b'<!--' not in body, 'Complete the pull request description and remove the prompts.')
+    public_repo()
+    available_tag(tag)
+    base = remote_main()
+    run('git', 'merge-base', '--is-ancestor', base, 'HEAD')
+    run('git', 'diff', '--cached', '--check', base)
+    tree = run('git', 'write-tree')
+    require(tree != run('git', 'rev-parse', base + '^{tree}'), 'There are no release changes compared with main.')
+    title = 'Release Tape Shelf ' + tag[1:] + ' (build ' + app['CFBundleVersion'] + ')'
+    if tree != run('git', 'rev-parse', 'HEAD^{tree}'):
+        run('git', 'commit', '-m', title, capture=False)
+    commit, current, _ = reviewed(branch)
+    require(current == tag and run('git', 'rev-parse', commit + '^{tree}') == tree,
+            'The commit differs from the staged files. Review it before pushing.')
+
+    # A retry can follow a successful push or an interrupted PR creation.
+    endpoint = 'repos/' + REPO + '/pulls?state=open&base=main&head=Cederman:' + branch
+    pulls = gh_api(endpoint)
+    require(len(pulls) <= 1 and all(from_release_branch(pr, branch) for pr in pulls), 'Check the existing pull requests.')
+    require(remote_main() == base, 'GitHub main changed. Update the release branch and repeat the checks.')
+    run('git', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+        'push', '--no-follow-tags', 'origin', commit + ':refs/heads/' + branch, capture=False)
+    if not pulls:
+        run('gh', 'pr', 'create', '--repo', 'github.com/' + REPO, '--base', 'main', '--head', branch,
+            '--title', title, '--body-file', '-', input=body, capture=False)
+    pulls = gh_api(endpoint)
+    require(len(pulls) == 1 and from_release_branch(pulls[0], branch) and pulls[0]['head']['sha'] == commit,
+            'Check that the pull request shows the latest commit before merging.')
+    print('Review https://github.com/' + REPO + '/pull/' + str(pulls[0]['number']), 'at', commit)
+
+
+def merged_release(commit, tag):
+    require(remote_main() == commit, 'Update local main to the merged commit on GitHub before publishing.')
+    pulls = gh_api('repos/' + REPO + '/commits/' + commit + '/pulls')
+    merged = [pr for pr in pulls if pr.get('merged_at') and pr.get('merge_commit_sha') == commit
+              and from_release_branch(pr, 'release/' + tag)]
+    require(len(merged) == 1, 'Merge the release/' + tag + ' pull request into main before publishing.')
+    head = merged[0]['head']['sha']
+    source = gh_api('repos/' + REPO + '/git/commits/' + head)
+    require(source['tree']['sha'] == run('git', 'rev-parse', commit + '^{tree}'),
+            'The merged tree differs from the release pull request. Review the changes before publishing.')
+
+
+def preflight():
+    commit, tag, app = reviewed()
+    public_repo()
+    available_tag(tag)
+    merged_release(commit, tag)
     return commit, tag, app
 
 
@@ -237,11 +316,7 @@ def release(*, prepare=False):
             ready.rename(candidate)
             print('Prepared locally at', candidate)
             return
-        # The public command checks GitHub again after building, before any push.
-        run('git', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
-            'push', '--no-follow-tags', 'origin', commit + ':refs/heads/main', capture=False)
-        require(gh_api('repos/' + REPO + '/git/ref/heads/main').get('object', {}).get('sha') == commit,
-                'Remote main differs from reviewed commit.')
+        # The second preflight checked the merged commit after building.
         run('gh', 'release', 'create', tag, '--repo', 'github.com/' + REPO, '--target', commit,
             '--draft', '--title', 'Tape Shelf ' + tag[1:], '--notes-file', notes, *files, capture=False)
         release_info = draft(tag, commit)
@@ -263,13 +338,14 @@ def release(*, prepare=False):
                 'Check the published release and tag on GitHub.')
         check_assets(live, files)
         print('Published', tag, 'to', REPO)
-        for file in (installer, archive):
+        for file in files:
             print(backup.digest(file), ' ', file.name)
 
 
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('pr')
     commands.add_parser('prepare')
     commands.add_parser('release')
     v = commands.add_parser('version')
@@ -277,6 +353,8 @@ def main():
     args = parser.parse_args()
     if args.command == 'version':
         version(args.value)
+    elif args.command == 'pr':
+        release_pr()
     else:
         release(prepare=args.command == 'prepare')
 
