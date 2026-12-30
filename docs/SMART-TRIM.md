@@ -6,7 +6,7 @@ Press **⌘2**, open a tape and select a recording. The timeline shows the recor
 
 ## Decide when to stop
 
-During capture, leave **Alert only** selected for an unfamiliar tape. More scenes can follow a long blue screen. [End watch](RECORDING.md#blank-sections-and-logs) controls when the Mac stops recording. It leaves the player, chapter markers and Smart Trim decisions alone.
+During capture, leave **Alert only** selected for an unfamiliar tape. More scenes can follow a long blue or dark screen. [End watch](RECORDING.md#blank-sections-and-logs) controls when the Mac stops recording. It leaves the player, chapter markers and Smart Trim decisions alone.
 
 ## Read the recording
 

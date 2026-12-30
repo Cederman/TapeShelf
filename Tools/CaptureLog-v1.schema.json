@@ -50,6 +50,7 @@
         "playbackSeen": {"$ref":"#/definitions/bool"},
         "tapeFlag": {"$ref":"#/definitions/bool"},
         "quietCamera": {"$ref":"#/definitions/bool"},
+        "uniformDark": {"$ref":"#/definitions/bool"},
         "leftRMSDBFS": {"$ref":"#/definitions/level"},
         "rightRMSDBFS": {"$ref":"#/definitions/level"},
         "leftPeakDBFS": {"$ref":"#/definitions/level"},

@@ -31,6 +31,7 @@ struct RecordingSummary {
         case StorageBudget.stopNote: reason = "Stopped to keep disk space free."
         case CaptureProgress.videoLossReason: reason = "Video loss timer expired. Check the tape for later scenes."
         case CaptureProgress.idleReason: reason = "Idle timer expired. Check the tape for later scenes."
+        case CaptureProgress.darkReason: reason = "Idle timer expired after a dark picture and low sound. Check for later scenes."
         default: reason = ""
         }
         if let cue = ReviewCue(item) {

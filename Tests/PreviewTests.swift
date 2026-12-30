@@ -24,6 +24,68 @@ enum PreviewTests {
         precondition(condition(),"Timed out after 30 seconds waiting for the test condition.",file:file,line:line)
     }
 
+    // Drive the real signal bridge, main queue and writer with generated
+    // PAL observations. Reuse the two measured rasters to accelerate time.
+    static func darkCountdown(_ screen: Screen) throws {
+        func check(playing: Bool) -> IntervalCheck {
+            var input = IntervalCheck()
+            for _ in 1...4 { input.add(.stable(.pal),vertical:true,vcr:playing,color:true) }
+            input.meanChange = playing ? 8 : 3
+            input.across = playing ? 7 : 4
+            input.peakDB = playing ? -14 : -60
+            input.rightPeakDB = -67
+            var frame = [UInt8](repeating:128,count:720*576*2)
+            for i in 0..<(720*576) {
+                frame[i*2+1] = UInt8(playing ? 48 + i%144 : 13 + i%16)
+            }
+            for _ in 1...25 {
+                input.levels.add(frame,width:720,height:576)
+                input.raster.add(frame,width:720,height:576)
+            }
+            return input
+        }
+        let playback = check(playing:true), dark = check(playing:false)
+        var index = 0
+        func row(playing: Bool = false) -> MonitorSnapshot {
+            index += 1
+            var picture = PictureEvidence()
+            for _ in 1...25 { picture.add(minY:playing ? 48 : 13,maxY:playing ? 191 : 28,chroma:0) }
+            return MonitorSnapshot(elapsed:index,interval:1,picture:picture,incomplete:0,longestGapMS:41,
+                samples:48_000,audio:playing ? .left : .quiet,leftRMS:playing ? -25 : -74,rightRMS:-76,
+                rails:0,videoErrors:0,audioErrors:0,shortRuns:0,longRuns:0,check:playing ? playback : dark)
+        }
+        screen.accept(row(playing:true)); screen.accept(row(playing:true))
+        screen.selectEndPolicy(.idle(600))
+        screen.accept(row(),observedAt:screen.endPolicyChangedAt+999_000_000)
+        precondition(screen.watch.timerMS == 0 && screen.watch.darkMS == 1_000)
+        screen.endPolicyChangedAt = 0 // Simulate the elapsed time for the queued readings below.
+        for _ in 1...570 { screen.accept(row()) }
+        precondition(screen.endRemaining == 30 && screen.watch.videoLossMS == 0)
+        precondition(screen.watchSummary.contains("Dark picture") && screen.canHold)
+        try render(EndPanel(screen:screen),as:"watch-dark")
+        try render(EndPanel(screen:screen).environment(\.readingStyle,ReadingStyle(large:true,strong:true)),as:"watch-dark-large")
+        screen.cancelCountdown()
+        for _ in 1...40 { screen.accept(row()) }
+        precondition(screen.watch.dismissed && screen.endRemaining == nil && screen.activeWriter?.recording == true)
+        screen.accept(row(playing:true)); screen.accept(row(playing:true))
+        for _ in 1...599 { screen.accept(row()) }
+        precondition(screen.endRemaining == 1)
+        // The last quiet reading and a returning scene arrive before the UI
+        // gets a turn. Closing on the older reading would lose that scene.
+        screen.summary(row())
+        screen.summary(row(playing:true))
+        wait { screen.snapshot?.elapsed == index }
+        precondition(screen.activeWriter?.recording == true && screen.endRemaining == nil && screen.watch.timerMS == 0)
+        screen.accept(row(playing:true))
+        for _ in 1...599 { screen.accept(row()) }
+        precondition(screen.endRemaining == 1)
+        screen.summary(row())
+        wait { screen.capture?.done == true }
+        precondition(screen.automaticFinish && screen.archive?.finishReason == CaptureProgress.darkReason)
+        precondition(screen.finishReminder.contains("Dark picture") && screen.visibleSummary?.reason.contains("dark picture") == true)
+        precondition(CaptureSpeech.current(screen).change(from:CaptureSpeech(phase:.writing))?.contains("dark picture") == true)
+    }
+
     static func recordingChecks(_ screen: Screen, preferences: UserDefaults) throws {
         var retry = ReconnectPolicy()
         let first = retry.start()
@@ -121,6 +183,7 @@ enum PreviewTests {
         screen.handleDisconnect(2)
         wait { screen.capture?.phase == .interrupted }
         precondition(screen.hasCapture && !screen.settingsLocked && !screen.readyForInput)
+        precondition(screen.activeWriter?.finish(note:CaptureProgress.darkReason,endWatch:true) == false)
         try render(MonitorView(screen:screen).frame(width:540,height:460),as:"interrupted")
         screen.beginSession()
         screen.decoder = adjusted
@@ -344,6 +407,20 @@ enum PreviewTests {
         wait { !screen.capacityPending }
         precondition(screen.choice.endPolicy == .alertOnly && !screen.extraCompression)
         print("PASS accelerated video loss with continuing sound, quiet picture return, policy change, verified finish and next-take reset.")
+        screen.startCapture(options:screen.choice.options)
+        wait { screen.capture?.phase == .writing }
+        send(0..<10)
+        try darkCountdown(screen)
+        let darkRows = try logRows(screen.capture!.folder!)
+        precondition(darkRows.filter { $0.reason == "endCountdownFinished" }.count == 1)
+        precondition(darkRows.contains { $0.reason == "endCountdownReset" })
+        precondition(darkRows.contains { $0.kind == "finishing" && $0.reason == CaptureProgress.darkReason })
+        precondition(darkRows.compactMap { $0.reading?.uniformDark } == [true,false,true])
+        screen.returnToPreview()
+        screen.recordingSetup()
+        wait { !screen.capacityPending }
+        precondition(screen.choice.endPolicy == .alertOnly && !screen.watch.witnessed && screen.watch.darkMS == 0)
+        print("PASS dark PAL countdown, Keep Recording, queued scene return, single verified finish, log, summary and next take.")
         screen.choice.wait = true
         screen.startCapture(options:screen.choice.options)
         wait { screen.capture?.phase == .armed }

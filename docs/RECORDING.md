@@ -109,14 +109,15 @@ Before a long transfer, plug the Mac into power and check that the battery perce
 
 ## Blank sections and logs
 
-**End watch** appears alongside Mark Moment while recording. A likely blank can appear after 15 seconds of steady idle blue following playback. After 45 seconds the Dock can ask for attention. Check the screen for the elapsed gap and when moving picture and sound were last measured. If playback has never been observed, check the player, input and cable. A long quiet still, dark picture or stopped lens view can prompt a check after two minutes. These remain in the recording.
+**End watch** appears alongside Mark Moment while recording. A likely blank can appear after 15 seconds of steady idle blue following playback. After 45 seconds the Dock can ask for attention. Check the screen for the elapsed gap and when moving picture and sound were last measured. If playback has never been observed, check the player, input and cable. A long quiet still, dark picture or stopped lens view can prompt a check after two minutes.
 
 **Alert only** is the default. Dismiss Gap silences that check until moving picture and sound resume. Ejection, a pause and a disconnected cable can look like blank tape. Later recordings can follow a long gap.
 
-**Automatic finish** waits for moving video with sound first. Both timers then require the adapter’s continuous blue pattern without PAL lock. A new picture, an unreliable reading or a break in delivery resets the timer. A black scene, a still shot or a blue picture with PAL lock won’t trigger a stop.
+**Automatic finish** waits for moving video with sound first. A new picture, an unreliable reading or a break in delivery interrupts the timer. Tape Shelf keeps the whole gap up to the stop. Stop the player separately.
 
-- **Finish after … idle** also requires steady low sound on both channels. A brief audio peak can restart this timer even if video never returns. Compare **No video signal** with **No video and low sound** in End watch.
-- **No video for … · ignore sound** counts the gap even if sound continues. For example, choose **No video for 10 min · ignore sound** to finish after ten continuous minutes without video. You could lose audio or later scenes. This choice leaves both audio channels in the recording and doesn’t change Smart Trim.
+- **Finish after … idle** looks for the adapter’s blue screen without PAL sync and steady low sound on both channels. A brief audio peak can restart this timer even if video never returns.
+- **10 or 20 min idle** also works with players that keep sending PAL after playback. If the tape signal switches to near-black noise and both channels stay very quiet, End watch shows **Dark picture and low sound**. The full time must pass in that state. Time on blue and time on a dark picture never add together. A dark scene alone won’t start the timer. If the check fails, this rule waits for fresh playback before trying again.
+- **No video for … · ignore sound** requires the adapter’s blue screen without PAL sync. It counts the gap even if sound continues. You could lose audio or later scenes. This choice leaves both audio channels in the recording and doesn’t change Smart Trim.
 
 Changing the setting starts a fresh timer. **Timer remaining** shows how long until the Mac finishes. The final 30 seconds are included in the limit. **Keep Recording** (⇧⌘K) cancels the timer for this gap. It can start again after moving video with sound returns. A separate time limit or low disk space can still end the recording.
 

@@ -463,8 +463,147 @@ enum TapeActivityTests {
         print("PASS video loss ignores sound only by request. Four limits, playback gate, new picture, signal faults, Keep Recording and timer changes checked.")
     }
 
+    private static func darkWatchChecks() {
+        var watch = EndWatch(), policy = EndWatch.Policy.idle(600), clock = 0
+        @discardableResult func read(_ m: CaptureReading, skip: Int = 0, countTime: Bool = true) -> EndWatch.Decision {
+            clock += 1+skip
+            return watch.add(TapeSample(m,startMS:0,endMS:m.intervalMS),second:clock,
+                             receivedMS:clock*1_000,policy:policy,countTime:countTime)
+        }
+        var play = reading(idle:false)
+        play.rightRMSDBFS = -75; play.rightPeakDBFS = -63
+        var still = play
+        still.meanLumaChange = 3; still.classification = "tapeSignal"
+        var change = still
+        change.vcr = 2; change.tapeFlag = false
+        change.videoFrames = 23; change.analysedFrames = 23
+        change.longFields = 2; change.longestFrameMS = 80
+        change.flags = ["fieldLength","lowDelivery"]
+        var dark = still
+        dark.classification = "uncertain"; dark.quietCamera = true
+        dark.vcr = 0; dark.tapeFlag = false; dark.uniformDark = true
+        dark.lumaP01 = 12; dark.lumaP99 = 30
+        dark.spatialLumaDifference = 4; dark.chromaRowDifference = 0.25
+        dark.leftRMSDBFS = -74; dark.leftPeakDBFS = -60; dark.audioStatus = "both channels quiet"
+        // Analogue noise can look like motion. Keep the existing editing
+        // classification and don't rely on the blank detector's playbackSeen.
+        let sample = TapeSample(dark,startMS:0,endMS:1_000)
+        precondition(sample.kind == .motion && sample.material && !sample.videoLost)
+        func scene() {
+            read(play); read(play)
+            precondition(watch.witnessed && !watch.dismissed)
+        }
+        func staysOpen(_ seconds: Int) {
+            for _ in 1...seconds { precondition(read(dark) == .watch && watch.timerMS == 0) }
+        }
+        staysOpen(650)
+        for rule in [EndWatch.Policy.alertOnly,.videoLoss(600),.idle(120),.idle(300),.shortTest(35)] {
+            policy = rule
+            scene()
+            staysOpen(1_210)
+        }
+        for limit in [600,1_200] {
+            policy = .idle(limit)
+            scene()
+            for _ in 1...20 { read(still) }
+            if limit == 600 { precondition(read(change) == .watch) }
+            for second in 1..<limit {
+                let expected: EndWatch.Decision = second < limit-30 ? .watch : .countdown(limit-second)
+                precondition(read(dark) == expected)
+                precondition(watch.darkMS == second*1_000 && watch.timerMS == watch.darkMS)
+                precondition(watch.possibleEnd == (second >= 45) && !watch.longPause)
+            }
+            precondition(read(dark) == .finish && watch.idleMS == 0 && watch.videoLossMS == 0)
+        }
+        policy = .idle(600)
+        var short = dark, long = dark
+        short.intervalMS = 999; long.intervalMS = 1_001
+        for exact in [false,true] {
+            scene()
+            read(short)
+            for _ in 1...598 { read(dark) }
+            if exact { precondition(read(long) == .finish && watch.timerMS == 600_000) }
+            else {
+                precondition(read(dark) == .countdown(1) && watch.timerMS == 599_999)
+                precondition(read(play) == .watch && watch.timerMS == 0)
+            }
+        }
+        // Every veto on the final reading cancels the stop. Another stretch
+        // of quiet alone must not resurrect the expired transition.
+        let vetoes: [(inout CaptureReading) -> Void] = [
+            { $0.vcr = 1 }, { $0.vcr = 4; $0.tapeFlag = true }, { $0.vcrPolls = 3 },
+            { $0.stablePAL = 3 }, { $0.colour = 3 }, { $0.colourPolls = 0; $0.colour = 0 },
+            { $0.idleFrames = 1 }, { $0.uniformDark = nil }, { $0.uniformDark = false },
+            { $0.meanLumaChange = 0 }, { $0.meanLumaChange = 4.1 }, { $0.meanLumaChange = nil },
+            { $0.spatialLumaDifference = 0 }, { $0.spatialLumaDifference = 6.1 },
+            { $0.lumaP99 = 33 }, { $0.lumaP01 = 29 }, { $0.lumaSamples = 0 },
+            { $0.analysedFrames = 24 }, { $0.chromaRowDifference = 0.51 }, { $0.slantedFrames = 1 },
+            { $0.leftRMSDBFS = -65 }, { $0.rightRMSDBFS = -65 },
+            { $0.leftRMSDBFS = -70 }, { $0.rightRMSDBFS = -71 },
+            { $0.leftPeakDBFS = -47 }, { $0.rightPeakDBFS = -47 }, { $0.leftFullScale = 1 },
+            { $0.leftRMSDBFS = nil; $0.leftPeakDBFS = nil }, { $0.rightRMSDBFS = nil; $0.rightPeakDBFS = nil },
+            { $0.leftPeakDBFS = .nan }, { $0.rightPeakDBFS = nil }, { $0.audioStatus = nil },
+            { $0.audioStatus = "digital silence"; $0.leftRMSDBFS = nil; $0.leftPeakDBFS = nil
+              $0.rightRMSDBFS = nil; $0.rightPeakDBFS = nil },
+            { $0.failedReads = 1 }, { $0.longestFrameMS = 71 }, { $0.pcmFrames = 0 },
+            { $0.videoUSBErrors = 1 }, { $0.audioUSBErrors = 1 }, { $0.incompleteFrames = 1 },
+            { $0.shortFields = 1 }, { $0.flags = ["lowDelivery"] }, { $0.transport = ["audioDiscardedBytes":4] }
+        ]
+        for (index,veto) in vetoes.enumerated() {
+            scene()
+            for _ in 1...599 { read(dark) }
+            precondition(watch.timerMS == 599_000)
+            var last = dark
+            veto(&last)
+            precondition(read(last) == .watch && watch.timerMS == 0,"Missed dark input veto \(index)")
+            staysOpen(605)
+        }
+        var noFlag = play
+        noFlag.vcr = 0; noFlag.tapeFlag = false
+        read(noFlag); read(noFlag); staysOpen(610)
+        read(play); read(still); staysOpen(610)
+        scene(); read(change); read(change); staysOpen(610)
+        scene(); for _ in 1...61 { read(still) }; staysOpen(610)
+        for fault: (inout CaptureReading) -> Void in [
+            { $0.failedReads = 1 }, { $0.audioUSBErrors = 1 }, { $0.longFields = 3 },
+            { $0.rightPeakDBFS = nil }, { $0.longestFrameMS = 101 }, { $0.incompleteFrames = 1 }
+        ] {
+            scene()
+            var bad = change
+            fault(&bad); read(bad); staysOpen(610)
+        }
+        scene()
+        change.vcr = 1
+        read(change); read(dark)
+        precondition(watch.timerMS == 1_000)
+        scene()
+        change.vcr = 3; change.tapeFlag = true
+        read(change)
+        for _ in 1...599 { read(dark) }
+        precondition(watch.timerMS == 599_000)
+        let blue = reading(idle:true)
+        precondition(read(blue) == .watch && watch.timerMS == 1_000 && watch.darkMS == 0)
+        for _ in 1...598 { read(blue) }
+        staysOpen(610)
+        scene()
+        for _ in 1...580 { read(dark) }
+        watch.keep(); staysOpen(610)
+        scene()
+        policy = .alertOnly
+        staysOpen(600)
+        policy = .idle(600)
+        read(dark,countTime:false)
+        precondition(watch.timerMS == 0 && watch.darkMS == 601_000)
+        for _ in 1...599 { read(dark) }
+        precondition(watch.timerMS == 599_000)
+        precondition(read(dark,skip:1) == .watch && !watch.witnessed)
+        staysOpen(610)
+        print("PASS dark PAL transition, 10 and 20 minute timers, \(vetoes.count) final-second vetoes, late settings, cancellation and reacquisition.")
+    }
+
     static func run() throws {
         watchChecks()
+        darkWatchChecks()
         classify()
         group()
         playbackChecks()

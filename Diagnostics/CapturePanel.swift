@@ -290,6 +290,7 @@ extension Screen {
         latestCopy = nil
         originalProfile = profile
         originalControls = RestoreOptions(adjusted:decoder.active,levels:levels)
+        endPolicyChangedAt = DispatchTime.now().uptimeNanoseconds
         resetEndWatch()
         gate = PlaybackGate()
         endRemaining = nil
@@ -372,7 +373,7 @@ extension Screen {
         }
     }
 
-    func observePlayback(_ s: MonitorSnapshot) {
+    func observePlayback(_ s: MonitorSnapshot, observedAt: UInt64?) {
         if capture?.phase == .interrupted {
             guard choice.resumeOnPlayback, canResume, lastFrameAge == nil, stopRequest == nil,
                   let writer = activeWriter, !writer.recording else {
@@ -393,10 +394,10 @@ extension Screen {
         if stage == .armed && storageHold != nil { gate = PlaybackGate(); return }
         var result = gate.add(s,armed:stage == .armed,endSeconds:nil)
         if stage == .armed {
-            if PlaybackEvidence(s) == .movingWithAudio { _ = updateWatch(s,current:current) }
+            if PlaybackEvidence(s) == .movingWithAudio { _ = updateWatch(s,current:current,observedAt:observedAt) }
             else { resetEndWatch() }
         } else if current.recording {
-            let action = updateWatch(s,current:current)
+            let action = updateWatch(s,current:current,observedAt:observedAt)
             if choice.endPolicy.limit != nil {
                 switch action {
                 case .watch: result = .none
@@ -415,12 +416,13 @@ extension Screen {
             if endRemaining == nil { current.control("endCountdownStarted"); attention(true) }
             endRemaining = remaining
         case .finish:
-            current.control("endCountdownFinished")
+            let note = choice.endPolicy.videoOnly ? CaptureProgress.videoLossReason :
+                watch.darkMS > 0 ? CaptureProgress.darkReason : CaptureProgress.idleReason
+            guard finishCountdown(current,observedAt:observedAt,note:note) else { return }
             endRemaining = nil
             resetEndWatch()
             automaticFinish = true
             attention(true)
-            current.finish(note:choice.endPolicy.videoOnly ? CaptureProgress.videoLossReason : CaptureProgress.idleReason)
         }
     }
     func cancelCountdown() {

@@ -227,7 +227,16 @@ struct IntervalCheck {
 struct ImageLevels {
     var y = [Int](repeating: 0, count: 256)
     var count = 0
+    private(set) var frames = 0
+    private(set) var uniformDark = true
+
     mutating func add(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int) {
+        frames += 1
+        // A single caption or one field of a new scene can disappear in
+        // the one-second histogram. Stop checking as soon as one frame fails.
+        if uniformDark {
+            uniformDark = width == 720 && height == 576 && Self.darkPAL(pixels)
+        }
         guard width >= 160, height >= 160 else { return }
         for row in stride(from: 70, to: height-34, by: 5) {
             for x in stride(from: 40, to: width-40, by: 7) {
@@ -235,6 +244,74 @@ struct ImageLevels {
                 count += 1
             }
         }
+    }
+
+    // UYVY, excluding the same analogue borders as Viewfinder. Compare
+    // 16 × 8 means within each field. A subject can stand out from its
+    // neighbours even when every pixel is below the brightness limit.
+    private static func darkPAL(_ pixels: UnsafePointer<UInt8>) -> Bool {
+        let columns = (696-24)/16
+        let samples = columns*16/2 * (560-16)/2
+        var above = [Int](repeating:0,count:columns), twoAbove = [Int](repeating:0,count:columns)
+        for field in 0...1 {
+            var u = 0, v = 0
+            for y in stride(from:16+field,to:560,by:16) {
+                var previous = 0, twoBack = 0
+                for column in 0..<columns {
+                    let start = UnsafeRawPointer(pixels + (y*720+24+column*16)*2)
+                    var luma = 0, cb = 0, cr = 0
+                    for dy in 0...1 {
+                        for dx in 0...1 {
+                            let tile = start.advanced(by:dy*8*720*2+dx*16)
+                            guard let sum = darkTile(tile) else { return false }
+                            luma += sum.y
+                            cb += sum.u
+                            cr += sum.v
+                        }
+                    }
+                    // A small chroma spike is common in analogue noise.
+                    // A tint across the whole block is stronger evidence.
+                    // A boundary through the middle of a block halves its
+                    // contrast. Compare one more block away in both axes.
+                    guard (120*64...136*64).contains(cb), (120*64...136*64).contains(cr),
+                          column == 0 || abs(luma-previous) <= 5*128,
+                          column < 2 || abs(luma-twoBack) <= 5*128,
+                          y < 32 || abs(luma-above[column]) <= 5*128,
+                          y < 48 || abs(luma-twoAbove[column]) <= 7*128 else { return false }
+                    u += cb
+                    v += cr
+                    twoBack = previous
+                    previous = luma
+                    twoAbove[column] = above[column]
+                    above[column] = luma
+                }
+            }
+            // A uniform tint can have little local contrast.
+            let neutral = 124*samples...132*samples
+            if !neutral.contains(u) || !neutral.contains(v) { return false }
+        }
+        return true
+    }
+
+    // Examine all pixels in 8 × 4 field samples. A line or caption can
+    // brighten one row or column while barely changing the block average.
+    private static func darkTile(_ start: UnsafeRawPointer) -> (y: Int, u: Int, v: Int)? {
+        let low = SIMD16<UInt8>(108,0,108,0,108,0,108,0,108,0,108,0,108,0,108,0)
+        let high = SIMD16<UInt8>(148,80,148,80,148,80,148,80,148,80,148,80,148,80,148,80)
+        var sum = SIMD16<UInt16>.zero
+        for row in 0..<4 {
+            let samples = start.loadUnaligned(fromByteOffset:row*2*720*2,as:SIMD16<UInt8>.self)
+            if any(samples .< low) || any(samples .> high) { return nil }
+            let wide = SIMD16<UInt16>(truncatingIfNeeded:samples)
+            if wide.oddHalf.wrappedSum() > 48*8 { return nil }
+            sum &+= wide
+        }
+        let y = Int(sum.oddHalf.wrappedSum())
+        let u = Int(sum.evenHalf.evenHalf.wrappedSum())
+        let v = Int(sum.evenHalf.oddHalf.wrappedSum())
+        guard sum.oddHalf.max() <= 48*4, y <= 32*32,
+              (116*16...140*16).contains(u), (116*16...140*16).contains(v) else { return nil }
+        return (y,u,v)
     }
 
     func quantile(_ q: Double) -> Int {

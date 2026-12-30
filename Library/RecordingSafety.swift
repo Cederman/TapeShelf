@@ -29,6 +29,7 @@ struct StopRequest: Identifiable, Equatable {
         if capture?.stoppedForSpace == true { return "Stopped to keep disk space free. Stop the player separately." }
         if capture?.stoppedForTime == true { return "Time limit reached. Stop the player separately." }
         if capture?.stoppedForVideoLoss == true { return "Video loss timer reached. Stop the player separately." }
+        if capture?.stopReason == CaptureProgress.darkReason { return "Dark picture and low sound. Stop the player separately." }
         return "Idle limit reached. Stop the player separately."
     }
 

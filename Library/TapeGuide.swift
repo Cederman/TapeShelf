@@ -107,7 +107,7 @@ struct TapeGuide: View {
             step(5,"Pause and resume","Choose Pause on the Mac, then pause the player separately. Choose Resume to join the next section. Use Smart Trim to review repeats or gaps.")
             step(6,"Stop · ⇧⌘Return","Choose Stop, then Finish Recording. Stop the player separately. Keep the drive connected during checks. Choose Review in Archive and press Space to watch the original.")
             step(7,"If USB disconnects","Stop the player. Reconnect the same adapter and check the picture. Choose Resume unless you enabled automatic resume for this recording. A manual pause always waits for you.")
-            step(8,"After a gap","Tape Shelf keeps recording by default. In Plan or End watch, choose 2, 5, 10 or 20 minutes. Idle waits for low, steady sound. No video ignores sound and can cut off audio or later scenes. Choose Keep Recording to cancel the countdown. Stop the player separately.")
+            step(8,"After a gap","Leave End watch on Alert only for unfamiliar tapes. Idle looks for blue video with low sound. At 10 or 20 minutes it also checks for a switch to near-black noise with very low sound. No video ignores sound. Choose Keep Recording to cancel the countdown.")
             step(9,"Signal log","Choose Log while recording, or Show Log in the report afterward. CaptureLog.jsonl stores settings and readings beside the original files.")
         case .watch:
             step(1,"Full screen · ⌃⌘F","Double-click the picture or use the diagonal arrows. Move the pointer for controls. Press Esc to return. Window → Widescreen Preview is for 16∶9 sources.")

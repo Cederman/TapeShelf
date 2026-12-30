@@ -48,6 +48,8 @@ struct CaptureReading: Codable, Sendable {
     var quietCamera: Bool
     var audioStatus: String?
     var transport: [String:UInt64]?
+    // Absent in older logs and whenever any complete frame went unmeasured.
+    var uniformDark: Bool?
     var entirelyIdle: Bool { idleFrames > 0 && idleFrames == videoFrames }
     var hot: Bool { lumaSamples > 0 && highLimitSamples * 100 >= lumaSamples }
     var moving: Bool { classification == "movingWithAudio" }

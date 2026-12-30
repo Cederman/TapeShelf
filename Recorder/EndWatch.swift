@@ -26,6 +26,7 @@ struct EndWatch: Equatable, Sendable {
             if case .shortTest = self { return true }
             return false
         }
+        var includesDarkPAL: Bool { self == .idle(600) || self == .idle(1200) }
         var countdown: Int? { limit.map { short ? $0-20 : grace } }
         var logReason: String {
             guard let limit else { return "smartEndWatchOnly" }
@@ -33,6 +34,44 @@ struct EndWatch: Equatable, Sendable {
         }
     }
 
+    // Keep this path separate from decoder blue. The transition is
+    // single-use. Any break requires another run of confirmed playback.
+    private enum PALRun: Equatable, Sendable {
+        case waiting, tape(movingMS: Int, sincePlayback: Int?), switched
+        case dark(ms: Int, leftFloor: Double, rightFloor: Double)
+
+        var ready: Bool {
+            if case let .tape(_,age?) = self { return age <= 60_000 }
+            return false
+        }
+
+        mutating func add(_ sample: TapeSample, span: Int, witnessed: Bool) {
+            switch sample.palInput {
+            case .tape:
+                // The last shot may be stationary with sound. Require a
+                // moving shot in the same uninterrupted run of flagged PAL.
+                var moving = 0, age: Int?
+                if case let .tape(ms,sincePlayback) = self { moving = ms; age = sincePlayback }
+                moving = sample.movingWithSound ? moving+span : 0
+                self = .tape(movingMS:moving,sincePlayback:moving >= 2_000 ? 0 : age.map { $0+span })
+            case .switching:
+                self = witnessed && ready ? .switched : .waiting
+            case let .darkNoise(left,right):
+                if case let .dark(ms,l,r) = self {
+                    // Allow a deck's noise floor to settle downwards, but
+                    // treat a rise on either channel as possible new audio.
+                    guard left <= l+3, right <= r+3 else { self = .waiting; return }
+                    self = .dark(ms:ms+span,leftFloor:min(l,left),rightFloor:min(r,right))
+                } else if witnessed && (ready || self == .switched) {
+                    self = .dark(ms:span,leftFloor:left,rightFloor:right)
+                } else { self = .waiting }
+            case .other:
+                self = .waiting
+            }
+        }
+    }
+
+    private var pal = PALRun.waiting
     private(set) var policy = Policy.alertOnly
     private var last: Int?
     private var movingMS = 0, unknownMS = 0
@@ -45,9 +84,13 @@ struct EndWatch: Equatable, Sendable {
     private(set) var dismissed = false
     private(set) var lastSceneMS: Int?
     private var leftLow = 0.0, leftHigh = 0.0, rightLow = 0.0, rightHigh = 0.0
-    var gapMS: Int { policy.videoOnly ? videoLossMS : idleMS }
+    var darkMS: Int {
+        if case let .dark(ms,_,_) = pal, policy.includesDarkPAL { return ms }
+        return 0
+    }
+    var gapMS: Int { policy.videoOnly ? videoLossMS : max(idleMS,darkMS) }
     var possibleEnd: Bool { witnessed && !dismissed && gapMS >= 45_000 }
-    var longPause: Bool { witnessed && !dismissed && quietMS >= 120_000 }
+    var longPause: Bool { witnessed && !dismissed && darkMS == 0 && quietMS >= 120_000 }
     var checkInput: Bool { !dismissed && !witnessed && gapMS >= 45_000 }
     var alert: Bool { possibleEnd || longPause || checkInput }
 
@@ -61,7 +104,8 @@ struct EndWatch: Equatable, Sendable {
     }
     mutating func reset() { self = Self() }
 
-    mutating func add(_ sample: TapeSample, second: Int, receivedMS: Int, policy: Policy) -> Decision {
+    mutating func add(_ sample: TapeSample, second: Int, receivedMS: Int, policy: Policy,
+                      countTime: Bool = true) -> Decision {
         let span = sample.endMS - sample.startMS
         guard (800...1_200).contains(span) else { reset(); return .watch }
         if let last, second != last+1 { reset() }
@@ -86,12 +130,13 @@ struct EndWatch: Equatable, Sendable {
             quietKind = nil
             quietMS = 0
         }
+        pal.add(sample,span:span,witnessed:witnessed)
         videoLossMS = sample.videoLost ? videoLossMS + span : 0
         if sample.kind == .idle { addQuietInterval(sample,span:span) }
         else { idleMS = 0 }
         // A setting change starts a fresh timer. Neither timer can extend
         // past the current uninterrupted run of its own input condition.
-        guard witnessed, !dismissed, let limit = policy.limit, let grace = policy.countdown else {
+        guard countTime, witnessed, !dismissed, let limit = policy.limit, let grace = policy.countdown else {
             timerMS = 0
             return .watch
         }

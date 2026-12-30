@@ -170,6 +170,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
     @Published var endRemaining: Int?
     var gate = PlaybackGate()
     var watch = EndWatch()
+    @MainActor var endPolicyChangedAt: UInt64 = 0
     @Published var automaticFinish = false
     // Keep only an identifier in preferences. Archive supplies the title,
     // location and verification status if the app opens again.
@@ -220,6 +221,8 @@ final class Screen: ObservableObject, @unchecked Sendable {
     // Ordered with resume admission even before the main queue processes
     // the disconnect. Never hold this lock over a volume or driver call.
     private var transportEnded = false
+    // Access only under writerLock, alongside the take and input identity.
+    private var latestSummaryNS: UInt64?
     var awaitingTransport: Bool { writerLock.withLock { transportEnded } }
 
     // The generation check and the synchronous handoff must be indivisible.
@@ -238,6 +241,24 @@ final class Screen: ObservableObject, @unchecked Sendable {
     @MainActor func triggerWriter(manual: Bool = false) {
         guard readyForInput, profile == originalProfile else { return }
         withInput(sessionID) { $0?.trigger(manual:manual) }
+    }
+
+    @MainActor func finishCountdown(_ current: CaptureWriter, observedAt: UInt64?, note: String) -> Bool {
+        withInput(sessionID) { writer in
+            // A newer reading may already contain the next scene, even
+            // while the main queue is still processing the last quiet one.
+            guard writer === current else { return false }
+            if let observedAt {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard observedAt == latestSummaryNS, now >= observedAt,
+                      now-observedAt <= 250_000_000 else { return false }
+            } else {
+                #if !PREVIEW_TEST
+                return false
+                #endif
+            }
+            return current.finish(note:note,endWatch:true)
+        } == true
     }
     var activity: NSObjectProtocol?
     @Published var decoder = DecoderTiming()
@@ -468,6 +489,8 @@ final class Screen: ObservableObject, @unchecked Sendable {
 
     @MainActor func beginSession(rechecking: Bool = false) {
         endMonitorInput()
+        resetEndWatch()
+        gate = PlaybackGate()
         setHardware(nil)
         deviceRetry = rechecking
         hadPicture = false
@@ -480,6 +503,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
         settling = false
         sessionID = writerLock.withLock {
             transportEnded = false
+            latestSummaryNS = nil
             return changeLock.withLock {
                 requested = nil; requestedLevels = nil; pictureEpoch &+= 1
                 return pictureEpoch
@@ -495,7 +519,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
         snapshot = nil
     }
 
-    @MainActor func accept(_ value: MonitorSnapshot, hint: BlankReading? = nil) {
+    @MainActor func accept(_ value: MonitorSnapshot, hint: BlankReading? = nil, observedAt: UInt64? = nil) {
         guard !routing, interruption == nil else { return }
         everConnected = true
         deviceRetry = false
@@ -510,7 +534,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
         snapshot = value
         restoreMonitoring()
         observeInputScan(value)
-        observePlayback(value)
+        observePlayback(value,observedAt:observedAt)
     }
 
     private let queue = DispatchQueue(label: "preview.convert", qos: .userInitiated)
@@ -609,13 +633,14 @@ final class Screen: ObservableObject, @unchecked Sendable {
     func receiveSummary(_ value: MonitorSnapshot, writer: CaptureWriter?) {
         let epoch = changeLock.withLock { pictureEpoch }
         let host = DispatchTime.now().uptimeNanoseconds
+        latestSummaryNS = host
         let hint = blankLock.withLock { blankDetector.add(value) }
         if let writer, writer.recording || writer.armed {
             writer.observeInput(CaptureReading(sample:value,hint:hint,at:host))
         }
         let produced = ProcessInfo.processInfo.systemUptime
         DispatchQueue.main.async { [self] in
-            guard epoch == changeLock.withLock({ pictureEpoch }) else { return }
+            guard epoch == changeLock.withLock({ pictureEpoch }), writer === activeWriter else { return }
             // Stale observations after a blocked UI must never operate a gate.
             if ProcessInfo.processInfo.systemUptime-produced > 1.5 {
                 resetEndWatch()
@@ -623,7 +648,7 @@ final class Screen: ObservableObject, @unchecked Sendable {
                 endRemaining = nil
                 return
             }
-            accept(value,hint:hint)
+            accept(value,hint:hint,observedAt:host)
         }
     }
 }
