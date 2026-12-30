@@ -174,12 +174,17 @@ struct CatalogStore: Sendable {
             try new.loadProject()
             if let project = new.project, !project.matches(session) { throw ArchiveError("The project does not match these files.") }
         }
+        if let master = session.master {
+            progress("Checking the consolidated MKV…")
+            try master.verify(in:url)
+        }
         for part in session.segments where part.verified {
             progress("Checking \(part.stem) of \(session.segments.count)")
             let files = SegmentPaths(url,part)
+            if part.slice != nil { try autoreleasepool { try files.checkOriginalIndex(part) } }
             guard regular(files.master), regular(files.journal),
-                  try LocalStore.hash(files.master) == part.masterSHA256,
-                  try LocalStore.hash(files.journal) == part.indexSHA256 else {
+                  (try? MasterInput.verify(files,part:part,check:{})) != nil,
+                  try (part.slice != nil || LocalStore.hash(files.journal) == part.indexSHA256) else {
                 throw ArchiveError("The checked files in this folder do not match. Kept the original location.")
             }
         }
@@ -230,10 +235,10 @@ struct CatalogStore: Sendable {
                     }
                     continue
                 }
-                if item.projectLayout == 1 && url.lastPathComponent != "Capture" {
+                if item.portable && url.lastPathComponent != "Capture" {
                     throw ArchiveError("Choose the whole recording folder. Keep the original parts in Capture.")
                 }
-                if item.finished && item.projectLayout == 1 {
+                if item.finished && item.portable {
                     var take = TakeLink(item,at:url)
                     try take.loadProject()
                     guard take.project?.matches(item) == true else { throw ArchiveError("The project does not match the recording.") }

@@ -9,7 +9,7 @@ struct PermanentTimeline: Sendable {
     let length: Int
 
     init(_ project: RecordingProject, session: ArchiveSession) throws {
-        guard project.matches(session), session.projectLayout == 1, session.failure == nil,
+        guard project.matches(session), session.portable, session.failure == nil,
               session.media == .elgatoPAL, session.finished, project.originMS == 0 else {
             throw ArchiveError("To delete excluded parts, open a finished PAL project that starts at zero.")
         }
@@ -93,6 +93,8 @@ struct PermanentTimeline: Sendable {
 
     func session(_ old: ArchiveSession, parts: [SegmentInfo], in folder: URL) throws -> ArchiveSession {
         var next = old
+        next.projectLayout = 1
+        next.master = nil
         next.id = UUID()
         next.segments = parts
         next.incomingMS = length

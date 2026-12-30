@@ -42,8 +42,16 @@ enum ArchiveRecovery {
     }
 
     static func missingParts(_ session: ArchiveSession, in folder: URL) -> [Int] {
-        session.segments.compactMap { part in
+        if let movie = session.master,
+           (try? MediaStamp(folder.appendingPathComponent(RecordingMaster.filename)).bytes) != movie.bytes {
+            return session.segments.map(\.id)
+        }
+        return session.segments.compactMap { part in
             let files = SegmentPaths(folder,part)
+            if part.slice != nil {
+                let indexes = [files.packetMap,files.index,files.journal]
+                return indexes.allSatisfy { (try? MediaStamp($0)) != nil } ? nil : part.id
+            }
             return part.verified && (!regular(files.master) || !regular(files.journal)) ? part.id : nil
         }
     }
@@ -94,6 +102,9 @@ enum ArchiveRecovery {
         let lease = try DiskLease(source,inspecting:true)
         defer { withExtendedLifetime(lease) {} }
         let previous = try RecordingFolder.readMedia(source)
+        guard previous.master == nil else {
+            throw ArchiveError("This recording uses one MKV. Restore the complete project folder from a backup to recover missing files.")
+        }
         let count = previous.segments.count + (previous.activePart == nil ? 0 : 1)
         guard count > 0 else { throw ArchiveError("There is no indexed media to recover.") }
         guard try LocalStore.free(root) > 2_500_000_000 else { throw ArchiveError("Choose a destination with more space.") }
@@ -139,7 +150,7 @@ enum ArchiveRecovery {
                 // The sidecar may be newer than the top-level index after a
                 // crash. Never replace known incoming hashes with others.
                 if regular(old.index), let saved: SegmentInfo = try? LocalStore.load(old.index),
-                   saved.valid(id:id), saved.negotiated == previous.profile.negotiated, known == nil,
+                   saved.slice == nil, saved.valid(id:id), saved.negotiated == previous.profile.negotiated, known == nil,
                    saved.startMS >= (copy.segments.last?.startMS ?? 0) { known = saved }
                 copy.activePart = target
                 try copy.save(out)

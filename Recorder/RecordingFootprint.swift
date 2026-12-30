@@ -20,6 +20,7 @@ struct RecordingFootprint {
     }
     private var parts = [Part]()
     private var length = 0
+    private var consolidated = false
     private(set) var hasFiles = false
     private(set) var complete = true
     private(set) var typicalPALBytesPerMinute: Int64?
@@ -97,11 +98,22 @@ struct RecordingFootprint {
         // short blank tail from dragging the next estimate down.
         let sample = result.complete && StorageEstimate.canSample(session)
         var rates = [Int64]()
+        if let movie = session.master {
+            result.consolidated = true
+            if include(RecordingMaster.filename,required:true) != movie.bytes { result.complete = false }
+        }
         for part in session.segments {
             let files = SegmentPaths(folder,part)
-            let master = include(files.master.lastPathComponent,required:part.verified)
+            let master: Int64
+            if let slice = part.slice {
+                if include(files.packetMap.lastPathComponent,required:true) == 0 { result.complete = false }
+                // Logical original sizes feed the trim estimate only. The
+                // physical MKV was already counted once above.
+                master = slice.bytes
+            } else { master = include(files.master.lastPathComponent,required:part.verified) }
             let journal = include(files.journal.lastPathComponent,required:part.verified)
             let index = include(files.index.lastPathComponent)
+            if part.slice != nil && (index == 0 || journal == 0) { result.complete = false }
             include(files.staging.lastPathComponent)
             let ms = part.duration
             let bytes = add(master,add(journal,index))
@@ -156,6 +168,8 @@ struct RecordingFootprint {
                 saving += part.size-estimate
                 staging += estimate
                 longest = max(longest,part.raw)
+            } else if consolidated {
+                staging = Self.add(staging,part.size)
             }
         }
         // The lossless writer reserves the raw input size again while it

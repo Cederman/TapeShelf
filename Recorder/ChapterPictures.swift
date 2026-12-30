@@ -25,7 +25,7 @@ struct MKVPicture {
         self.index = index
         size = png.length
         digest = SHA256.hash(data:png as Data)
-        try LocalStore.save(png as Data,to:stage.appendingPathComponent(name))
+        try LocalStore.stage(png as Data,at:stage.appendingPathComponent(name))
     }
 }
 

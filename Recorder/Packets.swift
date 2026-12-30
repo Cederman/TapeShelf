@@ -354,9 +354,20 @@ struct SegmentPaths {
         stem = part.stem
         master = root.appendingPathComponent(part.file)
     }
+    var packetMap: URL { folder.appendingPathComponent(stem + ".tsmap") }
     var staging: URL { folder.appendingPathComponent(stem + ".incoming.mkv") }
     var journal: URL { folder.appendingPathComponent(stem + ".csv") }
     var index: URL { folder.appendingPathComponent(stem + ".json") }
+
+    // Keep each part's original evidence in place. The optional slice is
+    // storage metadata in Capture.json, never an input to capture recovery.
+    func checkOriginalIndex(_ part: SegmentInfo) throws {
+        var original = part
+        original.slice = nil
+        let saved: SegmentInfo = try LocalStore.load(index)
+        guard saved == original else { throw ArchiveError(part.stem + " has a different recording index.") }
+        _ = try PacketInfo.checkedRows(journal,part:part)
+    }
 }
 
 final class SegmentWriter {

@@ -7,6 +7,7 @@ import AppKit
 @MainActor final class ReviewDraft: ObservableObject {
     let desk = ReviewDesk()
     @Published var movie: MovieChoices?
+    var consolidationID: UUID?
     @Published var showNotes = false
     @Published var captureDetails = false
     @Published var trim = ClipRange()
@@ -701,7 +702,7 @@ struct TapeReview: View {
                 if compact, let time = desk.checkingStart, let decision = decision(at:time,clip:clip) {
                     Divider()
                     decision.padding(.horizontal,11).padding(.vertical,7).background(Enamel.face)
-                } else if clip.lastExport != nil {
+                } else if clip.lastExport != nil || model.recordingMKV != nil {
                     Divider()
                     ChapterExportStatus(model:model,clip:clip)
                         .padding(.horizontal,compact ? 11 : 15).padding(.vertical,7).background(Enamel.face)
@@ -791,7 +792,7 @@ struct TapeReview: View {
                 AccessibilityNotification.Announcement(message).post()
             }
         }
-        .sheet(item:$draft.movie) { choices in
+        .sheet(item:$draft.movie,onDismiss:{ model.exportSheetClosed(draft) }) { choices in
             if choices.sources.count == 1, choices.highlight == nil, let first = choices.sources.first {
                 ExportSheet(model:model,clip:first,scope:choices.scope)
             } else { MovieSheet(model:model,choice:choices) }

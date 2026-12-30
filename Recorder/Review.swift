@@ -727,13 +727,13 @@ final class ReviewJob: @unchecked Sendable {
         lock.withLock { children.removeAll { $0 === child } }
     }
     func stream(_ binary: URL, _ args: [String], directory: URL? = nil, log: FileHandle = .nullDevice,
-                failure: String, overflow: String? = nil, consume: (FileHandle) throws -> Void) throws {
+                source: FileHandle = .nullDevice, failure: String, overflow: String? = nil, consume: (FileHandle) throws -> Void) throws {
         let child = Process(), pipe = Pipe()
         child.executableURL = binary
         child.currentDirectoryURL = directory
         child.arguments = args
         child.standardError = log
-        child.standardInput = FileHandle.nullDevice
+        child.standardInput = source
         child.standardOutput = pipe
         try launch(child)
         do {
@@ -750,8 +750,8 @@ final class ReviewJob: @unchecked Sendable {
         guard child.terminationStatus == 0 else { throw ArchiveError(failure) }
     }
 
-    private func input(_ tools: MediaTools, _ args: [String], _ log: FileHandle, read: (FileHandle) throws -> Void) throws {
-        try stream(tools.ffmpeg,args,log:log,failure:"Could not decode a checked master.",
+    private func input(_ tools: MediaTools, _ args: [String], _ log: FileHandle, _ source: FileHandle, read: (FileHandle) throws -> Void) throws {
+        try stream(tools.ffmpeg,args,log:log,source:source,failure:"Could not decode a checked master.",
                    overflow:"The decoded track is longer than its index.",consume:read)
     }
 
@@ -770,9 +770,9 @@ final class ReviewJob: @unchecked Sendable {
 
     private func read(_ part: SegmentInfo, folder: URL, tools: MediaTools, log: FileHandle, into timeline: ReviewTimeline) throws {
         let paths = SegmentPaths(folder,part)
-        try ensureIntegrity(paths,part)
         let entries = try PacketInfo.checkedRows(paths.journal,part:part)
         if timeline.whollyCut(part) {
+            try ensureIntegrity(paths,part)
             if timeline.log.indexedCutParts == nil { timeline.log.indexedCutParts = [] }
             timeline.log.indexedCutParts?.append(part.id)
             for entry in entries {
@@ -790,10 +790,11 @@ final class ReviewJob: @unchecked Sendable {
     // The movie renderer alone fills holes and applies viewing filters.
     func decodeRows(_ entries: [PacketInfo], part: SegmentInfo, paths: SegmentPaths, tools: MediaTools,
                     log: FileHandle = .nullDevice, receive: (PacketInfo, Data) throws -> Void) throws {
-        let base = MediaTools.base + ["-protocol_whitelist","file","-f","matroska","-i",paths.master.path]
+        let master = try MasterInput(paths.master,part:part,check:check)
+        let base = MediaTools.base + ["-protocol_whitelist","fd","-f","matroska","-i","fd:"]
         var pcm = Data()
         if part.soundFrames > 0 {
-            try input(tools,base+["-map","0:a:0","-c:a","copy","-f","s16le","pipe:1"],log) { source in
+            try input(tools,base+["-map","0:a:0","-c:a","copy","-f","s16le","pipe:1"],log,master.secondTrack()) { source in
                 pcm = try exactly(part.soundFrames*4,from:source)
             }
         }
@@ -816,8 +817,9 @@ final class ReviewJob: @unchecked Sendable {
         }
         if part.videoFrames > 0 {
             let args = ["-map","0:v:0","-fps_mode:v","passthrough","-pix_fmt","uyvy422","-c:v","rawvideo","-f","rawvideo","pipe:1"]
-            try input(tools,base+args,log) { try combine($0) }
+            try input(tools,base+args,log,master.source) { try combine($0) }
         } else { try combine(nil) }
+        try master.confirm()
     }
 
     func ensureIntegrity(_ paths: SegmentPaths, _ part: SegmentInfo) throws {
@@ -825,8 +827,8 @@ final class ReviewJob: @unchecked Sendable {
             let values = try file.resourceValues(forKeys:[.isSymbolicLinkKey,.isRegularFileKey])
             guard values.isRegularFile == true && values.isSymbolicLink != true else { throw ArchiveError("Missing capture components.") }
         }
-        guard part.verified, let sha = part.masterSHA256, try LocalStore.hash(paths.master,check:check) == sha,
-              try LocalStore.hash(paths.journal,check:check) == part.indexSHA256 else {
+        try MasterInput.verify(paths,part:part,check:check)
+        guard part.verified, try LocalStore.hash(paths.journal,check:check) == part.indexSHA256 else {
             throw ArchiveError(part.stem + " changed. Export stopped. Check the original files.")
         }
     }
@@ -881,7 +883,7 @@ final class ReviewJob: @unchecked Sendable {
         }
         let tools = try MediaTools.locate()
         let root = try RecordingFolder.exportDestination(options.destination,capture:first.folder,
-            portable:sources[0].projectLayout == 1 && first.folder.lastPathComponent == "Capture")
+            portable:sources[0].portable && first.folder.lastPathComponent == "Capture")
         guard try LocalStore.free(root) > ReviewOptions.minimumFree else { throw ArchiveError("Choose a local folder with more free space.") }
         let id = UUID().uuidString
         let prefix = sources.count == 1 ? "VHS " : "Combined "

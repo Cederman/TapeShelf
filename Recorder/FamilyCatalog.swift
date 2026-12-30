@@ -250,7 +250,7 @@ struct TakeLink: Codable, Identifiable, Equatable {
         finished = item.finished
         marked = item.moments.count
         key = item.finished ? item.mediaKey : nil
-        if item.projectLayout == 1 && folder.lastPathComponent == "Capture" {
+        if item.portable && folder.lastPathComponent == "Capture" {
             projectName = RecordingFolder.projectName
             volumeID = try? folder.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString
         } else {

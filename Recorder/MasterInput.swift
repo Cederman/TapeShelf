@@ -6,6 +6,8 @@ import Darwin
 // metadata changes all invalidate it, even when the file size stays the same.
 struct MediaStamp: Equatable {
     private let info: stat
+    var bytes: Int64 { info.st_size }
+    var exclusive: Bool { info.st_nlink == 1 }
 
     init(_ url: URL, handle: FileHandle? = nil) throws {
         var value = stat()
@@ -30,6 +32,8 @@ struct MasterInput {
     let source: FileHandle
     let stamp: MediaStamp
     private let path: URL
+    private let map: (URL,MediaStamp)?
+    private let other: FileHandle?
     private let changed: ArchiveError
 
     init(_ path: URL, part: SegmentInfo, verified: MediaStamp? = nil, check: () throws -> Void) throws {
@@ -37,21 +41,90 @@ struct MasterInput {
         changed = ArchiveError(part.stem + " has changed. Check the original recording.")
         let fd = open(path.path,O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw changed }
-        source = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
-        stamp = try MediaStamp(path,handle:source)
-        if stamp != verified {
-            guard try LocalStore.hash(source,check:check) == part.masterSHA256 else { throw changed }
-            try source.seek(toOffset:0)
+        let input = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        stamp = try MediaStamp(path,handle:input)
+        if let slice = part.slice {
+            let paths = SegmentPaths(path.deletingLastPathComponent(),part)
+            map = (paths.packetMap,try MediaStamp(paths.packetMap))
+            let scratch = try Self.scratch(slice.bytes)
+            try MasterMap.extract(paths,part:part,movie:input,to:scratch.writer,check:check)
+            try scratch.writer.close()
+            source = scratch.video
+            other = scratch.audio
+        } else {
+            map = nil
+            other = nil
+            source = input
+            if stamp != verified {
+                guard try LocalStore.hash(source,check:check) == part.masterSHA256 else { throw changed }
+                try source.seek(toOffset:0)
+            }
         }
         try check()
         try confirm()
     }
 
+    // The movie is never handed to a decoder expecting a numbered part.
+    // Open two independent read positions before unlinking the empty file.
+    // An interrupted process cannot strand playable scratch in the temp folder.
+    private static func scratch(_ bytes: Int64) throws -> (writer:FileHandle,video:FileHandle,audio:FileHandle) {
+        let folder = FileManager.default.temporaryDirectory
+        guard (1...MasterSlice.maximumBytes).contains(bytes), try LocalStore.free(folder) > bytes+8_000_000 else {
+            throw ArchiveError("Free some temporary space on this Mac to read the recording.")
+        }
+        let url = folder.appendingPathComponent(UUID().uuidString)
+        let writer = try LocalStore.writer(url)
+        let error = ArchiveError("Couldn’t open temporary space for the recording.")
+        let flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
+        func reader() throws -> FileHandle {
+            let fd = open(url.path,flags)
+            guard fd >= 0 else { throw error }
+            return FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        }
+        let video = try? reader(), audio = try? reader()
+        var written = stat(), found = stat()
+        guard fstat(writer.fileDescriptor,&written) == 0, lstat(url.path,&found) == 0,
+              written.st_ino == found.st_ino, written.st_dev == found.st_dev,
+              unlink(url.path) == 0, let video, let audio else { throw error }
+        for handle in [video,audio] {
+            guard fstat(handle.fileDescriptor,&found) == 0, found.st_nlink == 0,
+                  written.st_ino == found.st_ino, written.st_dev == found.st_dev else { throw error }
+        }
+        return (writer,video,audio)
+    }
+
+    static func verify(_ paths: SegmentPaths, part: SegmentInfo, check: () throws -> Void) throws {
+        let file = try MasterMap.open(paths.master)
+        let stamp = try MediaStamp(paths.master,handle:file)
+        if part.slice != nil {
+            let index = try MediaStamp(paths.packetMap)
+            try MasterMap.extract(paths,part:part,movie:file,check:check)
+            guard try MediaStamp(paths.packetMap) == index else { throw ArchiveError("The original files changed during verification.") }
+        } else if try LocalStore.hash(file,check:check) != part.masterSHA256 {
+            throw ArchiveError(part.stem + " changed. Export stopped. Check the original files.")
+        }
+        guard try MediaStamp(paths.master) == stamp else { throw ArchiveError("The original files changed during verification.") }
+    }
+
     func confirm() throws {
         guard try MediaStamp(path) == stamp else { throw changed }
+        if let (url,prior) = map, try MediaStamp(url) != prior { throw changed }
+    }
+
+    // The playback queue is serial. Once both decoders have stopped it
+    // can reuse this verified part for nearby seeks or the next TV chunk.
+    func rewindSlice() throws {
+        guard let other else { throw changed }
+        try confirm()
+        try source.seek(toOffset:0)
+        try other.seek(toOffset:0)
     }
 
     func secondTrack() throws -> FileHandle {
+        if let other {
+            try confirm()
+            return other
+        }
         let fd = open(path.path,O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw changed }
         let handle = FileHandle(fileDescriptor:fd,closeOnDealloc:true)

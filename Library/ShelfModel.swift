@@ -501,11 +501,13 @@ import Combine
             let result: Result<RefreshResult,Error> = Result {
                 let recovering = db.hasPendingTrim
                 var suspended: UUID?
+                var pendingIssue: String?
                 if recovering {
                     do { try db.resumeTrim() }
                     catch {
                         guard let clip = try? db.pendingClip(in:db.load(projects:false)) else { throw CatalogStore.trimInProgress }
                         suspended = clip.id
+                        pendingIssue = db.pendingIssue(error,for:clip)
                     }
                 }
                 var old = readIndex || recovering ? try db.load() : snapshot
@@ -516,7 +518,7 @@ import Combine
                 let session = specific.first.flatMap { try? ArchiveSession.read($0) }
                 // A drive can disappear or be replaced while the summary is open.
                 if let expectedID, session?.id != expectedID { return .differentRecording }
-                if open, let url = specific.first, let item = session, item.projectLayout == 1, item.finished,
+                if open, let url = specific.first, let item = session, item.portable, item.finished,
                    let link = old.savedLink(item.id), link.path != url.standardizedFileURL.path {
                     // A Finder copy shares its ID with the registered original.
                     // Use the project verifier before opening the other path.
@@ -548,7 +550,7 @@ import Combine
                         return .shelf(refreshed,error.localizedDescription)
                     }
                 }
-                return .shelf(refreshed,suspended == nil ? nil : CatalogStore.trimInProgress.description)
+                return .shelf(refreshed,pendingIssue)
             }
             let rescue = Self.rescueRevision(after:result,readIndex:readIndex,store:db)
             DispatchQueue.main.async { [weak self] in
@@ -938,11 +940,13 @@ import Combine
 }
 
 extension ShelfModel {
-    private var archiveIdle: Bool {
+    private var archiveIdle: Bool { filesIdle(exceptExportSheet:false) }
+
+    private func filesIdle(exceptExportSheet: Bool) -> Bool {
         !transferring && !blocked && !screen.archiveWindow && screen.exportJob == nil &&
         !screen.hasCapture && !screen.stills.busy && !screen.watchingReplay &&
         !player.onTV && !player.checkingTV && !screen.airPickerOpen && !player.auditioning &&
-        !reviewDraft.changing && reviewDraft.movie == nil && !reviewDraft.desk.findingScenes &&
+        !reviewDraft.changing && (exceptExportSheet || reviewDraft.movie == nil) && !reviewDraft.desk.findingScenes &&
         reviewDraft.desk.trimDrag.preview == nil
     }
 
@@ -1017,6 +1021,128 @@ extension ShelfModel {
         picks = []
         refresh()
         return true
+    }
+
+    var recordingMKV: URL? {
+        guard ready?.state.canReview == true, ready?.session?.master != nil, let clip = take else { return nil }
+        return clip.folder.appendingPathComponent(RecordingMaster.filename)
+    }
+
+    var needsChapterUpdate: Bool {
+        guard let master = ready?.session?.master else { return false }
+        return master.chapters != take?.project?.snapshot
+    }
+
+    var consolidationAction: String {
+        if recordingMKV == nil { return "Consolidate Recording…" }
+        return needsChapterUpdate ? "Update MKV Chapters…" : "Show Recording MKV"
+    }
+
+    func canConsolidate(fromExport: Bool = false) -> Bool {
+        let draft = reviewDraft
+        guard archiveSaved, filesIdle(exceptExportSheet:fromExport), inReview, alternate == nil,
+              !showingExport, !draft.desk.fixture, !draft.desk.readingLog, !draft.desk.loadingFilm,
+              let clip = take, clip.portable, clip.finished, player.link == clip.id, canReviewOriginal else { return false }
+        return recordingMKV == nil || needsChapterUpdate
+    }
+
+    // Present the storage confirmation only after the export sheet has
+    // closed. Its primary button always remains an independent export.
+    func exportSheetClosed(_ draft: ReviewDraft) {
+        let id = draft.consolidationID
+        draft.consolidationID = nil
+        guard let id, draft === reviewDraft, take?.id == id else { return }
+        reviewConsolidation()
+    }
+
+    func reviewConsolidation() {
+        guard canConsolidate(), reviewDraft.desk.saveName(self), let clip = take else { return }
+        player.pause()
+        let review = TrimReview(title:current?.label.name ?? clip.title,clip:clip,
+                                multipleClips:(current?.takes.count ?? 0) > 1,
+                                operation:recordingMKV == nil ? .consolidate : .update)
+        trimReview = review
+        let db = store, snapshot = index
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result = Result {
+                let plan = try Consolidation(clip:clip)
+                try plan.recheck(snapshot,store:db)
+                return plan
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard self?.trimReview === review else { return }
+                switch result {
+                case .success(let plan): review.phase = .storage(plan)
+                case .failure(let error): review.phase = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func consolidate(_ review: TrimReview) {
+        guard trimReview === review, case let .storage(plan) = review.phase else { return }
+        guard archiveIdle, inReview, alternate == nil, take == plan.clip,
+              !reviewDraft.desk.readingLog, !reviewDraft.desk.loadingFilm,
+              player.link == plan.clip.id, plan.free > plan.workspace else {
+            review.phase = .failed("Finish other file work, then reopen the recording and check available space.")
+            return
+        }
+        let db = store, snapshot = index, job = ReviewJob()
+        review.phase = .working(job,plan.source.session.segments.count)
+        screen.backgroundWork = plan.updating ? "Updating the recording’s chapters…" : "Consolidating the recording…"
+        screen.libraryExport = true
+        player.pause()
+        let position = player.point, edited = player.edited, note = reviewDraft.selectedNote
+        // Pause alone leaves a pending seek alive. Invalidate its generation
+        // without dropping the current review, its selection or Undo history.
+        player.captureChanged(true)
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result = Result {
+                try plan.apply(to:snapshot,store:db,job:job,status:{ value in
+                    DispatchQueue.main.async { review.report(value) }
+                })
+            }
+            let issue: String?
+            if case let .failure(error) = result, db.hasPendingTrim {
+                issue = db.pendingIssue(error,for:plan.clip)
+            } else { issue = nil }
+            DispatchQueue.main.async { [self] in
+                screen.libraryExport = false
+                screen.backgroundWork = nil
+                let clip = plan.clip
+                switch result {
+                case .failure(let error):
+                    if let issue {
+                        saveFailed = true
+                        entries[clip.id] = ShelfEntry(state:.busy)
+                        notice = issue
+                        review.phase = .failed(issue)
+                    } else if job.progress.cancelling {
+                        review.phase = .cancelled
+                    } else { review.phase = .failed(error.localizedDescription) }
+                case .success(let entry):
+                    if screen.capture?.folder == clip.folder || screen.archive?.id == clip.id {
+                        screen.returnToPreview()
+                    }
+                    if plan.adopting != nil {
+                        if latest == clip.mkv { latest = nil }
+                        if case let .saved(summary) = exportPage?.outcome, summary.file == clip.mkv { exportPage = nil }
+                    }
+                    entries[clip.id] = entry
+                    review.phase = .stored(plan.movie)
+                }
+                guard take?.id == clip.id, inReview else { return }
+                // A storage change deliberately preserves the ID and path.
+                // Recreate the decoder even though bindPlayer would reuse it.
+                let folder = ready?.state.canReview == true ? clip.folder : nil
+                player.load(clip:clip.id,folder:folder,duration:clip.duration,session:ready?.session)
+                if folder != nil {
+                    player.setEdited(edited)
+                    player.seek(position)
+                    reviewDraft.selectedNote = note
+                }
+            }
+        }
     }
 
     var canFreeSpace: Bool {

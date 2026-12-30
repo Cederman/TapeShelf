@@ -85,6 +85,7 @@ For a bug, reproduce it on the base commit first. Add a regression test when pra
 | Chapters and timeline flags | `make test-recorder test-review-export test-interface` | Check the opening, detected and possible starts, playhead picture and saved edits. Rescan across a dropout and check that Smart Trim stays unchanged. Use `make test-mkv` for embedded chapters. |
 | Review or export | `make test-editor test-preview test-review-export test-long-review` | [Rehearse the editor](docs/DEVELOPMENT.md#playable-archive). Play and scrub before export. Check cut boundaries, restored drafts and the original media inventory. |
 | Recording folders or Finder | `make test-projects test-recorder test-reconnect` | Check one Archive entry after a move, explicit relinking for copies, missing media, project saves and recovery. |
+| Consolidate Recording | `make test-consolidation test-source test-editor test-permanent-trim` | Check [one editable MKV](docs/DEVELOPMENT.md#consolidate-a-recording), exact original bytes, recovery, Undo and chapter updates. |
 | Lossless MKV | `make test-mkv test-projects` | Check the chapter structure, PNGs, packet times, decoded picture and sound, cancellation and replacement. Check seeking in two players separately. |
 | Navigation and UI load | `make test-navigation test-ui-load` | Check movement between pages and recording while the interface is busy. |
 | Performance | `make test-responsiveness` | Use the same Mac, window size and fixture. Report median and p95 before and after. |

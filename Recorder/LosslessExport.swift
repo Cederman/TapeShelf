@@ -3,10 +3,7 @@ import Foundation
 import CryptoKit
 import Darwin
 
-struct MKVMarker: Codable, Equatable, Sendable {
-    let startMS: Int
-    let title: String
-
+extension MKVMarker {
     // The first recovered part can begin well after session zero. Concat
     // starts that part at zero. All subsequent offsets use journal times.
     static func snapshot(_ chapters: [ApprovedChapter], origin: Int, end: Int) throws -> [Self] {
@@ -89,6 +86,7 @@ struct MKVExport: Sendable {
     func space(for parts: [SegmentInfo], replacing prior: Existing?) throws -> Space {
         var result = Space(chapters:markers.count)
         for part in parts {
+            if part.slice != nil, result.movie > 0 { continue }
             var file = stat()
             guard lstat(SegmentPaths(folder,part).master.path,&file) == 0, file.st_mode & S_IFMT == S_IFREG else {
                 throw ArchiveError("Check the original file for \(part.stem).")
@@ -196,14 +194,24 @@ struct MKVProbe: Decodable {
     let chapters: [Chapter]?
 
     static func read(_ file: URL, tools: MediaTools, media: RecordingFormat, markers: [MKVMarker]? = nil,
-                     pictures: [MKVPicture] = []) throws -> [Stream] {
+                     pictures: [MKVPicture] = [], fromMaster: Bool = false, job: ReviewJob = ReviewJob()) throws -> [Stream] {
         var fields = "stream=codec_type,codec_name,time_base,field_order,sample_aspect_ratio,pix_fmt,color_range,color_space,color_primaries,color_transfer,extradata_hash,sample_rate,width,height,channels"
         if media.clock == .sessionPTS { fields += ",avg_frame_rate" }
         fields += ":stream_disposition=attached_pic:stream_tags=filename,mimetype"
         if markers != nil { fields += ":chapter=time_base,start:chapter_tags=title,THUMBNAIL" }
-        let json = try tools.text(tools.probe,["-v","error","-protocol_whitelist","file","-f","matroska",
-            "-show_data_hash","sha256","-show_entries",fields,"-of","json",file.path])
-        guard let probe = try? JSONDecoder().decode(Self.self,from:Data(json.utf8)), probe.streams.count == 2+pictures.count else {
+        var json = Data()
+        let failure = "Couldn’t read the MKV tracks and chapters."
+        try job.stream(tools.probe,["-v","error","-protocol_whitelist","file","-f","matroska",
+            "-show_data_hash","sha256","-show_entries",fields,"-of","json",file.path],failure:failure) { pipe in
+            while let block = try pipe.read(upToCount:65_536), !block.isEmpty {
+                try job.check()
+                guard json.count+block.count <= 8_388_608 else { throw ArchiveError(failure) }
+                json.append(block)
+            }
+        }
+        guard let probe = try? JSONDecoder().decode(Self.self,from:json), probe.streams.count >= 2,
+              fromMaster ? probe.streams.dropFirst(2).allSatisfy({ $0.disposition?.attached_pic == 1 }) :
+                probe.streams.count == 2+pictures.count else {
             throw ArchiveError("Stream copy needs one picture track and one stereo sound track.")
         }
         let video = probe.streams[0], sound = probe.streams[1]
@@ -355,7 +363,6 @@ extension ReviewJob {
         }
         guard try request.existing() == replacing else { throw ArchiveError("Check the existing MKV and choose Replace to export again.") }
         let parts = session.segments
-        let tools = try MediaTools.locate()
         let needed = try request.space(for:parts,replacing:replacing).required
         func checkSpace() throws {
             guard try space(root) > needed else {
@@ -363,6 +370,36 @@ extension ReviewJob {
             }
         }
         try checkSpace()
+        let stage = root.appendingPathComponent(".MKV-\(UUID().uuidString)",isDirectory:true)
+        try LocalStore.directory(stage)
+        var keepStage = false
+        defer { if !keepStage { try? FileManager.default.removeItem(at:stage) } }
+        let temp = stage.appendingPathComponent("Movie.mkv")
+        let verified = try buildMKV(request,session:session,stage:stage,temp:temp,checkSpace:checkSpace,status:status)
+        try beforePublish()
+        let current = try ArchiveSession.read(folder)
+        guard current.finished, current.id == request.id, current.mediaKey == request.key,
+              try MediaStamp(temp) == verified else {
+            throw ArchiveError("The recording changed. Check the original files before exporting again.")
+        }
+        try request.publish(temp,replacing:replacing,job:self,keepStage:&keepStage)
+        return destination
+    }
+
+    // Both workflows verify the same output. Only an ordinary export
+    // publishes here. Consolidation already owns the source lease and
+    // must keep cancellation open until the editable indexes are safe.
+    func buildMKV(_ request: MKVExport, session: ArchiveSession, stage: URL, temp: URL,
+                  adopting: URL? = nil, protect: Bool = false, checkSpace: () throws -> Void,
+                  status: (String) -> Void) throws -> MediaStamp {
+        let folder = request.folder, parts = session.segments
+        let tools = try MediaTools.locate()
+        if let master = session.master {
+            status("Checking the original MKV…")
+            try master.verify(in:folder,progress:{ done in
+                update(.checkSource,done,100,"Reading the original MKV · \(done)%",lossless:true)
+            },check:check)
+        }
         var list = "ffconcat version 1.0\n"
         var format: [MKVProbe.Stream]?
         var covered = Set<Int>()
@@ -378,9 +415,11 @@ extension ReviewJob {
             let files = SegmentPaths(folder,part)
             do {
                 try ensureIntegrity(files,part)
-                let streams = try MKVProbe.read(files.master,tools:tools,media:part.media)
-                guard format == nil || streams == format else { throw ArchiveError("The track settings differ from the first part.") }
-                format = streams
+                if session.master == nil || i == 0 {
+                    let streams = try MKVProbe.read(files.master,tools:tools,media:part.media,fromMaster:session.master != nil,job:self)
+                    guard format == nil || streams == format else { throw ArchiveError("The track settings differ from the first part.") }
+                    format = streams
+                }
                 let rows = try PacketInfo.checkedRows(files.journal,part:part)
                 guard rows.contains(where:{ $0.pts == 0 }) else { throw ArchiveError("The first packet has no matching start time.") }
                 // Compare marker times with the union of actual sound and
@@ -398,6 +437,7 @@ extension ReviewJob {
                         next += 1
                     }
                 }
+                if session.master != nil { continue }
                 let path = files.master.path
                 guard !path.contains("\n"), !path.contains("\r") else { throw ArchiveError("Remove line breaks from the recording folder name.") }
                 list += "file 'file:" + path.replacingOccurrences(of:"'",with:"'\\''") + "'\n"
@@ -415,14 +455,14 @@ extension ReviewJob {
             throw ArchiveError("Move “\(request.markers[missing].title)” out of the gap in the recording.")
         }
         try checkSpace()
-        let stage = root.appendingPathComponent(".MKV-\(UUID().uuidString)",isDirectory:true)
-        try LocalStore.directory(stage)
-        var keepStage = false
-        defer { if !keepStage { try? FileManager.default.removeItem(at:stage) } }
-        let temp = stage.appendingPathComponent("Movie.mkv")
-        let playlist = stage.appendingPathComponent("Parts.ffconcat")
-        try LocalStore.save(Data(list.utf8),to:playlist)
-        var args = MediaTools.base + ["-stats_period","0.2","-progress","pipe:1","-copyts","-protocol_whitelist","file","-f","concat","-safe","0","-i",playlist.path]
+        var args = MediaTools.base + ["-stats_period","0.2","-progress","pipe:1","-copyts","-protocol_whitelist","file"]
+        if session.master != nil {
+            args += ["-f","matroska","-i",folder.appendingPathComponent(RecordingMaster.filename).path]
+        } else if adopting == nil {
+            let playlist = stage.appendingPathComponent("Parts.ffconcat")
+            try LocalStore.stage(Data(list.utf8),at:playlist)
+            args += ["-f","concat","-safe","0","-i",playlist.path]
+        }
         var pictures = [MKVPicture]()
         if request.markers.isEmpty { args += ["-map_metadata","-1","-map_chapters","-1"] }
         else {
@@ -432,23 +472,35 @@ extension ReviewJob {
                 update(.checkSource,parts.count+count,preparation,"Making thumbnails · \(count) saved",lossless:true)
             }
             let metadata = stage.appendingPathComponent("Chapters.ffmetadata")
-            try LocalStore.save(request.metadata(pictures),to:metadata)
+            try LocalStore.stage(request.metadata(pictures),at:metadata)
             args += ["-protocol_whitelist","file","-f","ffmetadata","-i",metadata.path,"-map_metadata","1","-map_chapters","1"]
         }
         for picture in pictures { args += ["-attach",picture.name] }
         if !pictures.isEmpty { args += ["-metadata:s:t","mimetype=image/png"] }
         args += ["-map_metadata:s","-1","-map","0:v:0","-map","0:a:0","-c","copy","-field_order:v",session.media.order,
                  "-avoid_negative_ts","disabled","-f","matroska",temp.path]
-        update(.copy,0,request.duration,"Picture & sound",lossless:true)
-        status("Copying the full picture and sound…")
-        try stream(tools.ffmpeg,args,directory:stage,failure:"Couldn’t write the MKV. Check free space and the capture parts.") {
-            readProgress($0,stage:.copy,total:request.duration,detail:"Picture & sound")
+        if let adopting {
+            status("Checking the existing Full MKV…")
+            try TrimFiles.clone(adopting,to:temp)
+        } else {
+            update(.copy,0,request.duration,"Picture & sound",lossless:true)
+            status("Copying the full picture and sound…")
+            try stream(tools.ffmpeg,args,directory:stage,failure:"Couldn’t write the MKV. Check free space and the capture parts.") {
+                readProgress($0,stage:.copy,total:request.duration,detail:"Picture & sound")
+            }
         }
         try check()
+        let handle = try MasterMap.open(temp)
+        guard try MediaStamp(temp,handle:handle).exclusive, fchmod(handle.fileDescriptor,protect ? 0o400 : 0o600) == 0 else {
+            throw ArchiveError("Couldn’t protect the verified MKV.")
+        }
+        try handle.synchronize()
+        let stamp = try MediaStamp(temp,handle:handle)
+        try handle.close()
         update(.validate,0,parts.count*4+2,"Checking tracks and chapters",lossless:true)
         status("Checking the MKV…")
-        try MatroskaChapters.verify(temp,markers:request.markers,pictures:pictures,check:check)
-        guard try MKVProbe.read(temp,tools:tools,media:session.media,markers:request.markers,pictures:pictures) == format else {
+        try MatroskaChapters.verify(temp,markers:request.markers,pictures:pictures,duration:request.duration,check:check)
+        guard try MKVProbe.read(temp,tools:tools,media:session.media,markers:request.markers,pictures:pictures,job:self) == format else {
             throw ArchiveError("The MKV tracks differ from the capture.")
         }
         checked(0,of:parts.count,detail:"Checking packet times")
@@ -461,16 +513,7 @@ extension ReviewJob {
             try ensureIntegrity(SegmentPaths(folder,part),part)
         }
         checked(4*parts.count,of:parts.count,detail:"Saving MKV")
-        let handle = try FileHandle(forWritingTo:temp)
-        try handle.synchronize()
-        try handle.close()
-        guard chmod(temp.path,0o600) == 0 else { throw ArchiveError("Couldn’t protect the verified MKV.") }
-        try beforePublish()
-        let current = try ArchiveSession.read(folder)
-        guard current.finished, current.id == request.id, current.mediaKey == request.key else {
-            throw ArchiveError("The recording changed. Check the original files before exporting again.")
-        }
-        try request.publish(temp,replacing:replacing,job:self,keepStage:&keepStage)
-        return destination
+        guard try MediaStamp(temp) == stamp else { throw ArchiveError("The MKV changed during verification.") }
+        return stamp
     }
 }

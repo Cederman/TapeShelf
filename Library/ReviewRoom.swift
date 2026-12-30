@@ -14,11 +14,12 @@ struct ReviewRoom: View {
         height < 240 || (height < 330 && state == .missing && model.alternate == nil)
     }
     private var state: TakeState { model.entry(for:clip)?.state ?? .missing }
+    private var singleMovie: Bool { model.entry(for:clip)?.session?.master != nil }
     private var heading: String {
         switch state {
         case .missing: return "Locate the recording"
         case .changed: return "Find this recording"
-        case .unfinished,.incomplete: return "Recover this clip"
+        case .unfinished,.incomplete: return singleMovie ? "Locate the complete recording" : "Recover this clip"
         case .busy: return "Saving this clip"
         case .review,.ready: return "Check the recording"
         }
@@ -32,6 +33,7 @@ struct ReviewRoom: View {
             "Reconnect the drive and refresh, or choose the folder you moved."
         case .changed: return "Choose the recording folder containing the matching originals."
         case .unfinished,.incomplete:
+            if singleMovie { return "The recording MKV or its indexes are incomplete. Locate a backup of the whole recording folder." }
             if model.screen.previewBundle { return "Use Tape Shelf to recover this recording or locate a complete folder." }
             if model.screen.camera != nil { return "Choose Elgato Video Capture in Viewfinder to open recovery tools, or locate a complete folder." }
             return "Open the recovery tools or locate a complete recording folder."
@@ -54,7 +56,7 @@ struct ReviewRoom: View {
                     .help("Remove the entire tape from Archive. Its recording files stay on disk.")
             }
         case .unfinished,.incomplete:
-            if model.screen.camera == nil {
+            if !singleMovie && model.screen.camera == nil {
                 Button("Open in Viewfinder") { model.restore(clip) }.disabled(editingRange)
             }
             Button("Locate Recording…") { model.locate(clip) }.buttonStyle(DeckButton(compact:true)).disabled(editingRange)

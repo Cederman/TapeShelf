@@ -46,6 +46,7 @@ struct MoviePreflight {
 
 struct ExportSheet: View {
     @ObservedObject var model: ShelfModel
+    @ObservedObject private var desk: ReviewDesk
     let clip: TakeLink
     @State private var scope: ExportScope
     @State private var range: ClipRange
@@ -64,6 +65,7 @@ struct ExportSheet: View {
 
     init(model: ShelfModel, clip: TakeLink, scope: ExportScope) {
         self.model = model
+        self.desk = model.reviewDraft.desk
         self.clip = clip
         _scope = State(initialValue:scope)
         _range = State(initialValue:clip.trim)
@@ -81,7 +83,7 @@ struct ExportSheet: View {
         let folder = scope == .full ? clip.recordingFolder : options.destination ?? clip.exports
         return Destination(folder:folder,lossless:scope == .full,refresh:refresh)
     }
-    private var fixture: Bool { model.reviewDraft.desk.fixture }
+    private var fixture: Bool { desk.fixture }
     private var space: ExportSpace? { checked == destination ? try? result?.get() : nil }
     private var canStart: Bool {
         !fixture && model.canReviewOriginal && space?.enough == true && model.take == clip
@@ -224,12 +226,24 @@ struct ExportSheet: View {
             RangeEditor(duration:clip.duration,trim:$range)
             Button("Full Clip") { range = ClipRange() }.disabled(!range.trimmed)
         case .full:
-            Text(clip.edits.removals.isEmpty
-                 ? "Creates a full-size movie with the current recording’s picture, sound and chapter times."
-                 : "Creates another full-size movie. It includes all sections still marked Excluded.")
+            Text(model.recordingMKV == nil
+                 ? "Export MKV saves a separate full-size movie with the original picture, sound and chapter times."
+                 : "Your recording already uses one MKV. Export saves a separate full-size copy.")
                 .font(style.body.weight(.medium)).foregroundStyle(Enamel.gold).fixedSize(horizontal:false,vertical:true)
+            if clip.portable && model.alternate == nil {
+                if desk.readingLog || desk.loadingFilm || desk.findingScenes {
+                    Text("Recording options will be available when Tape Shelf finishes reading the tape.")
+                        .font(style.label).fixedSize(horizontal:false,vertical:true)
+                } else if model.recordingMKV == nil {
+                    Text("To keep one MKV and continue editing, choose Consolidate Recording.")
+                        .font(style.label).fixedSize(horizontal:false,vertical:true)
+                } else if model.needsChapterUpdate {
+                    Text("Choose Update MKV Chapters to save the current chapters in the recording itself.")
+                        .font(style.label).fixedSize(horizontal:false,vertical:true)
+                }
+            }
             if !clip.edits.removals.isEmpty {
-                Text("To preview your cuts, close Export and choose Edited. To shorten the original, choose Delete Excluded Parts above the timeline.")
+                Text("The full movie includes all excluded sections. Choose Edited MP4 to apply your cuts.")
                     .font(style.label).fixedSize(horizontal:false,vertical:true)
             }
             ForEach(plan.markers,id:\.startMS) { marker in
@@ -353,7 +367,10 @@ struct ExportSheet: View {
     }
 
     private var action: String {
-        if scope == .full { return space?.existing == nil ? "Export MKV" : "Replace MKV…" }
+        if scope == .full {
+            if model.recordingMKV != nil { return space?.existing == nil ? "Export Copy" : "Replace Export…" }
+            return space?.existing == nil ? "Export MKV" : "Replace MKV…"
+        }
         return scope == .edited ? "Export Edited MP4" : "Export Excerpt"
     }
 
@@ -396,6 +413,20 @@ struct ExportSheet: View {
                     if advanced { advanced = false } else { dismiss() }
                 }.keyboardShortcut(.cancelAction)
                 Spacer()
+                if scope == .full && clip.portable && model.alternate == nil {
+                    if let movie = model.recordingMKV, !model.needsChapterUpdate {
+                        Button("Show Recording MKV") { NSWorkspace.shared.activateFileViewerSelecting([movie]) }
+                            .buttonStyle(DeckButton(compact:true)).disabled(fixture)
+                    } else {
+                        Button(model.consolidationAction) {
+                            model.reviewDraft.consolidationID = clip.id
+                            dismiss()
+                        }
+                        .buttonStyle(DeckButton(compact:true))
+                        .disabled(!model.canConsolidate(fromExport:true) || model.take != clip)
+                        .help("Review the change first. The full recording and your editable project stay together.")
+                    }
+                }
                 Button(action) { export() }
                     .buttonStyle(DeckButton(finish:.primary,compact:true))
                     .disabled(!canStart || (try? plan.get()) == nil)

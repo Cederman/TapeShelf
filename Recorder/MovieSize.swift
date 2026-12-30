@@ -38,16 +38,18 @@ struct MovieSize {
             try job.check()
             let file = SegmentPaths(request.folder,sample.part).master
             guard RecordingFolder.regular(file) else { throw ArchiveError(failure) }
+            let input = try MasterInput(file,part:sample.part,check:job.check)
             let offset = sample.range.lowerBound-sample.part.startMS
-            let args = MediaTools.base + ["-protocol_whitelist","file","-ss","\(offset)ms","-f","matroska","-i",file.path,
+            let args = MediaTools.base + ["-protocol_whitelist","fd","-ss","\(offset)ms","-f","matroska","-i","fd:",
                                           "-t","\(sample.range.count)ms"] + options.mp4Encoding +
                        ["-movflags","frag_keyframe+empty_moov","-f","mp4","pipe:1"]
-            try job.stream(tools.ffmpeg,args,failure:failure) { pipe in
+            try job.stream(tools.ffmpeg,args,source:input.source,failure:failure) { pipe in
                 while let data = try pipe.read(upToCount:64*1024), !data.isEmpty {
                     try job.check()
                     bytes += data.count
                 }
             }
+            try input.confirm()
             sampled += sample.range.count
         }
         guard bytes > 0, sampled > 0,
