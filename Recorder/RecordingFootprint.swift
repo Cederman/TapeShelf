@@ -151,7 +151,7 @@ struct RecordingFootprint {
 
     // Archive already measured these files. Only prorate parts that cross
     // a cut, since a blank stretch can take much less space than a scene.
-    func trimEstimate(for map: ReviewMap) -> TrimEstimate? {
+    func trimEstimate(for map: ReviewMap, copying: Bool = false) -> TrimEstimate? {
         guard complete, !parts.isEmpty, linkedBytes.isEmpty, map.sourceLength == length,
               !map.joins.isEmpty, ordinaryBytes < Int64.max else { return nil }
         var saving: Int64 = 0, staging: Int64 = 0, longest: Int64 = 0, mixed = 0, whole = 0
@@ -166,9 +166,9 @@ struct RecordingFootprint {
                 mixed += 1
                 let estimate = Int64(Double(part.size)*Double(kept)/Double(duration))
                 saving += part.size-estimate
-                staging += estimate
+                staging = Self.add(staging,estimate)
                 longest = max(longest,part.raw)
-            } else if consolidated {
+            } else if consolidated || copying {
                 staging = Self.add(staging,part.size)
             }
         }

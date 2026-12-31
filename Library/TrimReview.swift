@@ -198,10 +198,15 @@ struct TrimReviewSheet: View {
         exclusions(plan)
         VStack(alignment:.leading,spacing:6) {
             Text(outcome(plan))
-            Text(plan.session.master == nil
-                 ? "No export or full copy is needed. Earlier exports stay as they are. The space your drive frees may vary."
-                 : "The shorter recording will use numbered files again. Choose Consolidate Recording to combine them. Earlier exports stay as they are.")
-                .foregroundStyle(Enamel.muted)
+            Group {
+                if plan.source.copiesFiles {
+                    Text("Keep the drive connected. Tape Shelf needs about \(StorageText.size(plan.workspace)) free to copy and verify the footage you keep. Earlier exports stay as they are.")
+                } else if plan.session.master == nil {
+                    Text("No export or full copy is needed. Earlier exports stay as they are. The space your drive frees may vary.")
+                } else {
+                    Text("The shorter recording will use numbered files again. Choose Consolidate Recording to combine them. Earlier exports stay as they are.")
+                }
+            }.foregroundStyle(Enamel.muted)
             if plan.original.trim.trimmed {
                 Text("Your In and Out points only set the excerpt. They don’t select what gets deleted.")
             }

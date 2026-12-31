@@ -29,6 +29,8 @@ Open **Plan** beside Record (⇧⌘R). In a narrow window look for the drive ico
 
 **Save Storage** closes Plan and keeps just the folder and **Keep free** setting. The folder lasts until you quit. Tape Shelf remembers **Keep free** next time you open it. **Cancel** leaves both settings unchanged.
 
+For an external drive, use a local APFS or exFAT volume. After reopening Tape Shelf, select the folder again in **Plan** and hover over **Record** to check the destination. Try at least 30 seconds before a long transfer. **Checked** should advance once the first part closes and passes verification. An MKV can appear in Finder before it passes that check.
+
 To use a title, timer or **Capture Again** for this take, choose **Start Recording** or **Arm Recording** in Plan. Both actions also save your storage settings.
 
 **Estimated size** is how much the checked parts might take up. Tape Shelf uses the median size per minute from the latest suitable PAL recording in Archive with the same compression. It needs at least four checked parts of ten seconds or longer with both picture and sound, evidence of playback and less than half the readings on the adapter’s blue screen. A short blank ending has little effect on the median.
@@ -76,7 +78,7 @@ As soon as a picture arrives, you can [start AirPlay](ARCHIVE.md#watch-on-an-air
 - **Mark Moment** and **Save Still** use the recorded picture on the Mac. **Go Live** brings the Mac and TV back to the incoming signal. The TV can lag by a few seconds.
 - **Pause Recording**, **Resume Recording** and **Stop Recording…** control capture. Tape Shelf asks before changing capture during Replay. If recording finishes while you watch, Replay continues from the same place. **Back to Live** then ends TV playback before showing the camera again.
 
-The recorder gets priority. If it falls behind, Tape Shelf drops optional playback first. You can try again when it catches up. Other tapes are available in Archive once recording ends.
+If the drive falls behind, Tape Shelf gives recording priority. Replay can stop and the viewfinder can skip updates while the recorder catches up. A pause in the preview alone won’t tell you whether the recording lost a frame. Watch **Checked** and [review any input warnings](#finish-and-watch) when the take finishes. Other tapes are available in Archive once recording ends.
 
 ## Estimate tape time
 
@@ -160,7 +162,7 @@ Every attempt gets a separate folder. Inside `Capture/`, Tape Shelf normally clo
 
 When recording finishes, check the chapter count beside the saved date. If you see **Partial scene scan**, open **Archive → Chapters** and choose **Find Scenes** or **Scan Again** to check the whole recording.
 
-Once checks finish, the folder also contains `Recording.tapeshelf`. Double-click it to review the recording. **Chapters** shows any [scene breaks](SMART-TRIM.md#find-chapters) found during capture. Check the names and positions before exporting. To keep one lossless MKV as your editable original, choose [Consolidate Recording…](SMART-TRIM.md#keep-one-editable-mkv) in Archive. **Export… → Full MKV** saves a separate movie beside the project. Both keep the interlaced picture and original sound. [Back up the whole folder](ARCHIVE.md#move-or-back-up).
+Once checks finish, the folder also contains `Recording.tapeshelf`. Double-click it to review the recording. **Chapters** shows any [scene breaks](SMART-TRIM.md#find-chapters) found during capture. Check the names and positions before exporting. On APFS, choose [Consolidate Recording…](SMART-TRIM.md#keep-one-editable-mkv) in Archive to keep one lossless MKV as your editable original. **Export… → Full MKV** saves a separate movie beside the project. Both keep the interlaced picture and original sound. [Check the export destination](ARCHIVE.md#export-a-movie) and [back up the whole folder](ARCHIVE.md#move-or-back-up).
 
 By default the MP4 uses 768 × 576 square pixels at 50 frames/s. The top field first assumption matched a short PAL test. Check motion and speech on other tapes before a long transfer. The timing report estimates the difference between the capture clocks. Only watching a recognizable movement with matching sound can establish whether it looks in sync.
 
@@ -171,6 +173,7 @@ By default the MP4 uses 768 × 576 square pixels at 50 frames/s. The top field f
 - **Blue picture** means the adapter may be sending its own idle pattern. Check [playback](PLAYBACK.md) and stop the tape if necessary. A high frame count alone cannot identify recorded material.
 - **Lost USB connection** → press **STOP** on the Panasonic. Keep the window open. The app retries a released USB connection and restores the previous controls when possible. Check the picture, then use **Resume** to continue an interrupted recording or **Stop… → Finish Recording** to end it. If the driver could not release USB, finish the capture before quitting and reopening. The tape cannot be paused by the Mac.
 - **Storage or file warning** → stop the Panasonic, let checks finish and keep the original folder. Use the folder icon (**Open Capture…**) to choose the recording folder or its `Capture` subfolder. If offered, choose **Recover…** and select a local destination with room. Recovery works on a new copy. Review the report for the last readable packet and missing sections. Never discard the original on the strength of the status alone.
+- **The capture queue filled** → stop the player. A drive can pause long enough to fill the buffer even when it copies large files quickly. Check **Report** for errors on individual parts. If the verified time is zero, keep the entire folder, including the `.incoming.mkv` files and their indexes. Choose **Recover…** and save the copy on the Mac’s internal drive. Before another long transfer, make a short test recording and watch for **Checked** to advance after the first part closes.
 
 **Saved · check playback** means the files passed their checks but the app could not confirm tape playback. Check the actual scene before leaving a transfer running.
 

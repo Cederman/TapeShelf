@@ -124,7 +124,10 @@ struct WriteOptions {
     var ffv1Coder = FFV1Coder.rice
     var resumeOnPlayback = false
     var segmentMS = 15_000
-    var memoryLimit = 48*1024*1024
+    // About 4.8 s of PAL and stereo PCM. Yield optional work at the
+    // usual 12 MiB so the extra headroom is available for disk flushes.
+    var memoryLimit = 96*1024*1024
+    var busyThreshold: Int { min(memoryLimit/4,12*1024*1024) }
     var storageReserve: Int64 = StorageBudget.minimumReserve
     var space: (URL) throws -> Int64 = LocalStore.free
     var simulatedDelayUS: UInt32 = 0
@@ -176,6 +179,7 @@ final class CaptureWriter: @unchecked Sendable {
     private var limitToken: DispatchWorkItem?
     private var limitGeneration = 0
     private var queued = 0
+    private var peakBacklog = 0
     private var closing = false
     private var began = false
     private let root: URL
@@ -209,7 +213,6 @@ final class CaptureWriter: @unchecked Sendable {
     private var suspendedAt: Int?
     private var sleepInterruption = false
     private var lastTrackMS = [String:Int]()
-    private var peakBacklog = 0
     private var mediaFailure: String?
     private var captureLog: CaptureLog?
     private var lastFreeBytes: Int64?
@@ -243,7 +246,7 @@ final class CaptureWriter: @unchecked Sendable {
 
     var recording: Bool { lock.withLock { accepting } }
     var armed: Bool { lock.withLock { waiting } }
-    var canRender: Bool { lock.withLock { queued < options.memoryLimit/2 } }
+    var canRender: Bool { lock.withLock { queued < options.busyThreshold*2 } }
 
     private func logFailure() {
         let issue = "Recording log incomplete. Keep the packet indexes and check the report."
@@ -474,7 +477,7 @@ final class CaptureWriter: @unchecked Sendable {
     }
 
     // A monitor may share an immutable packet only after it has a place in
-    // the writer queue. Leave three quarters of that queue for disk stalls.
+    // the writer queue. Leave at least three quarters for disk stalls.
     enum Admission {
         case idle, accepted(IncomingBlock), busy
     }
@@ -530,6 +533,7 @@ final class CaptureWriter: @unchecked Sendable {
             return .busy
         }
         queued += length
+        peakBacklog = max(peakBacklog,queued)
         let packet = makePacket()
         io.async { [self] in
             defer { lock.withLock { queued -= length } }
@@ -539,7 +543,7 @@ final class CaptureWriter: @unchecked Sendable {
             if options.simulatedDelayUS > 0 { usleep(options.simulatedDelayUS) }
             do { try accept(packet) } catch { abort(error) }
         }
-        if queued >= options.memoryLimit/4 { priority.protect(); return .busy }
+        if queued >= options.busyThreshold { priority.protect(); return .busy }
         return .accepted(packet)
     }
 
@@ -862,7 +866,6 @@ final class CaptureWriter: @unchecked Sendable {
         progress.receivedMS = latestMS
         progress.backlogBytes = lock.withLock { queued }
         progress.stagingBytes = pendingEncodingBytes + Int64(current?.part.bytes ?? 0)
-        peakBacklog = max(peakBacklog,progress.backlogBytes)
         progress.checked = session.segments.filter(\.verified).count
         progress.verifiedMS = session.verifiedMS
         progress.pendingMS = session.segments.reduce(0) { $0 + ($1.verified ? 0 : $1.duration) } + (current?.part.duration ?? 0)
@@ -1165,7 +1168,7 @@ final class CaptureWriter: @unchecked Sendable {
             row.videoFrames = progress.video
             row.pcmFrames = progress.audio
             row.verifiedMS = session.verifiedMS
-            row.queueBytes = peakBacklog
+            row.queueBytes = lock.withLock { peakBacklog }
             row.clock = session.clockEvidence
         }
         if session.captureLog?.issue != nil && progress.phase == .verified {

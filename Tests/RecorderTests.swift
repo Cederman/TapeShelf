@@ -489,6 +489,11 @@ final class Reports: @unchecked Sendable {
         print("PASS abrupt child exit with the final frame truncated. All three whole frames verified in a new recovery folder.")
     }
     static func main() throws {
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--recording-volume" {
+            do { try recordingVolumeChecks(in:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)) }
+            catch { print("FAIL",error.localizedDescription); exit(1) }
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--projects" { try ProjectTests.run(); return }
         if CommandLine.arguments.dropFirst().first == "--mkv" { try MKVTests.run(); return }
         if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--interrupt-mkv" {

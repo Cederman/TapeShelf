@@ -25,12 +25,15 @@ import Foundation
         var catalog: FamilyCatalog
         var clip: TakeLink { catalog.tapes[0].takes[0] }
         var plan: PermanentTrim { get throws { try PermanentTrim(clip:clip) } }
-        init(_ template: URL, cuts: [Range<Int>], chapter: Int? = nil, notes: Bool = false) throws {
+        init(_ template: URL, cuts: [Range<Int>], chapter: Int? = nil, notes: Bool = false, volume: URL? = nil) throws {
             directory = template.appendingPathComponent("Case-"+UUID().uuidString,isDirectory:true)
             try LocalStore.directory(directory)
-            let root = directory.appendingPathComponent(fixture)
+            let media = volume?.appendingPathComponent(directory.lastPathComponent) ?? directory
+            if volume != nil { try LocalStore.directory(media) }
+            let root = media.appendingPathComponent(fixture)
             try fm.copyItem(at:template.appendingPathComponent(fixture),to:root)
             let source = root.appendingPathComponent("Capture")
+            if volume != nil { withExtendedLifetime(try DiskLease(source)) {} }
             var session = try ArchiveSession.read(source)
             if notes {
                 session.moments.append(ArchiveMark(atMS:60_000,name:"Captured"))
@@ -276,11 +279,17 @@ import Foundation
     }
 
     private static func interrupt(_ args: [String]) throws {
-        guard args.count == 5, let run = UUID(uuidString:args[2]), let test = UUID(uuidString:args[3]) else { throw ArchiveError("Invalid trial") }
+        guard [5,6].contains(args.count), let run = UUID(uuidString:args[2]), let test = UUID(uuidString:args[3]) else { throw ArchiveError("Invalid trial") }
         let sandbox = build.appendingPathComponent("Trim-"+run.uuidString).appendingPathComponent("Case-"+test.uuidString)
         let db = CatalogStore(directory:sandbox.appendingPathComponent("Catalog"))
         let shelf = try db.load(), take = shelf.tapes[0].takes[0]
-        try check(take.recordingFolder.path == sandbox.appendingPathComponent(fixture).path && take.title == "Timeline rehearsal")
+        var media = sandbox
+        if args.count == 6 {
+            let volume = URL(fileURLWithPath:args[5],isDirectory:true)
+            try check(volume.lastPathComponent == "Trim-"+run.uuidString)
+            media = volume.appendingPathComponent(sandbox.lastPathComponent)
+        }
+        try check(take.recordingFolder.path == media.appendingPathComponent(fixture).path && take.title == "Timeline rehearsal")
         let plan = try PermanentTrim(clip:take)
         _ = try plan.apply(to:shelf,store:db,job:ReviewJob(),status:{ status in
             if args[4] == "staging" && status.part == 5 { _exit(23) }
@@ -290,14 +299,17 @@ import Foundation
         throw ArchiveError("Interruption missed")
     }
 
-    private static func crash(_ root: URL) throws {
-        for step in ["staging","prepared","capture","project","catalog","cleanup"] {
-            let trial = try Trial(root,cuts:[15_000..<30_000],chapter:45_000)
-            let before = try trial.plan.inventory
+    private static func crash(_ root: URL, volume: URL? = nil) throws {
+        for step in ["staging","prepared","parked","capture","project","catalog","cleanup"] {
+            let trial = try Trial(root,cuts:[15_000..<30_000],chapter:45_000,volume:volume)
+            let plan = try trial.plan, before = plan.inventory
+            if step == "parked" && !plan.source.copiesFiles { continue }
+            let original = try LocalStore.hash(trial.clip.document!)
             let child = Process()
             child.executableURL = URL(fileURLWithPath:CommandLine.arguments[0])
             child.arguments = ["--interrupt",String(root.lastPathComponent.dropFirst(5)),
                                String(trial.directory.lastPathComponent.dropFirst(5)),step == "cleanup" ? "catalog" : step]
+            if let volume { child.arguments?.append(volume.path) }
             try child.run()
             child.waitUntilExit()
             try check(child.terminationStatus == 23 && trial.store.hasPendingTrim)
@@ -306,8 +318,23 @@ import Foundation
                 let folders = try fm.contentsOfDirectory(at:trial.clip.recordingFolder,includingPropertiesForKeys:nil)
                     .filter { $0.lastPathComponent.hasPrefix(".TapeShelf-") }
                 try check(folders.count == 1)
-                try check(try TrimInventory(root:folders[0]) == before)
-                try fm.removeItem(at:folders[0].appendingPathComponent("Capture/Part-00001.csv"))
+                let name = plan.source.copiesFiles ? CopyTrim.parked : "Capture"
+                try check(try TrimInventory(root:folders[0],keeping:before.document,captureName:name) == before)
+                try fm.removeItem(at:folders[0].appendingPathComponent(name+"/Part-00001.csv"))
+            }
+            if step == "parked" {
+                // Recovery must not adopt a foreign directory in the empty slot.
+                let surprise = trial.clip.folder.appendingPathComponent("Unrelated")
+                try LocalStore.directory(trial.clip.folder)
+                try LocalStore.stage(Data([1,2,3]),at:surprise)
+                try reject("changed") { try trial.store.resumeTrim() }
+                try check(trial.store.hasPendingTrim)
+                try check(try Data(contentsOf:surprise) == Data([1,2,3]))
+                try fm.removeItem(at:surprise)
+                try check(rmdir(trial.clip.folder.path) == 0)
+            }
+            if step == "catalog" && plan.source.copiesFiles {
+                try checkDamagedCopy(trial,plan:plan)
             }
             var stale = try trial.store.load()
             let pending = try trial.store.pendingClip(in:stale)
@@ -325,17 +352,46 @@ import Foundation
             try check(saved.edits.chapters.first?.atMS == (committed ? 30_000 : 45_000))
             try check(saved.edits.cuts.isEmpty == committed)
             try check(try saved.matches(ArchiveSession.read(saved.folder)))
-            try check(try (TrimInventory(root:saved.recordingFolder) == before) != committed)
+            let snapshot = try TrimInventory(root:saved.recordingFolder)
+            try check((snapshot.withDocument(before.document) == before) != committed)
+            if !committed {
+                try check(try LocalStore.hash(saved.document!) == original)
+                if !plan.source.copiesFiles { try check(snapshot == before) }
+            }
             try check(try fm.contentsOfDirectory(atPath:saved.recordingFolder.path).allSatisfy { !$0.hasPrefix(".TapeShelf-") })
             try check(!trial.store.hasPendingTrim)
         }
-        print("PASS abrupt process exit while staging, after verification, after each swap and after updating the catalog. Resumed partial cleanup.")
+        print("PASS abrupt process exit while staging, after verification, during replacement and after updating the catalog. Resumed partial cleanup.")
+    }
+
+    // Even when the catalog selects the new version, do not release the
+    // originals if its payload has changed without a change in size or mtime.
+    private static func checkDamagedCopy(_ trial: Trial, plan: PermanentTrim) throws {
+        let journal: TrimTransaction = try LocalStore.load(trial.store.pendingTrim)
+        let stage = TrimTransaction.folder(trial.clip.recordingFolder,token:journal.token)
+        let previous = stage.appendingPathComponent(CopyTrim.parked+"/Part-00001.mkv")
+        let installed = trial.clip.folder.appendingPathComponent("Part-00001.mkv")
+        let byte = try Data(contentsOf:installed)[0]
+        var saved = stat()
+        try check(lstat(installed.path,&saved) == 0 && chmod(installed.path,0o600) == 0)
+        func overwrite(_ value: UInt8) throws {
+            let file = try FileHandle(forWritingTo:installed)
+            try file.write(contentsOf:Data([value]))
+            try check(futimens(file.fileDescriptor,[saved.st_atimespec,saved.st_mtimespec]) == 0)
+            try file.close()
+        }
+        try overwrite(byte ^ 1)
+        try reject("Part-00001") { try trial.store.resumeTrim() }
+        try check(trial.store.hasPendingTrim)
+        try check(try LocalStore.hash(previous) == plan.session.segments[0].masterSHA256)
+        try overwrite(byte)
+        print("PASS changed copy with its timestamp restored blocked cleanup and kept the original.")
     }
 
     // Transport stamps are integer ms. Place the picture 4 ms before
     // its tick and a stereo packet across each edit, with the PCM clock
     // 16 samples ahead of the rounded stamp. Use unequal channel values.
-    private static func offsetPAL(_ root: URL) throws {
+    private static func offsetPAL(_ root: URL, volume: URL? = nil) throws {
         let template = root.appendingPathComponent("Offset")
         try LocalStore.directory(template)
         let capture = try RecordingFolder.create(at:template.appendingPathComponent(fixture))
@@ -376,7 +432,7 @@ import Foundation
         try session.finishRecording(in:capture)
         try check(session.lengthMS == 3_001)
         for cut in [1_000..<3_001,0..<1_000,1_000..<2_000] {
-            var item = try Trial(template,cuts:[cut])
+            var item = try Trial(template,cuts:[cut],volume:volume)
             let result = try item.apply(expected:3_001-cut.count)
             let sealed = result.segments[0]
             var expected = samples
@@ -394,12 +450,55 @@ import Foundation
             if cut.upperBound == 3_001 {
                 try check(rows.last(where: { !$0.video })?.length == 320*4 && rows.last(where:\.video)?.sessionMS == 956)
             }
-            if cut.upperBound == 2_000 {
+            if cut.upperBound == 2_000 && volume == nil {
                 let request = try MKVExport(clip:item.clip,session:result)
                 try ReviewJob().exportMKV(request)
             }
         }
-        print("PASS off-grid range-coded PAL, partial final tick, leading, interior and trailing stereo packet slicing and MKV.")
+        print("PASS off-grid range-coded PAL, partial final tick, leading, interior and trailing stereo packet slicing.")
+    }
+
+    // The local shelf stays on the Mac. Only a fresh copy of the generated
+    // recording goes on the selected drive, just as in a real capture.
+    private static func volumeTrim(_ root: URL, on volume: URL) throws {
+        let cuts = [22_000..<41_000]
+        var trial = try Trial(root,cuts:cuts,chapter:64_000,notes:true,volume:volume)
+        let movie = trial.clip.exports.appendingPathComponent("Before.mp4")
+        try fm.createDirectory(at:trial.clip.exports,withIntermediateDirectories:true)
+        let older = Data("Earlier export".utf8)
+        try LocalStore.save(older,to:movie)
+        let original = try decoded(root.appendingPathComponent(fixture+"/Capture"),omitting:cuts)
+        let plan = try trial.plan
+        if plan.source.copiesFiles {
+            let clone = plan.source.footprint.trimEstimate(for:plan.timeline.map)!
+            try check(plan.workspace > clone.workspace)
+            try reject("enough room") { _ = try PermanentTrim(clip:trial.clip,space:{ _ in plan.workspace }) }
+            try reject("APFS") { _ = try RecordingOriginal(clip:trial.clip) }
+            let job = ReviewJob()
+            try reject("cancel") {
+                _ = try plan.apply(to:trial.catalog,store:trial.store,job:job,status:{ if $0.part == 3 { job.cancel() } })
+            }
+            try check(!trial.store.hasPendingTrim)
+            try check(try TrimInventory(root:trial.clip.recordingFolder) == plan.inventory)
+        }
+        let result = try trial.apply(expected:73_000)
+        try check(try decoded(trial.clip.folder,omitting:[]) == original,"Retained picture or PCM differs")
+        try check(try Data(contentsOf:movie) == older)
+        try check(result.segments[3].masterSHA256 == plan.session.segments[3].masterSHA256)
+        try check(result.captureLog?.retained == [0..<22_000,41_000..<92_000])
+        try check(trial.clip.edits.chapters.first?.atMS == 45_000 && trial.clip.moments.first?.atMS == 29_000)
+        print("PASS drive trim, decoded picture and stereo samples, chapters, bookmarks, notes, exports and log.")
+
+        // Two separate exclusions leave a short stretch over a file boundary.
+        // Keep the chapter there, and the final seconds after the second cut.
+        let pair = [36_000..<43_960,47_000..<83_960]
+        var short = try Trial(root,cuts:pair,chapter:44_000,volume:volume)
+        let kept = try decoded(short.clip.folder,omitting:pair)
+        let shortened = try short.apply(expected:47_080)
+        try check(try decoded(short.clip.folder,omitting:[]) == kept,"Two cuts changed retained picture or PCM")
+        try check(shortened.captureLog?.retained == [0..<36_000,43_960..<47_000,83_960..<92_000])
+        try check(short.clip.edits.chapters.first?.atMS == 36_040)
+        print("PASS two exclusions kept the short section, its chapter and the tail with matching picture and stereo samples.")
     }
 
     static func main() throws {
@@ -413,6 +512,18 @@ import Foundation
         }
         try EditorFixture.generate(in:root,withLog:true)
         defer { try? fm.removeItem(at:root) }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--trim-volume" {
+            let target = URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true).resolvingSymlinksInPath()
+            let volume = target.appendingPathComponent(root.lastPathComponent,isDirectory:true)
+            try LocalStore.directory(volume)
+            defer { try? fm.removeItem(at:volume) }
+            do {
+                try volumeTrim(root,on:volume)
+                try offsetPAL(root,volume:volume)
+                try crash(root,volume:volume)
+            } catch { fputs("FAIL \(error.localizedDescription)\n",stderr); throw error }
+            return
+        }
         do {
             try offsetPAL(root)
             try savings(root)

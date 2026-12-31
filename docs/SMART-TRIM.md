@@ -55,13 +55,18 @@ For a long ending, find the last frame you want to keep. Leave a little room aft
 1. Open the original clip in **Archive**. Use **Q** to exclude everything before the current frame or **W** to exclude everything after it. For a scene in the middle, [split twice and exclude the section](#cut-by-hand). Repeat for other scenes.
 2. Watch **Edited** and check the joins. Look at **all the coral stripes**. Select any section you want back and choose **Restore**. The playhead, the current selection, suggested cuts and excerpt In and Out points do not choose what gets deleted.
 3. Check **Delete Excluded Parts…** above the timeline. The estimate updates when you exclude or restore a section. Click the button to review the recording and the length you’ll keep. Expand the details for exact times and temporary space. Adjacent exclusions at the end appear together as one ending. **Cancel** or **Esc** returns to the editor.
-4. Confirm permanent deletion only if you can give up every excluded section on this clip. Keep the drive connected. You can cancel during verification. Once Tape Shelf starts updating Archive, **Undo** and **Restore** cannot recover that footage.
+4. [Back up the whole folder](ARCHIVE.md#move-or-back-up) before confirming permanent deletion. Keep the drive connected. You can cancel until Tape Shelf starts updating Archive. After that, **Undo** and **Restore** cannot recover the deleted footage.
 
 The same clip reopens with a shorter clock. A cut from 0:22 to 0:41 makes the old 0:41 frame appear at 0:22. A chapter at 1:04 moves to 0:45. Saved chapters and bookmarks inside an exclusion block the cut. Adjust the boundary or move the marker first. Earlier movies and other clips stay as they were. A future **Full MKV** contains only the footage left in this recording.
 
-This needs a finished, verified PAL project with its original files on a local APFS drive. For numbered recordings, Tape Shelf shares storage for intact parts and writes only the media needed at the cuts. For a [consolidated MKV](#keep-one-editable-mkv), permanent deletion needs temporary space for the retained footage. The shorter recording uses numbered files again. You can consolidate it once the cut finishes. It checks picture, sound and the project before updating Archive. A cut across a signal gap may need a nearby frame. The size change measures recording files. Backups, disk snapshots and shared files can reduce the space the drive frees.
+Use a finished, verified PAL project on a local drive. Temporary space depends on the drive format.
 
-If work is interrupted, reconnect the same drive and choose **Refresh** in Archive. Keep the project and its hidden temporary files in place until the check finishes.
+- **APFS** can share storage for intact numbered parts. Tape Shelf writes new media at the cuts.
+- **exFAT** needs Tape Shelf 1.5 or later. Allow space on the same drive for a copy of the footage you keep, plus room to process the cuts. Tape Shelf checks the shorter recording again before releasing the old files. Even a small cut can take several minutes.
+
+Trimming a [consolidated MKV](#keep-one-editable-mkv) needs temporary space for the retained footage on either drive. The shorter recording uses numbered files again. Consolidation still requires APFS. A cut across a signal gap may need a nearby frame. The size change measures recording files. Backups, disk snapshots and shared files can reduce the space the drive frees.
+
+If work is interrupted, reconnect the same drive to the same Mac and choose **Add → Refresh** in Archive. Keep the project and its hidden temporary files together. The recording can briefly appear missing during a folder change. Let Tape Shelf check which version to keep before moving any files.
 
 ## Check an interrupted take
 
@@ -112,6 +117,8 @@ Choose this when you want one playable movie and still want to edit the recordin
 Chapters, cuts and notes still save in the project. Choose **Update MKV Chapters…** to put changed chapter names, times and pictures in the MKV for other players. The update verifies a replacement movie and needs temporary space again. Exclusions stay reversible. Choose **Edited MP4** for a copy with your cuts applied.
 
 ## Export the full recording as MKV
+
+The export goes beside the project. If you recorded on exFAT, follow the [instructions for exporting from an external drive](ARCHIVE.md#export-a-movie) first.
 
 Choose **Export… → Full MKV** and review the extra space required before choosing **Export MKV** or **Export Copy**. The count matches the cards, including Chapter 1. An empty list produces a movie without chapters. The MKV keeps the full interlaced picture and original sound. Smart Trim cuts, a saved range and MP4 settings have no effect on it.
 

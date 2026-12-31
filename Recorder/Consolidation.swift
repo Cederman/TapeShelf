@@ -76,7 +76,7 @@ struct Consolidation: Sendable {
     }
 
     private func stage(_ stage: URL, job: ReviewJob, checkSpace: () throws -> Void,
-                       status: (PermanentTrim.Progress) -> Void, checkpoint: (Step) throws -> Void) throws -> (Swap,Swap.Pins) {
+                       status: (PermanentTrim.Progress) -> Void, checkpoint: (Step) throws -> Void) throws -> (Swap,TrimInventory.Pins) {
         let output = stage.appendingPathComponent("Capture",isDirectory:true)
         let target = output.appendingPathComponent(RecordingMaster.filename)
         let session = source.session
@@ -135,7 +135,7 @@ struct Consolidation: Sendable {
         let expected = try LocalStore.jsonBytes(next)
         try LocalStore.stage(expected,at:manifest)
         let new = try TrimInventory(root:stage,keeping:source.inventory.document)
-        let pins = try Swap.Pins(clip,inventory:new,staged:output)
+        let pins = try TrimInventory.Pins(clip,inventory:new,staged:output)
         try checkpoint(.mapped)
         let checked = try ArchiveSession.read(output)
         guard try LocalStore.readIndex(manifest) == expected, try MediaStamp(target) == verified,
@@ -219,7 +219,7 @@ struct Consolidation: Sendable {
         try LocalStore.syncFolder(store.directory,strict:true)
         let lock = try DiskLease(output)
         defer { withExtendedLifetime(lock) {} }
-        let original = try Swap.Pins(clip,inventory:source.inventory)
+        let original = try TrimInventory.Pins(clip,inventory:source.inventory)
         try checkpoint(.building)
         let (swap,replacement) = try stage(work,job:job,checkSpace:checkSpace,status:status,checkpoint:checkpoint)
         try recheck(catalog,store:store)
@@ -258,52 +258,6 @@ extension Consolidation {
         let evidence: [String:String]
         let adopting: TrimStamp?
 
-        // File modification times can be restored by a copy utility. Pin
-        // change times too, from before hashing until the final removal.
-        struct Pins {
-            let folder: URL
-            let document: URL
-            let project: MediaStamp
-            let files: [String:MediaStamp]
-
-            init(_ clip: TakeLink, inventory: TrimInventory, staged: URL? = nil) throws {
-                guard let url = clip.document else { throw changed }
-                document = url
-                project = try MediaStamp(url)
-                folder = staged ?? clip.folder
-                var stamps = [String:MediaStamp]()
-                for (name,file) in inventory.files where name != ".DS_Store" && file.size > 0 {
-                    stamps[name] = try MediaStamp(folder.appendingPathComponent(name))
-                }
-                files = stamps
-            }
-
-            func check(_ name: String) throws {
-                if let original = files[name], try MediaStamp(folder.appendingPathComponent(name)) != original {
-                    throw changed
-                }
-            }
-
-            func confirm() throws {
-                guard try MediaStamp(document) == project else { throw changed }
-                for name in files.keys { try check(name) }
-            }
-
-            func beforeRemoval(_ name: String) throws {
-                guard try MediaStamp(document) == project else { throw changed }
-                try check(ArchiveSession.indexName)
-                try check(RecordingMaster.filename)
-                try check(name)
-                // Recheck the winning map just before releasing its part.
-                // Replacing a single master requires every map to be intact.
-                if name == RecordingMaster.filename { try confirm() }
-                else if name.hasSuffix(".mkv") {
-                    let stem = String(name.dropLast(4))
-                    for suffix in [".tsmap",".csv",".json"] { try check(stem+suffix) }
-                }
-            }
-        }
-
         private func verify(_ clip: TakeLink, keeping target: TrimInventory, index: String,
                             status: (String) -> Void) throws -> ArchiveSession {
             let folder = clip.folder
@@ -340,7 +294,7 @@ extension Consolidation {
         // The user explicitly chose to move this exact export. The verified
         // clone is already installed. Quarantine by exclusive rename before
         // unlinking, so a replacement at the public path is never deleted.
-        private func finishMove(clip: TakeLink, stage: URL, master: RecordingMaster, original: TrimStamp, pins: Pins,
+        private func finishMove(clip: TakeLink, stage: URL, master: RecordingMaster, original: TrimStamp, pins: TrimInventory.Pins,
                                 checkpoint: (Step) throws -> Void, status: (String) -> Void) throws {
             let root = clip.recordingFolder, movie = clip.mkv
             let held = stage.appendingPathComponent("VerifiedExport.mkv")
@@ -391,7 +345,7 @@ extension Consolidation {
             try LocalStore.syncFolder(root,strict:true)
             if let stage { try LocalStore.syncFolder(stage,strict:true) }
             try checkpoint(.synced)
-            let pins = try Pins(clip,inventory:keep)
+            let pins = try TrimInventory.Pins(clip,inventory:keep)
             let session = try verify(clip,keeping:keep,index:switched ? newIndex : oldIndex,status:status)
             try pins.confirm()
             guard let stage else { return }

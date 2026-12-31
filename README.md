@@ -30,7 +30,7 @@ If the warning is about an unverified developer and you trust the download, try 
 
 ## Your first recording
 
-1. Open **Viewfinder** (⌘1), select **Composite** and check the folder and free space in **Plan** (⇧⌘R). Choose **Save Storage** if you changed the settings. Otherwise choose **Cancel**.
+1. Open **Viewfinder** (⌘1), select **Composite** and check the folder and free space in **Plan** (⇧⌘R). You can record to a local APFS or exFAT drive. Choose **Save Storage** if you changed the settings. The folder stays selected until you quit.
 2. Try a short section. Press **Play** on the player, check the picture and meters, then press **Record** (⌘R) on the Mac. The recording clock should advance. **⇧⌘L** mutes the Mac. Both audio channels still record.
 3. Choose **Stop… → Finish Recording**. Stop the player separately. Keep the drive connected through verification.
 4. Choose **Review in Archive** and press **Space**. Check picture and sound. For a full pass, start recording on the Mac before pressing Play on the player.
@@ -57,9 +57,9 @@ Open a recording in **Archive**. Drag the playhead, then choose **Add Chapter** 
 
 After your first cut, choose **Edited** to watch the shorter version on your Mac. Tape Shelf saves the edits in the project and plays the original files directly. Excluding a scene from a 50 GB recording leaves the 50 GB on disk.
 
-To [free up space without exporting](docs/SMART-TRIM.md#free-up-space-without-exporting), look above the timeline. **Delete Excluded Parts…** shows how much space you could free. Click it to review all the striped sections on the open clip. The final confirmation permanently deletes them from the original recording. This works on finished PAL projects on a local APFS drive.
+To [free up space without exporting](docs/SMART-TRIM.md#free-up-space-without-exporting), look above the timeline. **Delete Excluded Parts…** shows how much space you could free. Click it to review all the striped sections on the open clip. The final confirmation permanently deletes them from the original recording. This works on finished PAL projects on local APFS and exFAT drives. On exFAT, allow room for a temporary copy of the footage you keep.
 
-To [keep one editable MKV](docs/SMART-TRIM.md#keep-one-editable-mkv), open the clip and choose **… → Consolidate Recording…**. Tape Shelf checks every part before replacing the numbered movies with one lossless `Capture/Recording.mkv`. Keep the whole recording folder together and open `Recording.tapeshelf` to edit.
+To [keep one editable MKV](docs/SMART-TRIM.md#keep-one-editable-mkv), open the clip on a local APFS drive and choose **… → Consolidate Recording…**. Tape Shelf checks every part before replacing the numbered movies with one lossless `Capture/Recording.mkv`. Keep the whole recording folder together and open `Recording.tapeshelf` to edit.
 
 Use **Export…** (⌘E) when you want a separate file. **Edited MP4** applies your cuts and moves chapters to match. **Excerpt MP4** takes a range from the original. **Full MKV** includes everything still in the recording, even sections marked **Excluded**, and needs space for another full-size movie.
 

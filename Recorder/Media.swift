@@ -69,7 +69,7 @@ struct MediaTools: Sendable {
         _ = try text(probe,["-v","error","-version"],timeout:10)
     }
 
-    private func commands(_ part: SegmentInfo, _ paths: SegmentPaths, temp: URL) -> ([String],[String]) {
+    private func commands(_ part: SegmentInfo, _ paths: SegmentPaths) -> ([String],[String]) {
         let media = part.media
         var encode = Self.base+["-copyts","-protocol_whitelist","file","-f","matroska","-i",paths.staging.path]
         if part.videoFrames > 0 {
@@ -91,12 +91,14 @@ struct MediaTools: Sendable {
         // agreement with FFV1 frames, including on FFmpeg 8.1.3.
         var remux = Self.base+["-copyts","-f","matroska","-i","pipe:0","-map","0","-c","copy"]
         if part.videoFrames > 0 { remux += ["-field_order:v",media.order] }
-        remux += ["-avoid_negative_ts","disabled","-f","matroska",temp.path]
+        // Keep the seekable file we opened exclusively, including its MKV cues.
+        remux += ["-avoid_negative_ts","disabled","-f","matroska","fd:"]
         return (encode,remux)
     }
 
-    func encode(_ part: SegmentInfo, paths: SegmentPaths, temp: URL, keepingFree: Int64? = nil) throws {
-        let (encArgs,outputArgs) = commands(part,paths,temp:temp)
+    @discardableResult
+    func encode(_ part: SegmentInfo, paths: SegmentPaths, temp: URL, keepingFree: Int64? = nil) throws -> MediaStamp {
+        let (encArgs,outputArgs) = commands(part,paths)
         var muxArgs = outputArgs
         if let floor = keepingFree {
             // Recheck on the encoder lane, including when a queue of parts
@@ -109,6 +111,8 @@ struct MediaTools: Sendable {
             // short output cannot pass packet counts and read-back hashes.
             muxArgs.insert(contentsOf:["-fs",String(room-16_000_000)],at:muxArgs.count-1)
         }
+        let handle = try LocalStore.writer(temp)
+        defer { try? handle.close() }
         let enc = Process(), mux = Process(), bridge = Pipe()
         let log = paths.folder.appendingPathComponent("." + UUID().uuidString + ".log")
         let err = try LocalStore.writer(log)
@@ -122,6 +126,7 @@ struct MediaTools: Sendable {
         enc.arguments = encArgs; mux.arguments = muxArgs
         enc.standardOutput = bridge
         mux.standardInput = bridge
+        mux.standardOutput = handle
         try mux.run()
         do { try enc.run() } catch {
             try? bridge.fileHandleForWriting.close()
@@ -141,9 +146,10 @@ struct MediaTools: Sendable {
             throw ArchiveError("Encoding stopped. Incoming data was kept. " + String(reason.prefix(260)))
         }
         try? FileManager.default.removeItem(at:log)
-        let handle = try FileHandle(forWritingTo: temp)
         try handle.synchronize()
+        let stamp = try MediaStamp(temp,handle:handle)
         try handle.close()
+        return stamp
     }
 
     func verify(_ part: SegmentInfo, movie: URL, journal: URL) throws {
@@ -206,15 +212,21 @@ struct MediaTools: Sendable {
 
     func finalize(_ part: SegmentInfo, folder: URL, keepingFree: Int64? = nil) throws -> SegmentInfo {
         let paths = SegmentPaths(folder,part)
-        let temp = folder.appendingPathComponent("." + part.stem + "-" + UUID().uuidString + ".pending.mkv")
+        // On volumes without exclusive rename, the part index commits the
+        // file. Replay and recovery can still use the spool until then.
+        let staged = LocalStore.supportsExclusiveRename(in:folder)
+        let output = staged ? folder.appendingPathComponent("." + part.stem + "-" + UUID().uuidString + ".pending.mkv")
+                            : paths.master
         var result = part
-        try encode(part,paths:paths,temp:temp,keepingFree:keepingFree)
-        try verify(part,movie:temp,journal:paths.journal)
-        result.masterSHA256 = try LocalStore.hash(temp)
+        let stamp = try encode(part,paths:paths,temp:output,keepingFree:keepingFree)
+        try verify(part,movie:output,journal:paths.journal)
+        result.masterSHA256 = try LocalStore.hash(output)
+        guard try MediaStamp(output) == stamp else { throw ArchiveError("The part changed during verification.") }
         result.verified = true
         result.error = nil
-        guard chmod(temp.path,0o400) == 0 else { throw ArchiveError("Could not protect the checked master.") }
-        try LocalStore.publish(temp,to:paths.master)
+        guard chmod(output.path,0o400) == 0 else { throw ArchiveError("Could not protect the checked master.") }
+        if staged { try LocalStore.publish(output,to:paths.master) }
+        else { try LocalStore.syncFolder(folder) }
         try LocalStore.json(result,at:paths.index)
         return result
     }

@@ -34,6 +34,13 @@ struct TrimStamp: Codable, Equatable, Sendable {
               info.st_nlink == 1, (0...Int64(1<<44)).contains(info.st_size) else {
             throw ArchiveError("Check \(url.lastPathComponent). Changing a recording requires regular files without links.")
         }
+        // An empty exFAT file has no allocated cluster. macOS gives it
+        // a different synthetic inode on each mount. Only the empty lease
+        // file gets this exception. Keep both timestamps, type and link
+        // checks, and acquire the actual lock again before recovery.
+        if info.st_size == 0, url.lastPathComponent == ".capture-lock", LocalStore.isExFAT(url) {
+            info.st_ino = 0
+        }
         id = TrimIdentity(info)
         size = info.st_size
         modified = TrimIdentity.Timestamp(info.st_mtimespec)
@@ -42,10 +49,10 @@ struct TrimStamp: Codable, Equatable, Sendable {
 
 struct TrimInventory: Codable, Equatable, Sendable {
     let directory: TrimIdentity
-    let document: TrimStamp
+    private(set) var document: TrimStamp
     let files: [String:TrimStamp]
-    init(root: URL, keeping project: TrimStamp? = nil) throws {
-        let capture = root.appendingPathComponent("Capture",isDirectory:true)
+    init(root: URL, keeping project: TrimStamp? = nil, captureName: String = "Capture") throws {
+        let capture = root.appendingPathComponent(captureName,isDirectory:true)
         directory = try TrimIdentity(directory:capture)
         document = try project ?? TrimStamp(root.appendingPathComponent(RecordingFolder.projectName))
         let names = try FileManager.default.contentsOfDirectory(atPath:capture.path)
@@ -54,6 +61,12 @@ struct TrimInventory: Codable, Equatable, Sendable {
             files[name] = try TrimStamp(capture.appendingPathComponent(name))
         }
         self.files = files
+    }
+
+    func withDocument(_ stamp: TrimStamp) -> Self {
+        var copy = self
+        copy.document = stamp
+        return copy
     }
 
     // Finder can write display preferences while a drive is open. This
@@ -84,18 +97,65 @@ struct TrimInventory: Codable, Equatable, Sendable {
         }
     }
 
+    // File modification times can be restored by a copy utility. Pin
+    // change times too, from before hashing until the final removal.
+    struct Pins {
+        let folder: URL
+        let document: URL
+        let project: MediaStamp
+        let files: [String:MediaStamp]
+
+        init(_ clip: TakeLink, inventory: TrimInventory, staged: URL? = nil) throws {
+            guard let url = clip.document else { throw RecordingOriginal.changed }
+            document = url
+            project = try MediaStamp(url)
+            folder = staged ?? clip.folder
+            var stamps = [String:MediaStamp]()
+            for (name,file) in inventory.files where name != ".DS_Store" && file.size > 0 {
+                stamps[name] = try MediaStamp(folder.appendingPathComponent(name))
+            }
+            files = stamps
+        }
+
+        func check(_ name: String) throws {
+            if let original = files[name], try MediaStamp(folder.appendingPathComponent(name)) != original {
+                throw RecordingOriginal.changed
+            }
+        }
+
+        func confirm() throws {
+            guard try MediaStamp(document) == project else { throw RecordingOriginal.changed }
+            for name in files.keys { try check(name) }
+        }
+
+        func beforeRemoval(_ name: String) throws {
+            guard try MediaStamp(document) == project else { throw RecordingOriginal.changed }
+            try check(ArchiveSession.indexName)
+            try check(RecordingMaster.filename)
+            try check(name)
+            // Recheck the winning map just before releasing its part.
+            // Replacing a single master requires every map to be intact.
+            if name == RecordingMaster.filename { try confirm() }
+            else if name.hasSuffix(".mkv") {
+                let stem = String(name.dropLast(4))
+                for suffix in [".tsmap",".csv",".json"] { try check(stem+suffix) }
+            }
+        }
+    }
+
     // Only the files already checked for this transaction may be retired.
     // A restart may find that a previous pass removed some of them.
-    func retire(in stage: URL, captureOnly: Bool = false, beforeRemoval: (String) throws -> Void = { _ in },
+    func retire(in stage: URL, captureOnly: Bool = false, captureName: String = "Capture",
+                projectName: String = RecordingFolder.projectName, beforeRemoval: (String) throws -> Void = { _ in },
                 didRemove: () throws -> Void = {}) throws {
-        let capture = stage.appendingPathComponent("Capture",isDirectory:true)
+        let capture = stage.appendingPathComponent(captureName,isDirectory:true)
         let fm = FileManager.default
         let names = Set(try fm.contentsOfDirectory(atPath:stage.path))
-        guard names.isSubset(of:captureOnly ? ["Capture"] : ["Capture",RecordingFolder.projectName]) else {
+        guard names.isSubset(of:captureOnly ? [captureName] : [captureName,projectName]) else {
             throw PermanentTrim.changed
         }
         var pending: [(URL,TrimStamp)] = []
-        if names.contains("Capture") {
+        if names.contains(captureName) {
             guard try TrimIdentity(directory:capture) == directory else { throw PermanentTrim.changed }
             for name in try fm.contentsOfDirectory(atPath:capture.path) {
                 let url = capture.appendingPathComponent(name)
@@ -103,14 +163,14 @@ struct TrimInventory: Codable, Equatable, Sendable {
                 pending.append((url,stamp))
             }
         }
-        if names.contains(RecordingFolder.projectName) {
-            let url = stage.appendingPathComponent(RecordingFolder.projectName)
+        if names.contains(projectName) {
+            let url = stage.appendingPathComponent(projectName)
             guard try TrimStamp(url) == document else { throw PermanentTrim.changed }
             pending.append((url,document))
         }
         // Retain every media file until the smaller files have retired.
         // Leave the directory lease in place until the very last unlink.
-        if captureOnly {
+        if captureOnly || captureName != "Capture" {
             func order(_ url: URL) -> Int {
                 if url.lastPathComponent == ".capture-lock" { return 2 }
                 return url.pathExtension == "mkv" ? 1 : 0
@@ -122,7 +182,7 @@ struct TrimInventory: Codable, Equatable, Sendable {
             guard try TrimStamp(url) == stamp, unlink(url.path) == 0 else { throw PermanentTrim.changed }
             try didRemove()
         }
-        if names.contains("Capture"), rmdir(capture.path) != 0 { throw PermanentTrim.changed }
+        if names.contains(captureName), rmdir(capture.path) != 0 { throw PermanentTrim.changed }
         guard rmdir(stage.path) == 0 else { throw PermanentTrim.changed }
     }
 }
@@ -139,7 +199,9 @@ struct TrimTransaction: Codable {
     // power loss while checking a long tape mustn't strand the spool.
     enum Phase: Codable {
         case building(source: TrimIdentity, scratch: TrimIdentity)
+        case copying(source: TrimInventory, scratch: TrimIdentity)
         case ready(old: TrimInventory, new: TrimInventory, newID: UUID)
+        case copied(CopyTrim)
         // Storage changes preserve the recording ID and project. Only
         // the live Capture directory can tell us if the swap happened.
         case makingMovie(source: TrimInventory, scratch: TrimIdentity, export: TrimStamp?)
@@ -149,7 +211,13 @@ struct TrimTransaction: Codable {
 
     func link(in catalog: FamilyCatalog) throws -> TakeLink {
         let old = catalog.positions(oldID)
-        if case let .ready(_,_,newID) = phase, let (i,j) = catalog.positions(newID) {
+        let replacement: UUID?
+        switch phase {
+        case let .ready(_,_,id): replacement = id
+        case let .copied(copy): replacement = copy.newID
+        default: replacement = nil
+        }
+        if let replacement, let (i,j) = catalog.positions(replacement) {
             guard old == nil else { throw PermanentTrim.changed }
             return catalog.tapes[i].takes[j]
         }
@@ -167,11 +235,17 @@ struct TrimTransaction: Codable {
         root.appendingPathComponent(".TapeShelf-\(token.uuidString)",isDirectory:true)
     }
 
+    func checkFolders(root: URL, stage: URL) throws {
+        guard try root.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString == volumeID,
+              try TrimIdentity(directory:root) == rootID, try TrimIdentity(directory:stage) == stageID else {
+            throw PermanentTrim.changed
+        }
+    }
+
     func exchange(_ name: String, root: URL) throws {
         let stage = Self.folder(root,token:token)
-        guard try root.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString == volumeID,
-              try TrimIdentity(directory:root) == rootID, try TrimIdentity(directory:stage) == stageID,
-              renamex_np(root.appendingPathComponent(name).path,stage.appendingPathComponent(name).path,UInt32(RENAME_SWAP)) == 0 else {
+        try checkFolders(root:root,stage:stage)
+        guard renamex_np(root.appendingPathComponent(name).path,stage.appendingPathComponent(name).path,UInt32(RENAME_SWAP)) == 0 else {
             throw ArchiveError("The disk couldn’t safely exchange the two versions of the recording.")
         }
         try LocalStore.syncFolder(root)
@@ -254,9 +328,16 @@ struct TrimTransaction: Codable {
         case let .building(source,scratch):
             guard try TrimIdentity(directory:clip.folder) == source else { throw PermanentTrim.changed }
             if exists { try discardScratch(stage,expected:scratch) }
+        case let .copying(source,scratch):
+            // A file in scratch could have been displaced from the source.
+            // Keep both sides when the original inventory no longer matches.
+            guard try TrimInventory(root:root) == source else { throw PermanentTrim.changed }
+            if exists { try discardScratch(stage,expected:scratch) }
         case let .ready(old,new,newID):
             try resolve(clip,stage:exists ? stage : nil,keep:clip.id == newID ? new : old,
                         other:clip.id == newID ? old : new)
+        case let .copied(change):
+            try change.resolve(clip,transaction:self,stage:exists ? stage : nil,status:status)
         }
         try LocalStore.syncFolder(root)
         guard unlink(store.pendingTrim.path) == 0 else { throw PermanentTrim.changed }
@@ -327,17 +408,24 @@ extension CatalogStore {
         defer { withExtendedLifetime(lease) {} }
         let saved: TrimTransaction = try LocalStore.load(pendingTrim)
         let clip = try saved.link(in:load(projects:false))
-        let locks = try [DiskLease(clip.recordingFolder,inspecting:true),DiskLease(clip.folder,inspecting:true)]
+        let stage = TrimTransaction.folder(clip.recordingFolder,token:saved.token)
+        var locks = [try DiskLease(clip.recordingFolder,inspecting:true)]
         defer { withExtendedLifetime(locks) {} }
-        let scratch = TrimTransaction.folder(clip.recordingFolder,token:saved.token).appendingPathComponent("Capture")
-        let other = RecordingFolder.directory(scratch) ? try DiskLease(scratch,inspecting:true) : nil
-        defer { withExtendedLifetime(other) {} }
+        var folders = [stage.appendingPathComponent("Capture")]
+        if case .copied = saved.phase {
+            // A drive can disappear between parking the old directory and
+            // installing the new one. There is no live Capture in that state.
+            folders += [clip.folder,stage.appendingPathComponent(CopyTrim.parked)]
+        } else { locks.append(try DiskLease(clip.folder,inspecting:true)) }
+        for folder in folders where RecordingFolder.directory(folder) {
+            locks.append(try DiskLease(folder,inspecting:true))
+        }
         try saved.finish(store:self)
     }
 }
 
 extension PermanentTrim {
-    enum Step { case prepared, capture, project, catalog }
+    enum Step { case prepared, parked, capture, project, catalog }
 
     func apply(to catalog: FamilyCatalog, store: CatalogStore, job: ReviewJob,
                status: (Progress) -> Void = { _ in }, checkpoint: (Step) throws -> Void = { _ in }) throws -> Receipt {
@@ -359,9 +447,11 @@ extension PermanentTrim {
         defer {
             if building {
                 if store.hasPendingTrim {
-                    if let saved: TrimTransaction = try? LocalStore.load(store.pendingTrim),
-                       saved.token == token, case .building = saved.phase {
-                        try? saved.finish(store:store)
+                    if let saved: TrimTransaction = try? LocalStore.load(store.pendingTrim), saved.token == token {
+                        switch saved.phase {
+                        case .building, .copying: try? saved.finish(store:store)
+                        default: break
+                        }
                     }
                 } else if (try? TrimIdentity(directory:stage)) == stageID {
                     // A failure before the journal was created can leave
@@ -372,8 +462,10 @@ extension PermanentTrim {
             }
         }
         try LocalStore.directory(capture)
-        var transaction = TrimTransaction(token:token,volumeID:volumeID,rootID:rootID,stageID:stageID,oldID:clip.id,
-            phase:.building(source:inventory.directory,scratch:try TrimIdentity(directory:capture)))
+        let scratch = try TrimIdentity(directory:capture)
+        let phase: TrimTransaction.Phase = source.copiesFiles ? .copying(source:inventory,scratch:scratch)
+            : .building(source:inventory.directory,scratch:scratch)
+        var transaction = TrimTransaction(token:token,volumeID:volumeID,rootID:rootID,stageID:stageID,oldID:clip.id,phase:phase)
         try transaction.record(in:store)
         let destinationLock = try DiskLease(capture)
         defer { withExtendedLifetime(destinationLock) {} }
@@ -394,22 +486,29 @@ extension PermanentTrim {
         if next.review?.clip == clip.id { next.review = nil }
         if next.replay?.clip == clip.id { next.replay = nil }
         try next.validate()
+        let copy = source.copiesFiles ? try CopyTrim(plan:self,stage:stage,new:new,newID:result.id) : nil
         try checkpoint(.prepared)
         try recheck(catalog,store:store)
         try job.check()
         var warning: String?
         try job.publish(lossless:true) {
             status(Progress(message:"Updating Archive…",committing:true))
-            transaction.phase = .ready(old:inventory,new:new,newID:result.id)
+            transaction.phase = copy.map(TrimTransaction.Phase.copied) ?? .ready(old:inventory,new:new,newID:result.id)
             try transaction.record(in:store)
             building = false
             do {
                 guard try TrimInventory(root:root) == inventory, try TrimInventory(root:stage) == new else { throw Self.changed }
-                try transaction.exchange("Capture",root:root)
-                try checkpoint(.capture)
-                try transaction.exchange(RecordingFolder.projectName,root:root)
+                if let copy {
+                    try copy.install(root:root,stage:stage,transaction:transaction,checkpoint:checkpoint)
+                } else {
+                    try transaction.exchange("Capture",root:root)
+                    try checkpoint(.capture)
+                    try transaction.exchange(RecordingFolder.projectName,root:root)
+                }
                 try checkpoint(.project)
-                guard try TrimInventory(root:root) == new, try TrimInventory(root:stage) == inventory,
+                if let copy { try copy.checkParked(stage) }
+                else { guard try TrimInventory(root:stage) == inventory else { throw Self.changed } }
+                guard try TrimInventory(root:root) == new,
                       CatalogStore.inspect(result).state.canReview else { throw Self.changed }
                 next = try store.commit(next,holding:lease)
                 try checkpoint(.catalog)
@@ -424,8 +523,11 @@ extension PermanentTrim {
                 next = saved
             }
             status(Progress(message:"Releasing the excluded files…",committing:true))
-            do { try transaction.finish(store:store) }
-            catch { warning = "The shorter recording is saved. Refresh Archive to finish releasing space." }
+            do { try transaction.finish(store:store,status:{ status(Progress(message:$0,committing:true)) }) }
+            catch {
+                warning = copy == nil ? "The shorter recording is saved. Refresh Archive to finish releasing space." :
+                    "Tape Shelf couldn’t finish the file checks or cleanup. Keep the whole recording folder and choose Refresh in Archive."
+            }
         }
         return Receipt(catalog:next,clip:result,entry:CatalogStore.inspect(result),reduction:before-after,warning:warning)
     }

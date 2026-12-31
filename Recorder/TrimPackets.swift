@@ -118,10 +118,43 @@ enum TrimFiles {
         }
     }
 
+    // Keep ownership of the destination descriptor throughout the copy.
+    // The part and log readers check the new bytes against the original
+    // checksums before either version can be selected for cleanup.
+    static func keep(_ source: URL, to target: URL, copying: Bool, check: () throws -> Void) throws {
+        guard copying else { return try clone(source,to:target) }
+        try check()
+        let stamp = try TrimStamp(source)
+        let fd = open(source.path,O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw PermanentTrim.changed }
+        let input = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer { try? input.close() }
+        var info = stat()
+        guard fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG, TrimIdentity(info) == stamp.id,
+              info.st_size == stamp.size else { throw PermanentTrim.changed }
+        guard try LocalStore.free(target.deletingLastPathComponent()) > stamp.size + 64_000_000 else {
+            throw PermanentTrim.space
+        }
+        let file = try LocalStore.writer(target)
+        defer { try? file.close() }
+        var left = stamp.size
+        while left > 0 {
+            try check()
+            guard let block = try input.read(upToCount:Int(min(left,1<<20))), !block.isEmpty else {
+                throw PermanentTrim.changed
+            }
+            try file.write(contentsOf:block)
+            left -= Int64(block.count)
+        }
+        try file.synchronize()
+        try file.close()
+        guard try TrimStamp(source) == stamp, try TrimStamp(target).size == stamp.size else { throw PermanentTrim.changed }
+    }
+
     // The compressed packets use part-relative time. Reuse them without
     // touching their bytes, and translate only the session clock.
     static func reuse(_ piece: TrimPiece, shift: Int, id: Int, from folder: URL, to output: URL,
-                      timeline: PermanentTimeline, check: () throws -> Void = {}) throws -> SegmentInfo {
+                      timeline: PermanentTimeline, copying: Bool, check: () throws -> Void = {}) throws -> SegmentInfo {
         var part = piece.part
         let original = SegmentPaths(folder,part)
         part.slice = nil
@@ -140,10 +173,11 @@ enum TrimFiles {
             try file.close()
             guard chmod(paths.master.path,0o400) == 0 else { throw PermanentTrim.changed }
         } else {
-            try clone(original.master,to:paths.master)
+            try keep(original.master,to:paths.master,copying:copying,check:check)
+            if copying, chmod(paths.master.path,0o400) != 0 { throw PermanentTrim.changed }
         }
         if shift == 0 {
-            try clone(original.journal,to:paths.journal)
+            try keep(original.journal,to:paths.journal,copying:copying,check:check)
         } else {
             var bytes = Data(PacketInfo.header.utf8)
             for row in piece.rows {

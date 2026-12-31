@@ -29,11 +29,7 @@ enum FullReviewTests {
         let fields = (0..<5).map(field)
         let pcm = Data(repeating:0,count:384*4)
         let notices = Reports()
-        // Feed faster than real time without triggering the recorder's
-        // protection for an overloaded disk or a long verification queue.
-        var options = WriteOptions()
-        options.memoryLimit = 160*1024*1024
-        options.segmentMS = 50_000
+        let options = WriteOptions(segmentMS:50_000)
         let writer = CaptureWriter(destination:root,profile:CaptureProfile(),options:options,sceneScan:scan,
                                    update:{ notices.add($0) })
         writer.begin()
@@ -63,10 +59,12 @@ enum FullReviewTests {
                     reading.meanLumaChange = 1
                 }
                 writer.observeInput(reading)
-                while progress.receivedMS < ms-500 {
-                    progress = notices.wait(.writing)
-                    guard !progress.done else { throw ArchiveError(progress.warning ?? "Recording stopped early") }
-                }
+            }
+            // Stay within half a second of the writer. A full second in
+            // one burst would suspend the quick scan this test depends on.
+            while progress.receivedMS < ms-500 {
+                progress = notices.wait(.writing)
+                guard !progress.done else { throw ArchiveError(progress.warning ?? "Recording stopped early") }
             }
         }
         writer.finish()

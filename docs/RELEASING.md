@@ -7,7 +7,7 @@
 | Command | Result |
 | --- | --- |
 | `make personal-app` | A local build for development. Read `.build/prepared-path` for its location. No publisher key or GitHub account is needed. |
-| `make release-pr` | Commits the staged changes, pushes the release branch and opens or updates the pull request on GitHub. |
+| `make release-pr` | Commits the staged changes, pushes the release branch and opens a pull request or reuses the existing one. |
 | `make prepare-release` | A signed candidate in `.build/candidates/v<version>-<commit>/`. It stays on this Mac. The command creates no tag, draft or push. |
 | `make release` | Checks the merged pull request and rebuilds from that commit. Creates a GitHub draft, checks the uploads and publishes. Requires the public repository and its owner. |
 
@@ -27,7 +27,7 @@ Only do this when a personal installation is requested. For the public disk imag
 
 Use an Apple silicon Mac running macOS 26 or later with the Xcode command line tools, Python 3.11 or later and libusb for the [test suite](../CONTRIBUTING.md#build-on-a-mac). Release builds also need the existing Ed25519 publisher key. Only the publisher needs GitHub CLI to publish. Keep the private key and its encrypted backup outside the checkout. The app carries the [public verification key](../Diagnostics/Info.plist). Losing the private key without a backup would require a separately trusted reinstall.
 
-1. Start a release branch from the latest public `main`. For example, use `git switch -c release/v1.4` and `make version VERSION=1.4`, substituting the next version in both commands. The build number must always increase, including a release that reverts a change. The first public release was 1.0, build 35.
+1. Start from the latest public `main`. Set `next` to the new version without the leading `v`. Run `git switch -c "release/v$next" main`, then `make version VERSION="$next"` once. The build number must always increase, including a release that reverts a change. The first public release was 1.0, build 35.
 2. Update [the release notes](RELEASE-NOTES.md) and their tagged installer, installation and source links. Keep the README download on `releases/latest/download/TapeShelf.dmg`.
 3. Review the code, build scripts and dependency changes. Check the [license](../LICENSE), [name and logo policy](BRANDING.md), [artwork](../Artwork/README.md) and [notices](../Packaging/Notices.md). Preserve upstream notices and the matching sources for every shipped binary.
 4. Run `make test test-docs test-publisher test-updates test-install test-quit` and the [checks for the changed areas](../CONTRIBUTING.md#choose-a-check-that-can-fail). Use `make test-release-media` to test the packaged encoders with generated video. Use a disposable catalog for any restart or recovery test.
@@ -35,11 +35,11 @@ Use an Apple silicon Mac running macOS 26 or later with the Xcode command line t
 
 ## Open and merge the release pull request
 
-After approval to push and open a pull request, sign in to GitHub CLI as the owner. Fill in the [PR template](../.github/pull_request_template.md) in `.build/pr-v1.4.md`, using the actual version. Remove the template comments and check the description for private details.
+After approval to push and open a pull request, sign in to GitHub CLI as the owner. Fill in the [PR template](../.github/pull_request_template.md) in `.build/pr-v${next}.md`, using the version you set above. Remove the template comments and check the description for private details.
 
 Run `make release-pr` on the release branch. It stops if you have unstaged changes or untracked files, or if you staged an ignored file. It commits the staged changes and pushes only the versioned branch. A retry reuses the open pull request. Stage any follow-up edits and run it again. Update the description on GitHub if the scope changes.
 
-Review the PR files and checks. Merge the exact head you checked. Switch to `main` and run `git pull --ff-only --no-tags origin main`. Confirm that `git status --short` is empty.
+Review the PR files and checks. Record the branch’s commit with `git rev-parse HEAD` and its file tree with `git rev-parse 'HEAD^{tree}'`. Merge the exact head you checked. Switch to `main` and run `git pull --ff-only --no-tags origin main`. Confirm that `HEAD` is the merge commit, its tree matches the reviewed tree and `git status --short` is empty.
 
 ## Build from the merged commit
 

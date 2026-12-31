@@ -211,16 +211,22 @@ struct RecordingProject: Codable, Equatable, Sendable {
 
     @discardableResult
     static func create(for session: ArchiveSession, in capture: URL, chapters: [TapeChapter] = []) throws -> TapeEdits {
-        let file = capture.deletingLastPathComponent().appendingPathComponent(RecordingFolder.projectName)
-        let temp = file.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).project")
-        defer { try? FileManager.default.removeItem(at:temp) }
+        let root = capture.deletingLastPathComponent()
+        let file = root.appendingPathComponent(RecordingFolder.projectName)
         var project = try Self(session)
         // Optional chapter analysis must never prevent saving the recording.
         var detected = TapeEdits()
         detected.addScenes(TapeScenes.recordingStarts(chapters),origin:project.originMS)
         if (try? detected.checked(duration:project.durationMS)) != nil { project.edits = detected }
-        try LocalStore.save(try project.bytes(),to:temp)
-        try LocalStore.publish(temp,to:file)
+        if LocalStore.supportsExclusiveRename(in:root) {
+            let temp = root.appendingPathComponent(".\(UUID().uuidString).project")
+            defer { try? FileManager.default.removeItem(at:temp) }
+            try LocalStore.stage(try project.bytes(),at:temp)
+            try LocalStore.publish(temp,to:file)
+        } else {
+            try LocalStore.stage(try project.bytes(),at:file)
+            try LocalStore.syncFolder(root)
+        }
         return project.edits
     }
 

@@ -57,7 +57,7 @@ Every entry carries `schemaVersion` (1), `seq` (starts at 1), `kind`, `sessionID
 | `disconnected`, `resumeRefused`, `resumeRequested` and `usbGap` | Input interruption, settings check, request and measured gap once input returns. A resume request alone does not establish that playback returned. |
 | `timing` | Track timing evidence in `reason` and a time or range. `clock` on samples and close reports `audioOffsetMS`, `largestOffsetMS`, `videoOffsetMS`, `videoSteps`, `batchedAudio` and optional `firstStepMS`. The original packets stay intact. |
 | `partOpened`, `partClosed`, `partVerified` and `partFailed` | Part number, range, counts, `damagedFrames`, `indexSHA256` or `masterSHA256` as available. Check the part and recording manifests for error details. |
-| `writerError`, `finishing` and `closed` | See `reason`, final counters, verification duration and the largest sampled backlog in `queueBytes`. A closed log may accompany an incomplete recording. Always check `Capture.json` and the report. |
+| `writerError`, `finishing` and `closed` | See `reason`, final counters and verification duration. The `closed` entry gives the largest queued payload in `queueBytes`. Older versions sampled it at progress updates and could miss a peak. A closed log may accompany an incomplete recording. Always check `Capture.json` and the report. |
 
 ### End watch
 
@@ -77,6 +77,7 @@ The `palIdleV1` warning and `reading.idleRunMS` are independent of these timers.
 - `profile.captureDevice`, `usbID` and `usbRevision` are optional device name, hexadecimal vendor/product pair and revision. No serial number is recorded. An older recording or a source with no device metadata may omit all three.
 - `diskReserveBytes` is the selected free-space floor. Samples can include `freeBytes`, extra `workingSpaceBytes` needed for finishing, `verifiedBytes` for checked parts and `measuredBytesPerMinute` normalized to a minute of verified media. These are bytes, independent of display units. Look for `control` with `storageLimitReached` for a protective stop. Verify the final manifest before treating the take as complete.
 - `verifiedBytes` counts MKV files and part indexes. The `bytes` field of a segment in `Capture.json` describes its uncompressed input. Don’t add it to the checked total.
+- Compare `closed.queueBytes` with `opened.queueLimitBytes`. Recording stops when the next packet won’t fit, so the peak can be below the limit. PAL video and stereo PCM arrive at about 20.9 MB/s. A gap in `loggedUTC` while `reading.endHostNS` advances regularly can indicate that the writer fell behind.
 
 ### Signal measurements
 
