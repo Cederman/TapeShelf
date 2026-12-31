@@ -22,10 +22,10 @@ struct PermanentTrim: Sendable {
     static let changed = RecordingOriginal.changed
     static let space = ArchiveError("There isn’t enough room to verify the shorter recording. Free some space on this drive first.")
 
-    init(clip: TakeLink) throws {
-        let source = try RecordingOriginal(clip:clip)
+    init(clip: TakeLink, space: (URL) throws -> Int64 = LocalStore.free) throws {
+        let source = try RecordingOriginal(clip:clip,allowExFAT:true)
         let timeline = try PermanentTimeline(source.original,session:source.session)
-        guard let estimate = source.footprint.trimEstimate(for:timeline.map) else {
+        guard let estimate = source.footprint.trimEstimate(for:timeline.map,copying:source.copiesFiles) else {
             throw ArchiveError("Check the recording files before removing footage.")
         }
         self.source = source
@@ -33,8 +33,18 @@ struct PermanentTrim: Sendable {
         wholeParts = estimate.whole
         mixedParts = estimate.mixed
         estimatedSaving = estimate.saving
-        workspace = estimate.workspace
-        guard try LocalStore.free(clip.recordingFolder) > workspace else { throw Self.space }
+        let extra = source.copiesFiles ? [CaptureLogInfo.filename,".DS_Store"].reduce(source.inventory.document.size) {
+            $0 + (source.inventory.files[$1]?.size ?? 0)
+        } : 0
+        let room = estimate.workspace.addingReportingOverflow(extra)
+        guard !room.overflow else { throw Self.space }
+        workspace = room.partialValue
+        guard try space(clip.recordingFolder) > workspace else {
+            if source.copiesFiles {
+                throw ArchiveError("There isn’t enough room on \(source.volume). Tape Shelf needs about \(StorageText.size(workspace)) free to copy and verify the footage you keep. Your edits are saved.")
+            }
+            throw Self.space
+        }
     }
 
     struct Receipt {
@@ -67,7 +77,7 @@ struct PermanentTrim: Sendable {
         var parts = [SegmentInfo]()
         var pending = [TrimPiece]()
         var format: [MKVProbe.Stream]?
-        var checkedClone = false
+        var checkedWholePart = false
         var lastPicture = -1, lastSound = -1
 
         func write() throws {
@@ -77,7 +87,8 @@ struct PermanentTrim: Sendable {
             let part: SegmentInfo
             let copied = pending.count == 1 && pending[0].shift != nil
             if copied, let shift = pending[0].shift {
-                part = try TrimFiles.reuse(pending[0],shift:shift,id:id,from:source,to:output,timeline:timeline,check:job.check)
+                part = try TrimFiles.reuse(pending[0],shift:shift,id:id,from:source,to:output,timeline:timeline,
+                                           copying:self.source.copiesFiles,check:job.check)
             } else {
                 status(Progress(message:"Shortening part \(pending[0].part.id) and checking picture and sound…"))
                 let raw = pending.reduce(Int64(0)) { $0 + Int64($1.part.bytes) }
@@ -86,13 +97,13 @@ struct PermanentTrim: Sendable {
             }
             let files = SegmentPaths(output,part)
             try job.ensureIntegrity(files,part)
-            if !copied || !checkedClone {
+            if !copied || !checkedWholePart {
                 let streams = try MKVProbe.read(files.master,tools:tools,media:.elgatoPAL)
                 guard format == nil || streams == format else {
                     throw ArchiveError("The shorter part uses different track settings. The original recording is intact.")
                 }
                 format = streams
-                if copied { checkedClone = true }
+                if copied { checkedWholePart = true }
             }
             let rows = try PacketInfo.checkedRows(files.journal,part:part)
             guard part.valid(id:id), rows.contains(where:{ $0.pts == 0 }),
@@ -148,11 +159,13 @@ struct PermanentTrim: Sendable {
                 throw ArchiveError("The recording log is incomplete. Check the original folder first.")
             }
             let name = CaptureLogInfo.filename
-            try TrimFiles.clone(source.appendingPathComponent(name),to:output.appendingPathComponent(name))
+            try TrimFiles.keep(source.appendingPathComponent(name),to:output.appendingPathComponent(name),
+                               copying:self.source.copiesFiles,check:job.check)
             _ = try CaptureLog.checkedHash(output,expected:hash)
         }
         if inventory.files[".DS_Store"] != nil {
-            try TrimFiles.clone(source.appendingPathComponent(".DS_Store"),to:output.appendingPathComponent(".DS_Store"))
+            try TrimFiles.keep(source.appendingPathComponent(".DS_Store"),to:output.appendingPathComponent(".DS_Store"),
+                               copying:self.source.copiesFiles,check:job.check)
         }
         let next = try timeline.session(session,parts:parts,in:output)
         let document = try timeline.project(original,session:next,in:output)

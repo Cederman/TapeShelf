@@ -80,7 +80,99 @@ extension RecorderTests {
         print("PASS Plan uses recent verified PAL sizes. Skipped short, mostly idle, incomplete, sparse and other-format captures.")
     }
 
+    static func recordingVolumeChecks(in root: URL) throws {
+        let directory = root.appendingPathComponent("Recording test \(UUID())",isDirectory:true)
+        try LocalStore.directory(directory)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let profile = CaptureProfile()
+        let reports = Reports()
+        let writer = CaptureWriter(destination:directory,profile:profile,options:WriteOptions(segmentMS:400),
+                                   update:{ reports.add($0) })
+        writer.begin()
+        let ready = reports.wait(.writing)
+        guard ready.phase == .writing, let folder = ready.folder else { throw ArchiveError(ready.warning ?? "Cannot start") }
+        feed(writer,start:0,count:30)
+        writer.finish()
+        let saved = reports.wait()
+        let session = try ArchiveSession.read(folder)
+        guard saved.phase == .verified, saved.checked == 3, saved.verifiedMS == 1200 else {
+            throw ArchiveError(saved.warning ?? "The volume did not save all three parts.")
+        }
+        let file = folder.deletingLastPathComponent().appendingPathComponent(RecordingFolder.projectName)
+        let project = try RecordingProject.load(file)
+        precondition(project.matches(session) && saved.video == 30 && saved.audio == 57_600)
+        for part in session.segments {
+            let files = SegmentPaths(folder,part)
+            let digest = try LocalStore.hash(files.master)
+            precondition(digest == part.masterSHA256 && !FileManager.default.fileExists(atPath:files.staging.path))
+        }
+        do {
+            try RecordingProject.create(for:session,in:folder)
+            preconditionFailure("Replaced an existing project.")
+        } catch { }
+        let original = try RecordingProject.load(file)
+        precondition(original == project)
+        print("PASS three checked parts, retired spools and a project protected against replacement.")
+
+        // A file that appears before the encoder opens the master belongs
+        // to someone else. The incoming packets must still be recoverable.
+        let blocked = CaptureWriter(destination:directory,profile:profile,update:{ reports.add($0) })
+        blocked.begin()
+        let capture = reports.wait(.writing).folder!
+        let paths = SegmentPaths(capture,SegmentInfo(id:1,startMS:0,endMS:0))
+        let occupant = Data("Keep this file".utf8)
+        try LocalStore.stage(occupant,at:paths.master)
+        feed(blocked,start:0,count:5)
+        blocked.finish()
+        let failed = reports.wait()
+        precondition(failed.phase == .failed && failed.checked == 0)
+        let incoming = try LocalStore.hash(paths.staging)
+        let recovered = try ArchiveRecovery.recover(capture,to:directory,tools:MediaTools.locate())
+        let copy = try ArchiveSession.read(recovered)
+        let kept = try Data(contentsOf:paths.master)
+        let after = try LocalStore.hash(paths.staging)
+        precondition(kept == occupant && after == incoming && copy.finished && copy.verifiedMS == 200)
+        print("PASS an occupied master survived and recovery verified the original packets in a new folder.")
+
+        try temporaryStall(in:directory)
+    }
+
+    private static func temporaryStall(in directory: URL) throws {
+        // Hold the serial writer at its first in-take disk check while a
+        // little over four seconds of full-rate PAL and PCM arrive.
+        let checking = DispatchSemaphore(value:0), release = DispatchSemaphore(value:0)
+        var probes = 0
+        var options = WriteOptions()
+        options.space = { url in
+            probes += 1
+            if probes == 3 {
+                checking.signal()
+                precondition(release.wait(timeout:.now()+5) == .success)
+            }
+            return try LocalStore.free(url)
+        }
+        let reports = Reports()
+        let delayed = CaptureWriter(destination:directory,profile:CaptureProfile(),options:options,update:{ reports.add($0) })
+        delayed.begin()
+        precondition(reports.wait(.writing).phase == .writing)
+        feed(delayed,start:0,count:32)
+        precondition(checking.wait(timeout:.now()+5) == .success)
+        feed(delayed,start:32,count:108)
+        release.signal()
+        delayed.finish()
+        let done = reports.wait()
+        guard done.phase == .verified, done.video == 140, done.audio == 268_800, done.verifiedMS == 5600 else {
+            throw ArchiveError(done.warning ?? "Lost input during a temporary write stall.")
+        }
+        let log = try Data(contentsOf:done.folder!.appendingPathComponent(CaptureLogInfo.filename))
+        let closed = try JSONDecoder().decode(CaptureLogEntry.self,from:log.split(separator:10).last!)
+        let queued = 108 * (PALTransport.videoSize + 1920*4)
+        precondition(closed.kind == "closed" && (queued...options.memoryLimit).contains(closed.queueBytes ?? 0))
+        print("PASS a blocked writer caught up with all 140 pictures and 268,800 PCM frames.")
+    }
+
     static func storageAndPauseChecks() throws {
+        try recordingVolumeChecks(in:output)
         try storageEstimates()
         let hour = StorageBudget(free:86_160_000_000)
         precondition(hour.seconds == 3600 && hour.requirement(seconds:3600) == hour.free)

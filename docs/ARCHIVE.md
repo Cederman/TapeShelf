@@ -145,6 +145,10 @@ Both modes use a short memory buffer and a temporary, unencrypted link on the se
 
 Press **⌘E** from any review tool. Check the movie duration, chapter count, destination and free space. Editing a 50 GB recording and watching **Edited** needs only the small saved decisions. A standalone full MKV needs roughly another 50 GB, plus working space. The previous MKV stays in place during verification.
 
+If you recorded on **exFAT**, you can [delete excluded parts](SMART-TRIM.md#free-up-space-without-exporting) on that drive. For an edited MP4 or an excerpt, click **Change…** beside the destination and choose a local APFS folder.
+
+**Full MKV** saves beside the project. For that export or **Consolidate Recording…**, [copy the whole recording folder](#move-or-back-up) to APFS and open the project there first. If **Copy** appears beside the title, use **… → Locate Recording…** to switch Archive to the new folder before consolidating.
+
 MP4 size varies with the footage. The initial figure uses the full viewing copy when available or an example at 8 Mb/s. Choose **Sample Footage** to estimate from up to nine seconds of selected material. The app counts encoded bytes in memory and saves no sample files. Allow extra space for changes in picture detail and noise.
 
 To share an MP4 or edit it in another app, follow these steps.

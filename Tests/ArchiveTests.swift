@@ -85,6 +85,29 @@ import SwiftUI
         PreviewTests.wait { if case .checking = review.phase { return false }; return true }
         guard case let .ready(plan) = review.phase else { throw ArchiveError("Could not verify the cut.") }
         precondition(plan.estimatedSaving == saving && plan.timeline.length == 73_000)
+        for large in [false,true] {
+            try sheet(TrimReviewSheet(model:model,review:review),"trim",large:large)
+        }
+        if let path = ProcessInfo.processInfo.environment["TAPESHELF_TEST_TRIM_VOLUME"], !path.isEmpty {
+            // Exercise the same confirmation on a copy of the playable lab.
+            // Never select, modify or delete an existing recording.
+            let folder = URL(fileURLWithPath:path,isDirectory:true).resolvingSymlinksInPath()
+                .appendingPathComponent("TrimReview-"+UUID().uuidString,isDirectory:true)
+            try LocalStore.directory(folder)
+            defer { try? files.removeItem(at:folder) }
+            let copy = folder.appendingPathComponent(saved.recordingFolder.lastPathComponent)
+            try files.copyItem(at:saved.recordingFolder,to:copy)
+            let clip = try CatalogStore.relink(saved,at:copy)
+            let prompt = TrimReview(title:review.title,clip:clip,multipleClips:false)
+            do { prompt.phase = .ready(try PermanentTrim(clip:clip)) }
+            catch { prompt.phase = .failed(error.localizedDescription) }
+            for large in [false,true] {
+                try sheet(TrimReviewSheet(model:model,review:prompt),"trim-volume",large:large)
+            }
+            if case let .failed(reason) = prompt.phase { throw ArchiveError(reason) }
+            guard case let .ready(other) = prompt.phase, other.timeline.length == plan.timeline.length,
+                  other.estimatedSaving == plan.estimatedSaving else { throw ArchiveError("Drive trim review differs.") }
+        }
         model.trimReview = nil
         model.trimDismissed()
         precondition(model.take == saved && model.canFreeSpace && player.point == 41_000)

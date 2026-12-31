@@ -20,7 +20,7 @@ Run commands from the repository root. Start with [the build instructions](../CO
 | A click, drag, scroll or split misses | [Pointer](../Library/TimelineInput.swift), [ruler](../Library/ActivityTrack.swift), [section handles](../Library/SectionStrip.swift), [actions](../Library/TimelineActions.swift) | `make test-timeline` and the [playable lab](#playable-archive) |
 | The edited movie differs from playback | [Sections](../Recorder/EditSections.swift), [time map](../Recorder/ReviewMap.swift), [player](../Library/FamilyPlayer.swift), [fields](../Library/MasterReader.swift) | `make test-preview test-review-export` |
 | An editable MKV won’t consolidate, reopen or update | [Original checks](../Recorder/RecordingOriginal.swift), [storage change](../Recorder/Consolidation.swift), [packet maps](../Recorder/MasterSlice.swift), [reader](../Recorder/MasterInput.swift), [recovery](../Recorder/TrimTransaction.swift) | [Consolidate a recording](#consolidate-a-recording) |
-| Delete Excluded Parts shows the wrong estimate or fails to finish | [Timeline button](../Library/TimelineTools.swift), [sizes](../Recorder/RecordingFootprint.swift), [review](../Library/TrimReview.swift), [plan](../Recorder/PermanentTrim.swift), [time map](../Recorder/PermanentTimeline.swift), [packets](../Recorder/TrimPackets.swift), [recovery](../Recorder/TrimTransaction.swift) | `make test-editor test-permanent-trim` |
+| Delete Excluded Parts shows the wrong estimate or fails to finish | [Timeline button](../Library/TimelineTools.swift), [sizes](../Recorder/RecordingFootprint.swift), [review](../Library/TrimReview.swift), [plan](../Recorder/PermanentTrim.swift), [time map](../Recorder/PermanentTimeline.swift), [packets](../Recorder/TrimPackets.swift), [exFAT](../Recorder/CopyTrim.swift), [recovery](../Recorder/TrimTransaction.swift) | `make test-editor test-permanent-trim` |
 | The estimated size or duration looks wrong | [Export choices](../Library/ExportPlan.swift), [sheet](../Library/ReviewedMovie.swift), [samples](../Recorder/MovieSize.swift) | `make test-interface test-projects test-mkv` |
 | A flag or playhead picture is hard to follow | [Flags](../Library/ChapterFlags.swift), [comparison](../Library/ChapterInspection.swift), [paused picture](../Library/PlayheadFrame.swift) | [Interface Lab](#rehearse-in-interface-lab) and [snapshots](#snapshot-names) |
 | A new recording opens without chapters | [Background scan](../Recorder/LiveChapterScan.swift), [PAL fallback](../Recorder/CaptureScenes.swift), [writer](../Recorder/Writer.swift), [project](../Recorder/RecordingProject.swift) | `make test-live-chapters test-review-export` |
@@ -170,6 +170,8 @@ A real recording mode still requires [hardware evidence](HARDWARE.md#preview-a-m
 
 Run `make test test-interface test-recorder test-reconnect test-capture-navigation test-quit` in a logged-in Mac session. [The connection fixture](../Tests/CaptureBackendTests.swift) replays callbacks from a previous socket and disconnects during Resume. The reconnect test checks three gaps and four verified parts of 50 frames and 96,000 PCM frames each. The navigation test keeps recording while switching pages. Quit must wait even if the driver is still opening or already stopping. For a physical check, use one [tested Elgato](HARDWARE.md), a temporary catalog and a disposable PAL source. Check an existing recording separately.
 
+Let other builds finish before running `make test-capture-navigation`. During the 40-second test, Tape Shelf must save all 1,000 pictures and 1,920,000 stereo sample frames. Vision must also process pictures from a verified part before Stop. If the scan misses that deadline, repeat the test on its own. While it runs, check when the first `partVerified` event appears in the generated recording’s `CaptureLog.jsonl` under `.build/ui-load-*`. The test removes its folder on exit. Report both runs.
+
 **Picture and sound.** USB arrival, an open stream, a stable signal and a recording on tape are separate observations. The tested decoder can send 25 blue frames per second with no recording visible. A menu or live lens view can be stable PAL. A stopped player can send black. A real colour picture can arrive while a colour flag is unset. Look for an identifiable scene and check both audio meters. Neither a sleeve nor a relative counter establishes the position or recording speed.
 
 The Mac starts listening to the white input when audio arrives unless the user muted it. The button names the next action. Review and external playback can temporarily take over sound. Keep that separate from the saved mute choice and the stereo master. Test delayed output startup as well as a clean reconnect. An old callback must never re-enable a stale route.
@@ -181,6 +183,18 @@ For a pitch or drift report, run `make test-airplay-audio`. It compares ten wind
 **Capture.** Keep driver callbacks short. Copy temporary buffers into bounded queues. Preserve both fields of the 720 × 576 PAL picture, the original 48 kHz stereo PCM and their shared monotonic timestamps. The [hardware contract](HARDWARE.md#adding-a-capture-adapter) covers field layout, clock and device limits. A verified file can still contain a bad incoming picture. The preview and the TV waiting screen use Accelerate for BT.601 conversion. The colour bar check in `make test-interface` also checks that the original bytes are unchanged.
 
 **Storage.** Plan reuses file lengths from the Archive scan. Use the median rate for a file-size estimate only. Keep the free-space check, low-space warning and stop threshold independent of previous tapes.
+
+Run the following on APFS and a disposable exFAT volume with at least 4 GB free. Substitute the direct path to the test folder. The pinned FFmpeg build supports the seekable `fd:` output used on exFAT.
+
+```sh
+make dependencies .build/recorder-tests
+TAPESHELF_TEST_HELPERS="$PWD/.build/portable/bin" \
+.build/recorder-tests --recording-volume "/Volumes/TestDrive"
+```
+
+The test creates a temporary folder, verifies three generated parts and checks recovery when another file occupies a master’s name. It also holds the writer while more than four seconds of PAL and PCM arrive. Expect all 140 pictures and 268,800 stereo sample frames. With the default 96 MiB queue, playback yields at 12 MiB and the viewfinder skips updates at 24 MiB. Compare the peak in [the capture log](CAPTURE-LOG.md) with the queue limit. Check input warnings separately.
+
+On volumes with `RENAME_EXCL`, publish a checked part by exclusive rename. On exFAT, open the numbered file with `O_EXCL` and give the muxer that seekable descriptor. The name can appear before verification. Follow the part’s `verified` flag and keep the incoming spool until both indexes are durable. Create the project exclusively before marking the recording finished.
 
 Run `make test-compression` with 12 GB free. It records the same minute of generated PAL fields and stereo PCM twice in real time. Each audio channel has a distinct signal. Picture noise increases at 30 and 45 seconds. Compare checked bytes, verification time and the largest queue. Each part must pass the timestamp, field order and decoded sample checks. The two passes must have matching picture and PCM hashes. The change in size depends on the input.
 
@@ -264,6 +278,29 @@ Open the review from the button and the **Trim** menu. The estimate should match
 
 `make test-permanent-trim` checks generated FFV1 and stereo PCM, bookmarks, projects, signal logs and subsequent MKV export. Two clips on the same tape share a title and have different saved exclusions. Only the open clip should change. Child processes stop during preparation, after verification, after each file exchange and after the catalog update. A further case resumes a partially completed cleanup. The saved catalog chooses which complete version to reopen. Only the local application support folder can supply the recovery record.
 
+Use the direct mount path of a disposable local exFAT volume with at least 4 GB free. The test keeps its catalog on the Mac and creates a unique folder on the test volume.
+
+```sh
+make dependencies .build/permanent-trim-tests
+TAPESHELF_TEST_HELPERS="$PWD/.build/portable/bin" \
+.build/permanent-trim-tests --trim-volume "/Volumes/TestDrive"
+```
+
+The 92-second recording should reopen at 73 seconds with identical retained picture and stereo samples. A second case keeps a short section and its chapter between two cuts, plus the ending. Check cancellation, insufficient space, a foreign folder in the vacant slot and recovery after each move.
+
+To compare the confirmation at both text sizes, run the following in a logged-in Mac session. The editor test copies the generated recording to the test volume. The two reviews should show the same saving. The exFAT review also explains the space needed for a temporary copy.
+
+```sh
+TAPESHELF_TEST_HELPERS="$PWD/.build/portable/bin" \
+TAPESHELF_TEST_TRIM_VOLUME="/Volumes/TestDrive" \
+TAPESHELF_SNAPSHOTS=archive-trim,archive-trim-large,archive-trim-volume,archive-trim-volume-large \
+make test-editor
+```
+
+APFS keeps its clone and atomic swap. On exFAT, Tape Shelf copies whole retained parts, rebuilds the boundaries and verifies the shorter recording. Before moving a directory, it syncs a copy of the project and records the file identities and checksums in the local journal. The old `Capture` moves to `Previous` inside the staging folder, the new `Capture` moves into place and the new project replaces the original. Until the catalog changes, recovery restores the old pair. Afterward it keeps the shorter pair. The app verifies the selected version again before releasing the other one.
+
+The parent normally starts recovery as soon as the test child exits. To check a reconnect, pause the parent in [`crash`](../Tests/PermanentTrimTests.swift) just after `child.waitUntilExit()` for the `parked`, `project` or `catalog` case. Remount only the disposable image at the same path, then resume the parent. An empty exFAT lock file can change its inode across mounts. Recovery reacquires that lock and still checks its timestamps. All media and project identities must match.
+
 For a simulated three-hour timeline with 540 chapters, use `--args --long`. The standard Studio lab and the long simulation both use a mock player.
 
 ### Playback, Replay and AirPlay
@@ -274,7 +311,7 @@ For a simulated three-hour timeline with 540 chapters, use `--args --long`. The 
 
 **AirPlay.** Present the native device list immediately. Keep the player on a silent title until macOS confirms a route. Leave time for pairing if the list closes before the connection completes. Live uses the same player while the first HLS segments fill. Keep the adapter’s blue idle screen separate from **Playback looks paused**. The latter requires two consecutive PAL readings with nearly black video, quiet sound and no VCR flag. Viewfinder and AirPlay each check the current pixels so the first new picture gets through. Run `TAPESHELF_SNAPSHOTS=preview-paused,preview-paused-large,airplay-stream-waiting,airplay-stream-return make test-preview` to compare Viewfinder at both text sizes and the decoded TV frames.
 
-The USB callback admits packets to the recorder first. Live playback can reuse the immutable payload on its own bounded queue. Yield to capture at a quarter of the recorder queue limit. Archive and Replay serve requested fragments from memory on a separate worker. A growing playlist uses 960 ms segments of 48 PAL fields and 45 AAC packets. Set the starting position in the playlist as well as seeking the player. A seek to zero can otherwise land near Live. Hold a paused frame on a fixed playlist while the latest footage enters the seekable range. Fixed playlists use 1.92 s segments to reduce encoder starts. Reuse the routed player on Go Live and let the growing stream play to its end on Finish. Test targets bind only to loopback and disable external playback.
+The USB callback admits packets to the recorder first. Live playback can reuse the immutable payload on its own bounded queue. Yield to capture at 12 MiB or a quarter of the recorder queue limit, whichever comes first. Archive and Replay serve requested fragments from memory on a separate worker. A growing playlist uses 960 ms segments of 48 PAL fields and 45 AAC packets. Set the starting position in the playlist as well as seeking the player. A seek to zero can otherwise land near Live. Hold a paused frame on a fixed playlist while the latest footage enters the seekable range. Fixed playlists use 1.92 s segments to reduce encoder starts. Reuse the routed player on Go Live and let the growing stream play to its end on Finish. Test targets bind only to loopback and disable external playback.
 
 ### End watch and recording checks
 

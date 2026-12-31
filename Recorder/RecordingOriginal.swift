@@ -12,10 +12,13 @@ struct RecordingOriginal: Sendable {
     let before: Int64
     let volume: String
     let volumeID: String
+    let copiesFiles: Bool
 
     static let changed = ArchiveError("This recording changed. Reopen the project and check it again.")
 
-    init(clip: TakeLink) throws {
+    // Only permanent trim has a journal for a drive without directory
+    // exchange. Consolidation still requires the original APFS operation.
+    init(clip: TakeLink, allowExFAT: Bool = false) throws {
         guard let doc = clip.document, let project = clip.project, project == clip.originalProject,
               clip.projectName == RecordingFolder.projectName,
               clip.folder.lastPathComponent == "Capture", clip.folder.isFileURL,
@@ -29,7 +32,10 @@ struct RecordingOriginal: Sendable {
             throw ArchiveError("More than one project may use this Capture folder. Keep the original files together.")
         }
         let disk = try root.resourceValues(forKeys:[.volumeNameKey,.volumeSupportsFileCloningKey,.volumeIsLocalKey,.volumeUUIDStringKey])
-        guard disk.volumeIsLocal == true, disk.volumeSupportsFileCloning == true, let diskID = disk.volumeUUIDString else {
+        copiesFiles = allowExFAT && LocalStore.isExFAT(root)
+        guard disk.volumeIsLocal == true, copiesFiles || disk.volumeSupportsFileCloning == true,
+              let diskID = disk.volumeUUIDString, !diskID.isEmpty else {
+            if allowExFAT { throw ArchiveError("Use a local APFS or exFAT drive to delete excluded parts.") }
             throw ArchiveError("Use a local APFS drive that supports file cloning to change the recording files.")
         }
         guard clip.volumeID == nil || clip.volumeID == diskID else { throw Self.changed }

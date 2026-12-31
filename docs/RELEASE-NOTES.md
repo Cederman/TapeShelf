@@ -1,33 +1,29 @@
-**[Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/download/v1.4/TapeShelf.dmg)** · [Install on a Mac](https://github.com/Cederman/TapeShelf/blob/v1.4/README.md#install-on-a-mac) · [Source and dependencies](https://github.com/Cederman/TapeShelf/releases/download/v1.4/TapeShelf-sources.tar.gz)
+**[Download TapeShelf.dmg](https://github.com/Cederman/TapeShelf/releases/download/v1.5/TapeShelf.dmg)** · [Install on a Mac](https://github.com/Cederman/TapeShelf/blob/v1.5/README.md#install-on-a-mac) · [Source and dependencies](https://github.com/Cederman/TapeShelf/releases/download/v1.5/TapeShelf-sources.tar.gz)
 
-## Tape Shelf 1.4 · Build 39
+## Tape Shelf 1.5 · Build 40
 
-### Stop recording when the player keeps sending a dark picture
+### Record directly to an exFAT drive
 
-Some PAL players keep sending a video signal after playback ends. Earlier versions could keep recording for hours because the idle timer never started.
+Earlier versions could show a running recording clock while **Checked** stayed at zero. Tape Shelf could write the incoming picture and sound, but exFAT didn’t support the last step that gave each checked part its final name. Tape Shelf 1.5 creates each part directly and keeps the incoming data until the file and its indexes pass their checks.
 
-Choose **Finish after 10 min idle** or **Finish after 20 min idle** in **End watch**. After moving video with sound, Tape Shelf can now recognize a switch to near-black noise with very little sound on either channel. Look for **Dark picture and low sound**. The full interval has to pass in that state. A dark scene alone won’t start the timer.
+Open **Plan** (⇧⌘R), choose the drive and click **Save Storage**. The folder stays selected until you quit. Try recording for at least 30 seconds. The first part usually closes about 15 seconds in. **Checked** advances once that part passes verification.
 
-The final 30 seconds give you time to choose **Keep Recording** (⇧⌘K). If you don’t know what comes after a long gap, leave **Alert only** selected. Tape Shelf stops recording on the Mac. Stop the player separately. [How End watch works](https://github.com/Cederman/TapeShelf/blob/v1.4/docs/RECORDING.md#blank-sections-and-logs)
+The recording buffer now holds about 4.8 seconds of PAL video and stereo sound. The viewfinder can skip updates while a slow drive catches up. Keep the drive connected until checking finishes. If an earlier take stopped, keep the whole folder and [recover to a new folder](https://github.com/Cederman/TapeShelf/blob/v1.5/docs/RECORDING.md#if-something-goes-wrong).
 
-### Keep one MKV and continue editing
+### Delete excluded sections on exFAT
 
-Back up the recording folder. Open a finished recording on a local APFS drive in **Archive** and choose **… → Consolidate Recording…**. You can also find it under **Export… → Full MKV**.
+Back up the recording folder. Open a finished PAL recording in **Archive**, watch the joins in **Edited** and choose **Delete Excluded Parts…**. Review every striped section before confirming. Permanent deletion can’t be undone.
 
-Tape Shelf combines the numbered movies without re-encoding. It checks the picture, sound and timing and verifies every original part before removing the numbered movies automatically. All footage stays, including excluded sections.
+On exFAT, the review shows how much space Tape Shelf needs to copy and verify the footage you keep. Even a short cut can take several minutes. If interrupted, leave the files together, reconnect the drive to the same Mac and choose **Add → Refresh** in Archive.
 
-- **Check free space first.** You normally need room for a second full-size movie during verification. If you already exported a matching `Recording.mkv` beside the project, **Move MKV & Consolidate** can reuse it.
-- **Keep the folder together.** Play `Capture/Recording.mkv` in a compatible player. Open `Recording.tapeshelf` in Tape Shelf 1.4 or later to edit. The project still needs the small indexes in `Capture/`.
-- **Update MKV Chapters…** puts later chapter changes in the movie. Ordinary edits stay in the project. **Export Copy** makes a separate movie.
-
-If you permanently delete excluded footage later, the shorter recording uses numbered files again. You can [consolidate it again](https://github.com/Cederman/TapeShelf/blob/v1.4/docs/SMART-TRIM.md#keep-one-editable-mkv).
+**Consolidate Recording…** still requires APFS. For a separate movie, see [exporting from an external drive](https://github.com/Cederman/TapeShelf/blob/v1.5/docs/ARCHIVE.md#export-a-movie).
 
 ### Update or install
 
 Use an Apple silicon Mac running macOS 26 or later. Let recording, verification, recovery and exports finish before you quit.
 
-If you have 1.0 or later, choose **Tape Shelf → Check for Updates… → Check Now**. Tape Shelf verifies the update signature with the project’s public key. You don’t need a GitHub account.
+With Tape Shelf 1.0 or later, choose **Tape Shelf → Check for Updates… → Check Now**. The app verifies the update signature with the project’s public key. You don’t need a GitHub account.
 
-For a first installation or an upgrade from 0.x, check the disk image against [SHA256SUMS.txt](https://github.com/Cederman/TapeShelf/releases/download/v1.4/SHA256SUMS.txt). Tape Shelf uses ad hoc signing without Apple Developer ID or notarization. Follow the [first-launch instructions](https://github.com/Cederman/TapeShelf/blob/v1.4/README.md#install-on-a-mac).
+For a first installation or an upgrade from 0.x, check the disk image against [SHA256SUMS.txt](https://github.com/Cederman/TapeShelf/releases/download/v1.5/SHA256SUMS.txt). Tape Shelf uses ad hoc signing without Apple Developer ID or notarization. Follow the [first-launch instructions](https://github.com/Cederman/TapeShelf/blob/v1.5/README.md#install-on-a-mac).
 
-You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.4/README.md#build-from-source) using the included dependency archives.
+You can also [build from source](https://github.com/Cederman/TapeShelf/blob/v1.5/README.md#build-from-source) using the included dependency archives.

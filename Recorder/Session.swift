@@ -10,6 +10,12 @@ struct ArchiveError: LocalizedError, CustomStringConvertible {
 }
 
 enum LocalStore {
+    static func isExFAT(_ path: URL) -> Bool {
+        var info = statfs()
+        guard statfs(path.path,&info) == 0 else { return false }
+        return withUnsafeBytes(of:info.f_fstypename) { String(decoding:$0.prefix(while:{ $0 != 0 }),as:UTF8.self) == "exfat" }
+    }
+
     static func free(_ dir: URL) throws -> Int64 {
         var info = statfs()
         guard statfs(dir.path, &info) == 0 else { throw ArchiveError("Cannot reach the selected volume.") }
@@ -85,6 +91,21 @@ enum LocalStore {
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(T.self,from:readIndex(path))
     }
+
+    // macOS can create a file with O_EXCL on exFAT, but returns ENOTSUP
+    // for RENAME_EXCL. Never substitute a check followed by plain rename.
+    static func supportsExclusiveRename(in folder: URL) -> Bool {
+        var attributes = attrlist()
+        attributes.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        attributes.volattr = attrgroup_t(ATTR_VOL_INFO) | attrgroup_t(ATTR_VOL_CAPABILITIES)
+        var result = (length:UInt32(0), volume:vol_capabilities_attr_t())
+        let size = MemoryLayout.size(ofValue:result)
+        guard getattrlist(folder.path,&attributes,&result,size,0) == 0, result.length == size else { return false }
+        // The second word in each tuple is VOL_CAPABILITIES_INTERFACES.
+        let interfaces = result.volume.valid.1 & result.volume.capabilities.1
+        return interfaces & UInt32(VOL_CAP_INT_RENAME_EXCL) != 0
+    }
+
     static func publish(_ temp: URL, to path: URL) throws {
         guard renamex_np(temp.path, path.path, UInt32(RENAME_EXCL)) == 0 else {
             throw ArchiveError("A file already exists or could not be published. Both copies were kept.")
